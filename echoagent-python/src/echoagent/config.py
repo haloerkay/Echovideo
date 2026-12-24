@@ -13,6 +13,7 @@ class Settings:
     allow_publish: bool = False
     share_preferences: bool = False
     scoped_preferences: bool = False
+    feedback_require_visual: bool = False
     model_discovery: bool = False
     model_first: bool = False
     model_stream: bool = False
@@ -69,6 +70,7 @@ class Settings:
             model_first=get("ECHO_MODEL_FIRST") == "1",
             model_stream=get("ECHO_MODEL_STREAM") == "1",
             live_chat=get("ECHO_LIVE_CHAT") == "1",
+            feedback_require_visual=get("ECHO_FEEDBACK_REQUIRE_VISUAL") == "1",
             model_catalog=get("ECHO_MODEL_CATALOG") or None,
             otlp_url=get("ECHO_OTLP_URL") or None,
             trace_dir=get("ECHO_TRACE_DIR") or None,

@@ -49,7 +49,7 @@ _FAQ = {
             "business-identity",
             "1",
             ("你是谁", "你叫什么", "你是什么"),
-            "我是 EchoFrame 的 AI 个人助理，可以在你有权访问的范围内整理信息。",
+            "我是 EchoVideo 的 AI 个人助理，可以在你有权访问的范围内整理信息。",
         ),
         (
             "business-capabilities",

@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SITE = ROOT / "EchoFrame"
+SITE = ROOT / "EchoVideo"
 FRONT = SITE / "front"
 AGENT = ROOT / "echoagent-python"
 WIN = os.name == "nt"
@@ -200,9 +200,10 @@ def run(args):
             start("构建 Vue 助手", FRONT, [NPM, "run", "build"], build_env)
             install_python()
         env = dict(CLEAN, PYTHONPATH=str(AGENT / "src"))
-        start(
-            "Vue + Python 本地演示", AGENT, [PYTHON, "-m", "echoagent.webdemo", FRONT / "dist"], env, [8210]
-        )
+        command = [PYTHON, "-m", "echoagent.webdemo", FRONT / "dist"]
+        if args.require_visual:
+            command.append("--require-visual")
+        start("Vue + Python 本地演示", AGENT, command, env, [8210])
         return "http://127.0.0.1:8210/agent"
     if not dev:
         pages = dict(
@@ -215,7 +216,7 @@ def run(args):
         if not args.skip_build:
             start("构建 Pages", FRONT, [NPM, "run", "build:pages"], pages)
         start("静态预览", FRONT, [NPM, "run", "preview:pages"], pages, [4173])
-        return "http://127.0.0.1:4173/EchoFrame/"
+        return "http://127.0.0.1:4173/EchoVideo/"
 
     legacy = args.agent == "java"
     if not args.skip_build:
@@ -306,7 +307,14 @@ def main():
     parser.add_argument("--agent", choices=["python", "java"])
     parser.add_argument("--skip-build", action="store_true", help="Reuse installed dependencies and builds")
     parser.add_argument("--check", action="store_true", help="Local preflight only")
+    parser.add_argument(
+        "--require-visual",
+        action="store_true",
+        help="Ask before generating a feedback-only report in assistant",
+    )
     args = parser.parse_args()
+    if args.mode != "assistant" and args.require_visual:
+        parser.error("--require-visual 仅适用于 assistant")
     if args.mode != "dev" and args.agent:
         parser.error("--agent 仅适用于 dev")
     signal.signal(signal.SIGTERM, signal.default_int_handler)

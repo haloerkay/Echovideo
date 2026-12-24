@@ -13,8 +13,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parents[1]
-SITE = PROJECT.parent / "EchoFrame/src/main/java/com/orangecode/tianmu"
+SITE = PROJECT.parent / "EchoVideo/src/main/java/com/orangecode/tianmu"
 SOURCES = (
+    "AgentBridgeController",
     "BusinessReadDatabase",
     "BusinessDanmakuAnalysis",
     "BusinessFeedbackSnapshot",
@@ -147,6 +148,39 @@ def instance(args, work):
         yield load
 
 
+def probe_api(probe, variant, work, mysql_home, env):
+    for name in ("owner", "other"):
+        key = work / name
+        key.write_text(secrets.token_hex(24))
+        key.chmod(0o600)
+    ready = work / "ready"
+    ready.unlink(missing_ok=True)
+    process = subprocess.Popen([*probe, variant, "serve"], cwd=work, env=env, stdin=subprocess.PIPE)
+    try:
+        for _ in range(600):
+            if process.poll() is not None:
+                raise RuntimeError("Java probe exited before becoming ready")
+            if ready.exists() and ready.read_text().strip():
+                break
+            time.sleep(0.1)
+        else:
+            raise TimeoutError("Java bridge startup")
+        subprocess.run(
+            [sys.executable, HERE / "verify_api.py", mysql_home, variant],
+            cwd=work,
+            env=env,
+            check=True,
+            timeout=90,
+        )
+    finally:
+        process.stdin.close()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            process.wait(timeout=10)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("jdk-home", "mysql-home", "maven-repo"):
@@ -155,13 +189,16 @@ def main():
     with tempfile.TemporaryDirectory(prefix="bridgecheck-") as tmp:
         work = Path(tmp)
         probe = compile_probe(args, work)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ECHO_", "MYSQL", "PYTHONOPTIMIZE"))}
+        env["PYTHONPATH"] = str(PROJECT / "src")
         with instance(args, work) as load:
             for schema, name in [("schema.sql", "without_likes"), ("likes.sql", "with_likes")]:
                 load(schema)
                 for suffix in ("", "_numeric"):
-                    subprocess.run([*probe, name + suffix], cwd=work, check=True, timeout=60)
-        env = {**os.environ, "PYTHONPATH": str(PROJECT / "src")}
-        env.pop("PYTHONOPTIMIZE", None)
+                    if name == "with_likes":
+                        probe_api(probe, name + suffix, work, args.mysql_home, env)
+                    else:
+                        subprocess.run([*probe, name + suffix], cwd=work, env=env, check=True, timeout=60)
         subprocess.run([sys.executable, HERE / "verify.py"], env=env, cwd=work, check=True)
 
 

@@ -239,7 +239,7 @@ def build_app(settings=None, transport=None):
         finally:
             await svc.close()
 
-    api = FastAPI(title="Echovideo Agent", version="0.3.0", lifespan=lifespan)
+    api = FastAPI(title="EchoVideo Agent", version="0.4.0", lifespan=lifespan)
     for routes in (router, business.router, feedback.router, video.router, interaction.router, memory.router):
         api.include_router(routes, prefix="/api/agent")
 

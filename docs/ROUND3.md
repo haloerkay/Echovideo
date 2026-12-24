@@ -1,8 +1,10 @@
 # 第三轮迁移验收
 
+> 以下为 [0.3.0 快照](https://github.com/haloerkay/Echovideo/tree/fe1af050a1796ca29399325fcf2f28b426f5ed81) 的历史记录。Git 树摘要只适用于当时的版本。当前进展见[第四轮验收](ROUND4.md)。
+
 2026-12-24 · Python 0.3.0 · [启动](START.md) · [第二轮基线](STATUS.md) · [灰度与回退](ROLLOUT.md)
 
-**建议继续把 Python 版用于本地演示和隔离站点联调，保留 Java Agent 作为对照和旧数据的读取端。** 本轮没有切换线上流量。原版 Vue、Java 网站、Java Agent、部署配置和演示素材全部保留，`EchoFrame` 目录仍对应树 `1d996d2c7c1f63a1eb0ec78cbc9eccfa1c08dcc1`。普通克隆即可获取，无需初始化子模块。
+**建议继续把 Python 版用于本地演示和隔离站点联调，保留 Java Agent 作为对照和旧数据的读取端。** 本轮没有切换线上流量。原版 Vue、Java 网站、Java Agent、部署配置和演示素材全部保留，当时导入的网站源码对应树 `1d996d2c7c1f63a1eb0ec78cbc9eccfa1c08dcc1`。普通克隆即可获取，无需初始化子模块。
 
 ## 同一套输入的实际结果
 
@@ -66,7 +68,7 @@ python scripts/smoke.py
 ```
 
 - Python 3.11 在从 Git 暂存区单独检出的副本上通过 268 项测试。Ruff 检查与格式校验、合同冻结、离线切换门槛和 HTTP 演示均通过。
-- Node 24 在包含完整 EchoFrame 的临时副本中安装锁定依赖，正式构建成功，`npm run test:agent` 通过 195 项。以 [webdemo](../echoagent-python/src/echoagent/webdemo.py) 回环检查 `/agent`、`/trace`、8 个初始静态资源、报告 SSE 和 HTML、JSON 读取。原 Vue 构建仍报告告警，包括 FeedbackLikeButton.vue、MemoryManager.vue 的宏识别和 HeaderChannel.vue 的 nextTick 规则。本轮未修改这些文件。
+- Node 24 在包含完整 EchoVideo 的临时副本中安装锁定依赖，正式构建成功，`npm run test:agent` 通过 195 项。以 [webdemo](../echoagent-python/src/echoagent/webdemo.py) 回环检查 `/agent`、`/trace`、8 个初始静态资源、报告 SSE 和 HTML、JSON 读取。原 Vue 构建仍报告告警，包括 FeedbackLikeButton.vue、MemoryManager.vue 的宏识别和 HeaderChannel.vue 的 nextTick 规则。本轮未修改这些文件。
 - 临时 MySQL 8.4.2 通过 [check_mysql.py](../echoagent-python/scripts/check_mysql.py)。同键并发 12 次映射到一个任务，覆盖单写权限、重启后回读、账号隔离与删除。
 - [check_rollout.py](../echoagent-python/scripts/check_rollout.py) 使用原 Java Agent 的 `demo,persistent`、临时 MySQL、独立 Python 服务与路由库。以 731 和 128 两个合成指标区分处理端，四次新受理、两次切换、旧会话与报告回读、SSE 续读、跨端重复键拒绝、切回原端复用均通过。网站身份查询由本机固定响应模拟。
 - 常规启动方式保持不变。实时输出需显式打开 `ECHO_MODEL_STREAM` 和 `ECHO_LIVE_CHAT`，只适用于无工具、无页面、无偏好、无追问的少数日常请求。流中断前用户可能已看到部分文字。模型工具、报告和需校验的回答不提前交付。其他可选项见[变量表](../echoagent-python/README.md)。

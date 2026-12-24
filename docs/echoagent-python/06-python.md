@@ -10,13 +10,13 @@
 
 | 层次 | 现状与来源 | 移植约束 |
 |---|---|---|
-| 基础 | [application.yml 1–35](../../EchoFrame/agent/src/main/resources/application.yml#L1-L35) 默认 demo，服务地址 127.0.0.1:8201，基础配置关闭个人记忆。[DemoAdapters](../../EchoFrame/agent/src/main/java/com/tianmu/agent/demo/DemoAdapters.java#L19-L36) 和 [94–115](../../EchoFrame/agent/src/main/java/com/tianmu/agent/demo/DemoAdapters.java#L94-L115) 按 profile 选择适配器 | 模拟身份、模拟业务与脚本模型应可独立识别。真实依赖出错不得自动切演示数据 |
-| 业务 | [BusinessAdapters](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/business/BusinessAdapters.java#L25-L38) 与 [业务配置](../../EchoFrame/agent/src/main/resources/application-business.yml#L1-L3) 对接业务服务。[网站开关](../../EchoFrame/src/main/resources/application.yml#L76-L90) 控制桥和评论值守 | 复用内部 HTTP 契约，网站对业务事实负责。额外检查内容读取、处理、笔记和向量工作开关 |
-| 模型 | [deepseek 配置](../../EchoFrame/agent/src/main/resources/application-deepseek.yml#L1-L33) 区分准备、对话、分析、视频与可选转写，覆盖超时。[目录加载](../../EchoFrame/agent/src/main/java/com/tianmu/agent/model/RuntimeModelCatalog.java#L42-L81) 按修订选择，保留有限旧版本，恢复不到指定版本报错 | 建立按职责选模型的适配器，显式版本固定。目录错误拒绝新选择，不让旧任务悄悄换模型 |
-| 策略 | [默认上下文与路由](../../EchoFrame/agent/src/main/resources/application.yml#L134-L177) 为 LEGACY、COMPAT 和多项 OFF，adaptive-percent 为 0。[v6 演示](../../EchoFrame/docs/AGENT_EVALUATION.md#L7-L14) 使用 100% 自适应及联合识别 | 准备两份基准配置。记录哪些字段有证据，未知项保持未知。没有历史完整快照时，只能称近似复现 |
-| 持久化 | [persistent 配置](../../EchoFrame/agent/src/main/resources/application-persistent.yml#L1-L21) 开启 MySQL，个人记忆和 Redis 默认启用。[StorageConfiguration](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/storage/StorageConfiguration.java#L16-L44) 管理迁移、缓存与仓库。[私有对象后端](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/storage/ObjectStorageConfiguration.java#L9-L24) 支持 MinIO 或文件 | Python 独立数据库和私有对象前缀。开发模式先用内存与临时对象适配器。持久化模式才承诺对应的重启行为 |
-| 并发和限额 | [执行池](../../EchoFrame/agent/src/main/resources/application.yml#L124-L133)、[前台限制](../../EchoFrame/agent/src/main/resources/application.yml#L178-L188)、[分析预算](../../EchoFrame/agent/src/main/resources/application.yml#L117-L121) 分开 | 逐任务冻结配置。前台、后台、工具和媒体有独立限额，不把后台额度当成对话可用额度 |
-| 可观测性 | [输出及查询参数](../../EchoFrame/agent/src/main/resources/application.yml#L189-L210)、[导出实现](../../EchoFrame/agent/src/main/java/com/tianmu/agent/harness/trace/TraceConfiguration.java#L20-L76) 支持文件、Kafka 和 OTLP 分支 | 先对齐事件和本地记录，再按目标环境对齐远程链路。写出 Trace 和可查询 Trace 需要分别验收 |
+| 基础 | [application.yml 1–35](../../EchoVideo/agent/src/main/resources/application.yml#L1-L35) 默认 demo，服务地址 127.0.0.1:8201，基础配置关闭个人记忆。[DemoAdapters](../../EchoVideo/agent/src/main/java/com/tianmu/agent/demo/DemoAdapters.java#L19-L36) 和 [94–115](../../EchoVideo/agent/src/main/java/com/tianmu/agent/demo/DemoAdapters.java#L94-L115) 按 profile 选择适配器 | 模拟身份、模拟业务与脚本模型应可独立识别。真实依赖出错不得自动切演示数据 |
+| 业务 | [BusinessAdapters](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/business/BusinessAdapters.java#L25-L38) 与 [业务配置](../../EchoVideo/agent/src/main/resources/application-business.yml#L1-L3) 对接业务服务。[网站开关](../../EchoVideo/src/main/resources/application.yml#L76-L90) 控制桥和评论值守 | 复用内部 HTTP 契约，网站对业务事实负责。额外检查内容读取、处理、笔记和向量工作开关 |
+| 模型 | [deepseek 配置](../../EchoVideo/agent/src/main/resources/application-deepseek.yml#L1-L33) 区分准备、对话、分析、视频与可选转写，覆盖超时。[目录加载](../../EchoVideo/agent/src/main/java/com/tianmu/agent/model/RuntimeModelCatalog.java#L42-L81) 按修订选择，保留有限旧版本，恢复不到指定版本报错 | 建立按职责选模型的适配器，显式版本固定。目录错误拒绝新选择，不让旧任务悄悄换模型 |
+| 策略 | [默认上下文与路由](../../EchoVideo/agent/src/main/resources/application.yml#L134-L177) 为 LEGACY、COMPAT 和多项 OFF，adaptive-percent 为 0。[v6 演示](../../EchoVideo/docs/AGENT_EVALUATION.md#L7-L14) 使用 100% 自适应及联合识别 | 准备两份基准配置。记录哪些字段有证据，未知项保持未知。没有历史完整快照时，只能称近似复现 |
+| 持久化 | [persistent 配置](../../EchoVideo/agent/src/main/resources/application-persistent.yml#L1-L21) 开启 MySQL，个人记忆和 Redis 默认启用。[StorageConfiguration](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/storage/StorageConfiguration.java#L16-L44) 管理迁移、缓存与仓库。[私有对象后端](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/storage/ObjectStorageConfiguration.java#L9-L24) 支持 MinIO 或文件 | Python 独立数据库和私有对象前缀。开发模式先用内存与临时对象适配器。持久化模式才承诺对应的重启行为 |
+| 并发和限额 | [执行池](../../EchoVideo/agent/src/main/resources/application.yml#L124-L133)、[前台限制](../../EchoVideo/agent/src/main/resources/application.yml#L178-L188)、[分析预算](../../EchoVideo/agent/src/main/resources/application.yml#L117-L121) 分开 | 逐任务冻结配置。前台、后台、工具和媒体有独立限额，不把后台额度当成对话可用额度 |
+| 可观测性 | [输出及查询参数](../../EchoVideo/agent/src/main/resources/application.yml#L189-L210)、[导出实现](../../EchoVideo/agent/src/main/java/com/tianmu/agent/harness/trace/TraceConfiguration.java#L20-L76) 支持文件、Kafka 和 OTLP 分支 | 先对齐事件和本地记录，再按目标环境对齐远程链路。写出 Trace 和可查询 Trace 需要分别验收 |
 
 ## 2. 新服务架构
 
@@ -100,17 +100,17 @@ class ToolHandler(Protocol):
     async def execute(self, ctx, args) -> ToolOutcome: ...
 ```
 
-`ToolOutcome` 用带判别字段的联合类型表示证据、待办、澄清和受控错误。对照 [ToolResult](../../EchoFrame/agent/src/main/java/com/tianmu/agent/core/AgentTypes.java#L163-L179)，待办不得同时返回终态答案和证据。并行节点写入分槽结果，汇合时按原调用顺序重排，拒绝重复槽位。并发任务使用独立事务会话，参考 [SQLAlchemy AsyncSession 并发说明](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html#using-asyncsession-with-concurrent-tasks)。
+`ToolOutcome` 用带判别字段的联合类型表示证据、待办、澄清和受控错误。对照 [ToolResult](../../EchoVideo/agent/src/main/java/com/tianmu/agent/core/AgentTypes.java#L163-L179)，待办不得同时返回终态答案和证据。并行节点写入分槽结果，汇合时按原调用顺序重排，拒绝重复槽位。并发任务使用独立事务会话，参考 [SQLAlchemy AsyncSession 并发说明](https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html#using-asyncsession-with-concurrent-tasks)。
 
 ### 模型协议和工具目录
 
-- [DeepSeekHarnessModel 41–81](../../EchoFrame/agent/src/main/java/com/tianmu/agent/model/deepseek/DeepSeekHarnessModel.java#L41-L81) 对原生工具批次、类型、唯一调用 ID 和当前可用工具做检查，单批至多四个。Python 的批次上限是接收上限，实际并发由工具隔离属性决定。一次对话可能先流出正文、后决定调工具，需要保留临时正文与最后交付区别。
-- [现有 README 195 行](../../EchoFrame/agent/README.md#L195)提到 list_skills。当前 [21 个已登记工具](01-contracts.md)中没有这个名字。[AgentTool](../../EchoFrame/agent/src/main/java/com/tianmu/agent/tool/AgentTool.java#L13-L19)默认要求技能，显式通用的是 [read_skill](../../EchoFrame/agent/src/main/java/com/tianmu/agent/tool/builtin/ReadSkillTool.java#L10-L16) 和 [ask_clarification](../../EchoFrame/agent/src/main/java/com/tianmu/agent/tool/builtin/AskClarificationTool.java#L10-L15)。[read_history](../../EchoFrame/agent/src/main/java/com/tianmu/agent/tool/builtin/ReadHistoryTool.java#L8-L13) 和 [read_result](../../EchoFrame/agent/src/main/java/com/tianmu/agent/tool/builtin/ReadResultTool.java#L12-L19) 仍按技能准入。按实际任务可见集合验收。
+- [DeepSeekHarnessModel 41–81](../../EchoVideo/agent/src/main/java/com/tianmu/agent/model/deepseek/DeepSeekHarnessModel.java#L41-L81) 对原生工具批次、类型、唯一调用 ID 和当前可用工具做检查，单批至多四个。Python 的批次上限是接收上限，实际并发由工具隔离属性决定。一次对话可能先流出正文、后决定调工具，需要保留临时正文与最后交付区别。
+- [现有 README 195 行](../../EchoVideo/agent/README.md#L195)提到 list_skills。当前 [21 个已登记工具](01-contracts.md)中没有这个名字。[AgentTool](../../EchoVideo/agent/src/main/java/com/tianmu/agent/tool/AgentTool.java#L13-L19)默认要求技能，显式通用的是 [read_skill](../../EchoVideo/agent/src/main/java/com/tianmu/agent/tool/builtin/ReadSkillTool.java#L10-L16) 和 [ask_clarification](../../EchoVideo/agent/src/main/java/com/tianmu/agent/tool/builtin/AskClarificationTool.java#L10-L15)。[read_history](../../EchoVideo/agent/src/main/java/com/tianmu/agent/tool/builtin/ReadHistoryTool.java#L8-L13) 和 [read_result](../../EchoVideo/agent/src/main/java/com/tianmu/agent/tool/builtin/ReadResultTool.java#L12-L19) 仍按技能准入。按实际任务可见集合验收。
 - 通过经过版本控制的外部模型输入输出样例核对请求大小、最近消息选择、策略开关、工具回执和流式异常。原内部提示词的实现不在本次分析范围。把模型答案逐字相等作为唯一指标会误判等价性。
 
 ## 4. 数据模型与原子边界
 
-原库 [V1](../../EchoFrame/agent/src/main/resources/db/migration/V1__agent_storage.sql#L10-L165) 包含所有者、会话轮次、幂等键、消息顺序、唯一完成事件和对象键等约束。共核到 [36 份 Flyway 脚本](../../EchoFrame/agent/src/main/resources/db/migration)，具体字段必须合并后续迁移来读。以下是目标逻辑表分组，暂不让 Python 对 Java 库执行 DDL。
+原库 [V1](../../EchoVideo/agent/src/main/resources/db/migration/V1__agent_storage.sql#L10-L165) 包含所有者、会话轮次、幂等键、消息顺序、唯一完成事件和对象键等约束。共核到 [36 份 Flyway 脚本](../../EchoVideo/agent/src/main/resources/db/migration)，具体字段必须合并后续迁移来读。以下是目标逻辑表分组，暂不让 Python 对 Java 库执行 DDL。
 
 | 逻辑对象 | 建议关键字段及约束 | 事务边界 |
 |---|---|---|
@@ -118,18 +118,18 @@ class ToolHandler(Protocol):
 | message / event / clarification | 会话序号与任务事件序号分开。每 run 唯一 DONE，澄清关联来源 run 与补答 | 终态条件更新成功的一方提交。补答创建下一轮，不能把旧 NEEDS_INPUT 改为 RUNNING |
 | evidence / artifact / report | owner、来源任务、视频版本、授权范围、内容摘要、对象键、长度、可用状态 | 大对象先写私有临时位置，校验后提交索引与回执。写失败或遗留对象由后台核对，禁止以文件存在来判断任务成功 |
 | operation / work / attempt | operation_id、run_id、kind、generation、phase、continuation、work_key、lease、reservation、usage | 提交等待状态与续接内容。工作结果只允许匹配代次和有效占用者写入。远程调用在事务外，未知调用保留记录 |
-| feedback_job / preparation / rerank_slot | 保留 [作业和尝试](../../EchoFrame/agent/src/main/resources/db/migration/V8__feedback_analysis_jobs.sql#L6-L53)、[准备](../../EchoFrame/agent/src/main/resources/db/migration/V12__feedback_preparation.sql#L1-L8) 和 [重排槽](../../EchoFrame/agent/src/main/resources/db/migration/V28__feedback_rerank_slots.sql#L1-L8) 的区别 | 选材和计费独立去重，重入时按已有结果决定继续或降级 |
-| video_work / notes_job / dependency / call / document | 视频、版本、策略、请求绑定、授权、依赖、预算、质量与覆盖范围。参考 [视频工作](../../EchoFrame/agent/src/main/resources/db/migration/V29__video_content_work.sql#L1-L30)、[笔记](../../EchoFrame/agent/src/main/resources/db/migration/V32__video_notes_foundation.sql#L1-L24)、[文档](../../EchoFrame/agent/src/main/resources/db/migration/V35__notes_document_publication.sql#L1-L7) | 复用、订阅、重试与发布各自检查版本。不同用户不能靠内容相同绕过授权 |
-| creator_draft | run、owner、kind、items、basis、state、revision。原版 [V6](../../EchoFrame/agent/src/main/resources/db/migration/V6__creator_drafts.sql#L1-L5) 使用 run 和序列化内容 | 条件更新冻结，出事务调用 Java，原载荷确认，细节见 [05](05-business.md) |
+| feedback_job / preparation / rerank_slot | 保留 [作业和尝试](../../EchoVideo/agent/src/main/resources/db/migration/V8__feedback_analysis_jobs.sql#L6-L53)、[准备](../../EchoVideo/agent/src/main/resources/db/migration/V12__feedback_preparation.sql#L1-L8) 和 [重排槽](../../EchoVideo/agent/src/main/resources/db/migration/V28__feedback_rerank_slots.sql#L1-L8) 的区别 | 选材和计费独立去重，重入时按已有结果决定继续或降级 |
+| video_work / notes_job / dependency / call / document | 视频、版本、策略、请求绑定、授权、依赖、预算、质量与覆盖范围。参考 [视频工作](../../EchoVideo/agent/src/main/resources/db/migration/V29__video_content_work.sql#L1-L30)、[笔记](../../EchoVideo/agent/src/main/resources/db/migration/V32__video_notes_foundation.sql#L1-L24)、[文档](../../EchoVideo/agent/src/main/resources/db/migration/V35__notes_document_publication.sql#L1-L7) | 复用、订阅、重试与发布各自检查版本。不同用户不能靠内容相同绕过授权 |
+| creator_draft | run、owner、kind、items、basis、state、revision。原版 [V6](../../EchoVideo/agent/src/main/resources/db/migration/V6__creator_drafts.sql#L1-L5) 使用 run 和序列化内容 | 条件更新冻结，出事务调用 Java，原载荷确认，细节见 [05](05-business.md) |
 | preferences / memory_refs / jobs | 只定义可观察的设置、版本、引用、可用性和作业状态 | 未对齐之前不迁移旧用户的私有数据。读写、删除、重置、回看分别检查身份与版本 |
 
-**并发与重启。** [Java MySQL 写入者](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/storage/MysqlRunRepository.java#L44-L94) 使用专用连接获取并核对锁。Python 若沿用该模式要固定连接，不能让连接池归还后继续把自己当写入者。失锁后停止准入和提交。对照 [原恢复代码](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/storage/MysqlRunRepository.java#L502-L516)，旧 RUNNING 不能任意续跑。切换到多实例将需要额外的接管与隔离设计，不在行为复现首版。
+**并发与重启。** [Java MySQL 写入者](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/storage/MysqlRunRepository.java#L44-L94) 使用专用连接获取并核对锁。Python 若沿用该模式要固定连接，不能让连接池归还后继续把自己当写入者。失锁后停止准入和提交。对照 [原恢复代码](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/storage/MysqlRunRepository.java#L502-L516)，旧 RUNNING 不能任意续跑。切换到多实例将需要额外的接管与隔离设计，不在行为复现首版。
 
 ## 5. 可观测性与运行验收
 
-1. 记录 run、trace、span、operation、model_revision、工具耗时、队列等待、用量、取消原因和最终错误。保留 [TraceEnvelope 1.1](../../EchoFrame/agent/src/main/java/com/tianmu/agent/harness/trace/TraceEnvelope.java#L8-L19) 兼容输出。文件和 Kafka 走本地暂存与导出，OTLP 为另一条导出路径。
-2. [ClickHouse 只读归档查询](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/storage/ClickHouseTraceArchive.java#L15-L44) 在端点为空时不可用。文件里有记录不能保证 Trace Studio 在线能查询。[TraceQueryService](../../EchoFrame/agent/src/main/java/com/tianmu/agent/application/TraceQueryService.java#L19-L43) 限 16 个任务和 2000 个 span，并逐任务复验历史权限。[详情](../../EchoFrame/agent/src/main/java/com/tianmu/agent/api/TraceDetailController.java#L19-L34) 另查大小、摘要与来源保护。禁止在日志和例外中输出凭证、私有原文或完整模型请求。
-3. 对齐 [存储健康检查](../../EchoFrame/agent/src/main/java/com/tianmu/agent/health/AgentStorageHealthIndicator.java#L10-L32)。数据库、对象存储、尚未落定的终态影响就绪。Trace 与可重建缓存失效不能导致探针不停重启进程。区分网站用来校验真实登录的 Redis 和助手自己的可选缓存。
+1. 记录 run、trace、span、operation、model_revision、工具耗时、队列等待、用量、取消原因和最终错误。保留 [TraceEnvelope 1.1](../../EchoVideo/agent/src/main/java/com/tianmu/agent/harness/trace/TraceEnvelope.java#L8-L19) 兼容输出。文件和 Kafka 走本地暂存与导出，OTLP 为另一条导出路径。
+2. [ClickHouse 只读归档查询](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/storage/ClickHouseTraceArchive.java#L15-L44) 在端点为空时不可用。文件里有记录不能保证 Trace Studio 在线能查询。[TraceQueryService](../../EchoVideo/agent/src/main/java/com/tianmu/agent/application/TraceQueryService.java#L19-L43) 限 16 个任务和 2000 个 span，并逐任务复验历史权限。[详情](../../EchoVideo/agent/src/main/java/com/tianmu/agent/api/TraceDetailController.java#L19-L34) 另查大小、摘要与来源保护。禁止在日志和例外中输出凭证、私有原文或完整模型请求。
+3. 对齐 [存储健康检查](../../EchoVideo/agent/src/main/java/com/tianmu/agent/health/AgentStorageHealthIndicator.java#L10-L32)。数据库、对象存储、尚未落定的终态影响就绪。Trace 与可重建缓存失效不能导致探针不停重启进程。区分网站用来校验真实登录的 Redis 和助手自己的可选缓存。
 4. 独立计量模型、媒体、工具、SSE 和等待队列的上限。断开订阅不等于取消任务。关闭服务先停止接新任务，再处理在途写入与待交付事件，最后交还写锁。仅在可控环境用中断、丢回包、归档不可用等案例验收，不需要为阅读文档安装中间件。
 
 ### 自测

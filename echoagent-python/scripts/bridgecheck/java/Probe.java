@@ -54,6 +54,7 @@ public class Probe {
             reject("FORBIDDEN",()->metrics.query(creds,1002,day,"bullet_count"));
             reject("INVALID_COMMENT_CONTEXT",()->snapshot.export(creds,new BusinessFeedbackSnapshot.Request(1005,first,last,both)));
             reject("INVALID_ANALYSIS_RANGE",()->snapshot.export(creds,new BusinessFeedbackSnapshot.Request(1001,first.minusDays(31),last,both)));
+            if(args.length==2 && args[1].equals("serve")) ReadHttp.serve(mapper, metrics, analysis, snapshot);
         }
     }
 }

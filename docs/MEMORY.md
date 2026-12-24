@@ -1,6 +1,6 @@
 # 个人记忆接口的兼容性与验证
 
-2026-12-24 复核。上游为 EchoFrame `a9fefd4956`。范围限于 [PersonalMemoryController 的 HTTP 边界](../EchoFrame/agent/src/main/java/com/tianmu/agent/api/PersonalMemoryController.java)和本机演示账号的接口响应。Python 对应 [memory.py](../echoagent-python/src/echoagent/memory.py)。
+2026-12-24 复核。上游为 EchoVideo `a9fefd4956`。范围限于 [PersonalMemoryController 的 HTTP 边界](../EchoVideo/agent/src/main/java/com/tianmu/agent/api/PersonalMemoryController.java)和本机演示账号的接口响应。Python 对应 [memory.py](../echoagent-python/src/echoagent/memory.py)。
 
 ## 第三轮增量
 
@@ -39,7 +39,7 @@ Python 保留首轮部署默认值，开放本人管理接口，自动提取默�
 
 ## 复核范围
 
-原版独立实例使用 `demo-bob`，未连接实际网站、第三方模型或对象存储。本实验首先在该 MySQL 8.4.2 实例中执行 `CREATE DATABASE bridgecheck DEFAULT CHARACTER SET utf8mb4`，使用实例默认排序规则。V7 创建 `fk_focus_session` 因 tenant_id 排序规则不兼容而失败。改用**全新临时库**并明确指定 `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`，原始 36 个 Flyway 迁移全部完成。可核对 [V1 的表级排序规则](../EchoFrame/agent/src/main/resources/db/migration/V1__agent_storage.sql) 和 [V7 的外键](../EchoFrame/agent/src/main/resources/db/migration/V7__conversation_focus.sql)。以上结论限于本次实例和上游版本，不代表其他库也存在同一问题。这次复核没有修改原版源码或既有数据库。
+原版独立实例使用 `demo-bob`，未连接实际网站、第三方模型或对象存储。本实验首先在该 MySQL 8.4.2 实例中执行 `CREATE DATABASE bridgecheck DEFAULT CHARACTER SET utf8mb4`，使用实例默认排序规则。V7 创建 `fk_focus_session` 因 tenant_id 排序规则不兼容而失败。改用**全新临时库**并明确指定 `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`，原始 36 个 Flyway 迁移全部完成。可核对 [V1 的表级排序规则](../EchoVideo/agent/src/main/resources/db/migration/V1__agent_storage.sql) 和 [V7 的外键](../EchoVideo/agent/src/main/resources/db/migration/V7__conversation_focus.sql)。以上结论限于本次实例和上游版本，不代表其他库也存在同一问题。这次复核没有修改原版源码或既有数据库。
 
 Python 在 `echoagent-python/` 运行 `.venv/bin/python -m pytest -q tests/test_memory_v2.py tests/test_model_memory.py`。这些测试使用本地 SQLite 和模拟模型，验证已观察到的返回字段、计数、权限及幂等行为。Python 的额外验证包括任务失败、重复重试和重置后的作业清理。
 

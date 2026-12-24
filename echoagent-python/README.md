@@ -2,7 +2,7 @@
 
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 
-[第三轮迁移验收](../docs/ROUND3.md) · [账号分流与回退](../docs/ROLLOUT.md)
+[第四轮迁移验收](../docs/ROUND4.md) · [离线评测](../docs/EVALUATION.md) · [账号分流与回退](../docs/ROLLOUT.md)
 
 ## 配置
 
@@ -14,7 +14,7 @@
 | ECHO_BRIDGE_URL | Java 网站的受信服务前缀。适配器自动补全 /internal/agent。使用真实业务时需要网站启用相应能力和有效用户令牌 |
 | ECHO_DATABASE | 默认为内存 SQLite。文件示例 `sqlite+aiosqlite:///./echo.db`。MySQL 示例 `mysql+asyncmy://USER:PASSWORD@HOST:3306/echoagent_python?charset=utf8mb4`。使用独立数据库，不要指向网站或旧助手库 |
 | ECHO_MODEL_URL、ECHO_MODEL_NAME、ECHO_MODEL_TOKEN | 三项同时设置，地址以服务前缀为准，例如 https://provider.example/v1。会向服务商发起 chat/completions 请求。可能产生费用。未配置时使用确定性业务分支 |
-| ECHO_MODEL_CATALOG | 本地 JSON 文件，格式见 [models.example.json](../EchoFrame/agent/models.example.json)。与单模型三项互斥。只在本地受信目录配置。新任务读取最新版本，旧任务按已选版本继续，无法复原时停止 |
+| ECHO_MODEL_CATALOG | 本地 JSON 文件，格式见 [models.example.json](../EchoVideo/agent/models.example.json)。与单模型三项互斥。只在本地受信目录配置。新任务读取最新版本，旧任务按已选版本继续，无法复原时停止 |
 | ECHO_MODEL_FIRST、ECHO_MODEL_STREAM | 分别设为 1 后启用[原生工具](../docs/NATIVE.md)与提供商 SSE。默认仅在最终文本通过检查后向浏览器提交分段事件 |
 | ECHO_LIVE_CHAT | 默认 0。与 ECHO_MODEL_STREAM 同时打开后，符合条件的简短日常对话实时输出。中途失败时用户可能已看到部分文字，最终结果以 ANSWER 和 DONE 为准 |
 | ECHO_MODEL_DISCOVERY | 设为 1 才查询默认提供商的 /models。成功缓存十分钟，失败返回空列表并缓存三十秒。发现的参数不覆盖预算 |
@@ -25,6 +25,7 @@
 | ECHO_MODEL_PREFERENCES | 默认为 0。设为 1 后，普通模型对话最多携带四条当前可用的本人用户级偏好。该开关不影响视频与反馈处理 |
 | ECHO_MODEL_SCOPED_PREFERENCES | 默认 0。另需打开 ECHO_MODEL_PREFERENCES，允许本轮明确点名的主题和当前有权访问的视频偏好参与普通对话。详见[个人记忆](../docs/MEMORY.md) |
 | ECHO_VIDEO_REUSE | 默认 0。播放点提问可按授权和来源版本复用已经分析的区间，见[视频说明](src/echoagent/video/README.md) |
+| ECHO_FEEDBACK_REQUIRE_VISUAL | 默认 0。设为 1 时，没有可用画面的反馈报告先询问用户是否接受仅基于留言的分析。确认有效期为 24 小时。见[报告流程](src/echoagent/feedback/README.md) |
 | ECHO_FEEDBACK_NEIGHBORS、ECHO_FEEDBACK_VECTOR_PRUNE | 均默认 0。分别允许持久向量近邻查询、完整授权预热后清退过期版本。详见[反馈说明](src/echoagent/feedback/README.md) |
 | ECHO_ALLOW_PUBLISH | 默认为 0。真实业务发布还要求授权通过、预览成功和用户单独确认。只在可核对写入结果的隔离环境启用 |
 

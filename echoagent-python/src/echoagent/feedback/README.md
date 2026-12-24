@@ -2,6 +2,16 @@
 
 通过 `POST /api/agent/runs` 提交任务。默认演示模式的创作者令牌是 `demo`，示例视频为 `1001`。业务模式仅使用 Java 网站当前授权的数据。首次读取、写入和交付前都需验证视频作者权限。演示数据只用于检查流程，不能用于验证真实业务指标或模型质量。
 
+## 需要画面时如何确认仅分析留言
+
+`ECHO_FEEDBACK_REQUIRE_VISUAL=1` 为可选的报告策略，默认关闭。打开后，有有效留言的反馈报告先核实画面。演示素材不作为真实画面证据。未配置视觉模型、已知视觉服务异常或超时时，不向主题模型发起归纳请求，返回 `NEEDS_INPUT`。权限不足、版本改变、未决派发与损坏证据不会自动转入文本分析。
+
+1. 发送“给视频1001做一份观众反馈报告”。页面指定的上海起止时间均按原值使用，含起点、不含终点，最长 30 天。完整时间段不会只取首日。
+2. 依照提示，在同一会话用原 `sessionId` 与最新澄清的 `replyToRunId` 回复“只看评论和弹幕”。单来源使用“只看评论”或“只看弹幕”。也可回复“取消”。客户端只传会话编号时，紧接澄清的精确确认语也可继续。首次请求如已明确写出“给视频1001做一份观众反馈报告，只看评论和弹幕”，可直接分析文本。
+3. [确认逻辑](consent.py)限最初请求后的 24 小时，模糊回复不重置时限。确认前复核原账号、会话、视频、可用来源版本和材料完整性，确认后复制已校验的原始快照，不重复导出、不再请求视觉服务。报告 JSON 中 `scope.feedback_only_confirmed` 标记明确选择，`scope.grounding` 为 `FEEDBACK_ONLY`。这只表明取材范围，不代表此前视觉请求没有产生费用。
+
+[回归](../../../tests/test_feedback_v4_consent.py)覆盖重启、撤权、错误选号、跨账户、重复确认、超时和来源边界。
+
 ## 试用
 
 提交下面的请求体。终态 `SUCCEEDED` 的 `answer.evidenceIds` 可用于同一 run 的证据读回。后续提问需带原 `sessionId`。
@@ -87,7 +97,7 @@
 
 测试在项目目录执行 `python -m pytest -q tests/test_feedback*.py`。单元测试使用本地 SQLite 和 HTTPX 的 MockTransport。另在隔离 MySQL 8.4.2 上完成了[Java 网站快照跨语言复核](../../../scripts/bridgecheck/README.md)，共 24 份快照和 12 份日指标。未连接生产库或线上服务。
 
-- 迁移基线是 EchoFrame `a9fefd4` 的 `BusinessFeedbackSnapshot.write()`、`BusinessDanmakuAnalysis.validateRange()`、`FeedbackOperationController` 和 `ReportController`。本版与 Java 接口保持同样的入口和关键字段，尚未做双环境逐字段对照。默认七天、关键词分类、100 组筛选和贪心分组是本版选择。
+- 迁移基线是 EchoVideo `a9fefd4` 的 `BusinessFeedbackSnapshot.write()`、`BusinessDanmakuAnalysis.validateRange()`、`FeedbackOperationController` 和 `ReportController`。本版与 Java 接口保持同样的入口和关键字段，尚未做双环境逐字段对照。默认七天、关键词分类、100 组筛选和贪心分组是本版选择。
 - 仅使用单写进程。导出上限为两万条、64 MiB 和每行 256 KiB。解析按行限制缓冲，完整记录先在进程中核验，再按来源分块存入独立 SQL 文档表。读取时复核对象归属、长度、摘要和计数。尚无外部对象存储、跨工作进程租约接管或线上吞吐验证。
 - 新增 [阶段测试](../../../tests/test_feedback_v2_stages.py) 和 [向量测试](../../../tests/test_feedback_v2_vectors.py)。参照上游 FeedbackWarmWorker.poll、FeedbackVectorIndex.Reference、MilvusFeedbackVectorIndex.fetchEntries、FeedbackPlanner.validate、FeedbackRerankConfirmation.validate 与 FeedbackReportWriting.validate。HTTPX 模拟响应仅验证协议分支。尚未对接真实 Canal、Milvus、供应商或 Java 服务。
 - 保留差异包括向量截断和独立版本键、贪心分桶、批次与运行预算、验证规则及缓存寿命管理。未实现跨进程提案共享、完整语义核验和帧级因果判断。向量、重排和视觉模型用量未纳入主题模型账单。

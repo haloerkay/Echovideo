@@ -52,21 +52,6 @@ def verify_text(text):
         raise AgentError("INVALID_ANSWER")
 
 
-def previous_chat(t):
-    p = t.previous
-    if not p or p.get("videoId") or p.get("historyAccess") or p.get("evidence") or p.get("memoryRefs"):
-        return None
-    if t.reply_to and p.get("chatPending") and p.get("status") == "NEEDS_INPUT":
-        text = p["clarification"]
-    elif p.get("plainChat") and p.get("status") == "SUCCEEDED" and _FOLLOW.search(t.message.strip()):
-        text = p["answer"]["text"]
-    else:
-        return None
-    if not text or _SECRET.search(p["message"] + text):
-        return None
-    return {"user": p["message"][:500], "assistant": text[:800]}
-
-
 def publication(raw, today):
     if raw in {"上周", "本周"}:
         start = today - timedelta(days=today.weekday())

@@ -169,6 +169,8 @@ def build_report(
         "end": request["end"],
         "grounding": "VIDEO_GROUNDED" if video else "FEEDBACK_ONLY",
     }
+    if job.get("confirmed_from") or job.get("feedback_only"):
+        scope["feedback_only_confirmed"] = True
     if job.get("focus"):
         scope["report_focus"] = job["focus"]
     if job.get("video_fallback_reason"):
@@ -249,7 +251,9 @@ def render(report: dict) -> str:
         pieces.append(f"<article><h2>视频抽样概览</h2>{escape(report['videoSummary'])}</article>")
         for frame in report["videoDetails"].get("peakFrames", []):
             pieces.append(picture_html(frame, "弹幕密集时段采样"))
-    if "video_fallback_reason" in scope:
+    if scope.get("feedback_only_confirmed"):
+        pieces.append("<p>已按你的确认仅分析本次留言快照，未用视频画面推断观众意图。</p>")
+    elif "video_fallback_reason" in scope:
         pieces.append("<p>视频分析暂不可用，以下仅依据观众留言。</p>")
     for topic in report["topics"]:
         pieces.extend(

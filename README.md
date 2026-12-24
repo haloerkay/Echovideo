@@ -1,120 +1,115 @@
-# Echovideo
+<div align="center">
 
-视频社区与创作者助手。Vue 提供首页、视频播放、个人助手和运行追踪，Java 网站负责账号、视频与互动，Python 助手支持多轮查数、分析片段、生成反馈报告和预览互动草稿。
+<img src="EchoVideo/images/readme/echovideo.svg" width="315" alt="EchoVideo">
 
-**当前为可独立运行的迁移预览版。** 仓库已完整收录 [Vue 前端](EchoFrame/front/)、[Java 业务后端](EchoFrame/src/)、[原 Java Agent](EchoFrame/agent/)、[部署配置](EchoFrame/deploy/) 和 [演示素材](EchoFrame/materials/)。普通克隆和下载 ZIP 都能取得这些文件。Python 侧提供同名 HTTP 路由和一组隔离演示数据。网站仍负责授权、业务统计和实际写入。真实网站、模型计费、历史数据迁移与线上切流尚未验收。
+**一个带创作者 AI 助手的视频社区**
 
-[Python 服务](echoagent-python/) · [第三轮验收与兼容差异](docs/ROUND3.md) · [账号分流与回退](docs/ROLLOUT.md) · [原架构与迁移设计](docs/echoagent-python/README.md) · [反馈报告](echoagent-python/src/echoagent/feedback/README.md) · [视频和笔记](echoagent-python/src/echoagent/video/README.md)
+从一句「昨天有多少条弹幕？」开始，沿着观众的原话找到值得修改的片段，写好回复，再决定是否发送。
+
+[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[验证结果](docs/ROUND4.md)　·　[开发指南](docs/START.md)
+
+</div>
+
+[![EchoVideo 视频社区首页](EchoVideo/images/readme/home.png)](docs/START.md)
 
 ## 快速启动
 
-准备 Python 3.11 和 Node.js 22.13+ 或 24。完成普通克隆后，在仓库根目录选择一个命令。首次运行需要联网安装依赖。等待终端提示端口就绪后再打开页面。
+想直接和助手对话，准备 Python 3.11+、Node.js 22.13+ 或 24 LTS 和 npm。首次运行会联网安装依赖并构建页面。
 
-```bash
+```sh
 git clone https://github.com/haloerkay/Echovideo.git
 cd Echovideo
 python3 scripts/run_site.py assistant
 ```
 
-| 用途 | 命令 | 打开页面 |
-|---|---|---|
-| 直接提问，Vue 连接 Python，使用本地合成数据 | `python3 scripts/run_site.py assistant` | [个人助手](http://127.0.0.1:8210/agent) |
-| 浏览原版首页、视频和 14 段预录问答 | `python3 scripts/run_site.py preview` | [静态体验版](http://127.0.0.1:4173/EchoFrame/) |
-| 完整 Java 业务站点、Vue 和 Python 助手 | `python3 scripts/run_site.py dev` | [开发站点](http://127.0.0.1:8080/) |
-| 完整站点使用原版 Java Agent | `python3 scripts/run_site.py dev --agent java` | [开发站点](http://127.0.0.1:8080/) |
+打开 [个人助手](http://127.0.0.1:8210/agent)，发送 **查询视频1001昨天的弹幕数**，再追问 **那前天呢？**。尝试比较两次回答中的日期，点击「查看过程」核对查询记录。
 
-前两种模式不需要业务中间件。完整站点请先按[启动指南](docs/START.md)准备 JDK 17、MySQL、Redis、MinIO、Elasticsearch、RocketMQ、Canal 和环境变量。可以先加 `--check` 检查本地配置。停止使用 Ctrl+C，已有构建可加 `--skip-build`。
+这个模式用 Vue 页面连接本机 Python 服务，使用固定演示账号与合成数据。无需模型密钥、Java 或数据库服务。重启后清空会话，确认草稿也只会模拟发送。想试试画面缺失时的确认流程，可以在启动命令末尾加 `--require-visual`。
 
-## 手动启动原版前端
+| 想体验什么 | 在仓库根目录运行 | 本机入口 |
+| --- | --- | --- |
+| 浏览首页、播放视频、查看预录问答 | `python3 scripts/run_site.py preview` | [视频社区](http://127.0.0.1:4173/EchoVideo/) |
+| 自由提问、生成新报告、编辑草稿 | `python3 scripts/run_site.py assistant` | [个人助手](http://127.0.0.1:8210/agent) |
+| 登录开发站点，使用 Python 助手 | `python3 scripts/run_site.py dev` | [开发站点](http://127.0.0.1:8080/) |
+| 在同一套前端对照 Java Agent | `python3 scripts/run_site.py dev --agent java` | [开发站点](http://127.0.0.1:8080/) |
 
-在仓库根目录运行以下命令，使用 Node.js 22 或 24 打开本地静态体验版。访问 [http://127.0.0.1:4173/EchoFrame/](http://127.0.0.1:4173/EchoFrame/)。此模式展示原版视频和问答回放。
+前两项可独立运行。完整开发站点需要 JDK 17、业务中间件和隔离数据库，请按[启动指南](docs/START.md)准备，先运行 `python3 scripts/run_site.py dev --check`。用 Ctrl+C 停止，已有可用构建时可加 `--skip-build`。
 
-```bash
-cd EchoFrame/front
-npm ci
-npm run build:pages
-npm run preview:pages
-```
+## 视频社区
 
-完整网站使用 [EchoFrame/](EchoFrame/) 作为工作目录。已取得源码可跳过原版文档中的克隆步骤。原版启动顺序和依赖见[完整网站运行指南](EchoFrame/docs/QUICKSTART.md#方式三运行完整网站)。使用 Python Agent 接入业务时，将 8201 端口留给 Python 服务，设置 `ECHO_MODE=business` 和 `ECHO_BRIDGE_URL=http://127.0.0.1:8101/api`，配置单独的数据库并启动业务桥。
+在首页选择分区，进入播放页观看视频与弹幕，再到作者主页浏览其他投稿。静态预览内置 12 段视频和 14 段问答回放。开发站点支持账号登录、投稿、搜索、收藏、评论与实时弹幕。
 
-## Python 助手演示
+| 播放页 | 作者主页 |
+| --- | --- |
+| ![视频播放、弹幕与评论](EchoVideo/images/readme/watch.png) | ![作者空间与投稿列表](EchoVideo/images/readme/profile.png) |
 
-在 Python 3.11 环境运行以下命令。网站、原版 Agent 和评测样本均在仓库内。单独运行 Python 演示时不需要 Java 或中间件。
+## 创作者工作台
 
-```bash
-cd echoagent-python
-python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.lock
-python -m pip install --no-deps -e .
-python scripts/smoke.py
-```
+| 试着问助手 | 可以核对什么 |
+| --- | --- |
+| 查询视频1001昨天的弹幕数 → 那前天呢？ | 是否沿用同一视频，是否按上海时间切换了业务日 |
+| 给视频1001做一份观众反馈报告 | 报告中的主题、留言样本与时间分布，哪些结论有原文支撑 |
+| 给视频1001生成评论草稿 | 逐条预览、修改和勾选，只有明确确认的内容才会进入发送流程 |
 
-演示脚本只在本机临时端口启动服务，检查真实 HTTP 和事件流，最后自动退出。它会忽略进程中的 `ECHO_*` 配置，使用合成素材，不向模型提供商或网站发请求。
+| 多轮查数 | 观众反馈报告 |
+| --- | --- |
+| ![同一会话中切换查询日期](EchoVideo/images/readme/chat.png) | ![报告中的反馈主题和样本](EchoVideo/images/echovideo-assistant-current.png) |
 
-保留服务供手动浏览时，在未设置任何业务或模型变量的终端中运行以下命令。默认内存库随服务退出清空。请勿将带固定测试令牌的演示服务暴露在公网。
+<details>
+<summary>查看互动草稿与移动端页面</summary>
 
-```bash
-python -m uvicorn echoagent.app:app --host 127.0.0.1 --port 8201 --workers 1
-```
+![预览和编辑互动草稿](EchoVideo/images/readme/draft.png)
 
-另开一个终端。首次请求返回 202 以及任务地址。把结果中的 runId 填入第二条请求，sessionId 可用于下轮追问。
+<p align="center">
+  <img src="EchoVideo/images/readme/mobile-chat.png" width="36%" alt="移动端个人助手">
+  <img src="EchoVideo/images/readme/mobile-trace.png" width="36%" alt="移动端运行追踪">
+</p>
 
-```bash
-curl -i http://127.0.0.1:8201/api/agent/runs \
-  -H 'Authorization: Bearer demo' -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: example-001' \
-  -d '{"message":"这条视频昨天有多少条弹幕？","context":{"videoId":"1001"}}'
+</details>
 
-curl -N -H 'Authorization: Bearer demo' \
-  http://127.0.0.1:8201/api/agent/runs/RUN_ID/events
-```
+### Trace Studio
 
-[交互式 API 文档](http://127.0.0.1:8201/docs)可查看请求体。需要登录的请求带上 Authorization 头。演示用户 `demo` 管理 1001 和 1002，`other` 管理 2001。另有工程用例身份 `demo-alice` 与 `demo-bob`。新一轮使用新的幂等键。相同键只用于重传相同内容。
+从助手回复进入运行记录，沿时间线查看任务分支、工具调用和交付结果。下图来自静态预览的示例追踪。用它对照连续两次查数，能看出助手何时复用已有结果，何时需要重新查询。
 
-| 尝试的问题 | 观察要点 |
-|---|---|
-| 这条视频昨天有多少条弹幕？ → 那前天呢？ | 上下文传 1001。两天均为 128。比较两份证据中的日期和任务标识 |
-| 给这条视频做一份观众反馈报告 → 查看上次报告 | 通过 artifacts 拿到报告 ID，用带鉴权的 reports 接口读取 HTML 或 JSON |
-| 只看视频 1001 第 10 秒到第 20 秒发生了什么 | 核对时间范围和画面采样位置 |
-| 给视频 1001 生成评论草稿 | 只生成待预览草稿。演示确认只记录模拟回执 |
+[![Trace Studio 任务执行图与调用详情](EchoVideo/images/readme/trace.png)](docs/START.md)
 
-## 执行边界
+## 系统架构
 
 ```mermaid
-flowchart LR
-  Client[客户端] --> API[FastAPI]
-  API --> Ledger[任务账本]
-  Ledger --> Graph[LangGraph]
-  Graph --> Query[指标与历史]
-  Graph --> Video[视频与笔记]
-  Graph --> Jobs[观众反馈任务]
-  Graph --> Draft[草稿]
-  Query --> Bridge[Java 网站业务桥]
-  Video --> Bridge
-  Jobs --> Bridge
-  API -->|用户确认| Publish[冻结条目及 ID]
-  Publish --> Bridge
-  Jobs -->|交付前复核| Ledger
-  Ledger -->|事件回放| Client
+flowchart TB
+    Web["Vue 3 · 播放器与创作者工作台"] -->|网站 API| Site["Java 17 · Spring Boot"]
+    Web <-->|WebSocket| WS["Netty 弹幕服务"]
+    WS --> MQ["RocketMQ"] --> Consumer["弹幕消费与幂等写入"] --> DB[("MySQL")]
+    Site --> DB
+    Site --> Storage["MinIO 媒体文件"]
+    DB -. binlog .-> CDC["Canal"] --> Index["Redis 缓存与 Elasticsearch 索引"]
+    Site --> Index
+    Web <-->|HTTP / SSE| Agent["Python · FastAPI + LangGraph"]
+    Agent -->|校验权限、查询、确认写入| Bridge["Java 业务桥"]
+    Bridge --> Site
+    Agent --> Log[("独立任务库与报告存储")]
+    Agent -. 可选 .-> Model["模型服务"]
 ```
 
-网站与 Java Agent 保留原有部署入口。Python 服务以独立进程运行。默认直连选定的 Agent。可在隔离环境另启[按账号分流的网关](docs/ROLLOUT.md)，用不同端口、数据库和独立存储验证双向切换。服务不可达时不会自动转发给另一端。
+- **实时弹幕**　Netty 管理播放连接和广播，RocketMQ 将弹幕交给消费者写入 MySQL。Canal 订阅业务变更，更新缓存和搜索索引。详见[网站架构](EchoVideo/docs/ARCHITECTURE.md)。
+- **查询与生成**　Java 网站负责身份、资源权限和业务事实。Python 服务编排工具调用，保存任务事件与证据，前端通过 SSE 接收进度。模型可选，演示模式可在本地完成查数和规则分析。
+- **写入边界**　助手生成评论或弹幕草稿，用户可以编辑并确认选中的条目。实际写入前重新校验权限。开发启动器默认关闭 Python 的真实发布能力。
+- **双版本运行**　Python 和 Java Agent 共用前端接口，独立保存运行数据。开发时按启动参数选择一个服务。隔离联调可通过[分流与回退指南](docs/ROLLOUT.md)验证切换。
 
-## 复核
+## 源码与文档
 
-在 `echoagent-python/` 和已激活的虚拟环境内执行。完整测试直接读取仓库内的 `EchoFrame/agent/`。
+普通克隆即包含完整源码、前端、部署文件和演示素材，无需初始化 Git 子模块。
 
-```bash
-python scripts/freeze_contracts.py --check
-python scripts/inspect_routes.py
-python -m pytest -q
-ruff check .
-ruff format --check .
-python scripts/rehearse_cutover.py
-```
+| 从哪里开始 | 相关入口 |
+| --- | --- |
+| 浏览网站实现 | [Vue 前端](EchoVideo/front/) · [Java 业务后端](EchoVideo/src/) · [部署配置](EchoVideo/deploy/) · [演示素材](EchoVideo/materials/) |
+| 了解助手编排 | [Python 服务与开关](echoagent-python/) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
+| 追踪一份报告 | [视频分析与笔记](echoagent-python/src/echoagent/video/README.md) · [反馈分析与恢复](echoagent-python/src/echoagent/feedback/README.md) |
+| 对照两种实现 | [Java Agent](EchoVideo/agent/) · [Java 版指南](EchoVideo/README.md) · [迁移设计](docs/echoagent-python/README.md) |
+| 复核行为与差异 | [离线评测](docs/EVALUATION.md) · [第四轮验收](docs/ROUND4.md) · [灰度与回退](docs/ROLLOUT.md) |
+
+Python 版已对齐 49 条公开路由的方法与路径。两种实现对相对日期、默认统计区间和缺少画面时的处理仍有差别。详见[实测对照与未验证项](docs/ROUND4.md)。
 
 ## 来源与授权
 
-上游项目由 Tianmu contributors 开发，按 MIT 授权。这里保留原始来源与版本，Python 移植和迁移文档单独维护。参见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和[原始第三方声明](EchoFrame/docs/THIRD_PARTY.md)。模型服务、第三方素材与用户数据需单独核实使用权限。
+Java 网站、前端与 Java Agent 基于 Tianmu contributors 的 MIT 授权项目，保留[上游来源和版本](NOTICE)。Python 服务在本仓库独立实现。使用前请阅读 [LICENSE](LICENSE)、[原作者声明](EchoVideo/NOTICE) 与[第三方素材说明](EchoVideo/docs/THIRD_PARTY.md)。

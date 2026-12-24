@@ -9,6 +9,7 @@ from langgraph.runtime import Runtime
 
 from . import (
     catalog,
+    dialogue,
     feedback,
     history,
     interaction,
@@ -62,6 +63,8 @@ async def prepare(state: State, runtime: Runtime[Context]):
             "branch": "direct",
             "outcome": Outcome("尚未开启自动记忆，可以通过记忆设置管理偏好。", route="DIRECT"),
         }
+    if exact := dialogue.repeat(t):
+        return {"branch": "direct", "outcome": exact}
     resolved = await native_dialog.resolve(svc, t)
     if isinstance(resolved, Outcome):
         return {"branch": "direct", "outcome": resolved}
@@ -93,7 +96,8 @@ async def prepare(state: State, runtime: Runtime[Context]):
     if plan.waiting:
         return {"branch": "feedback"}
     prefs, refs = await memory.for_chat(svc, t) if target == "model" else ([], [])
-    return native.start(prefs, refs)
+    context = await dialogue.project(svc, t) if target == "model" else None
+    return native.start(prefs, refs, context)
 
 
 async def domain(state: State, runtime: Runtime[Context]):

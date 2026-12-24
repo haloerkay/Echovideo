@@ -34,7 +34,7 @@ def render(row):
             schemaVersion="1.1",
             eventId=str(uuid5(NAMESPACE_URL, tid + sid)),
             serviceName="echoagent-python",
-            serviceVersion="0.3.0",
+            serviceVersion="0.4.0",
             traceId=tid,
             spanId=sid,
             parentSpanId=root if index else "0" * 16,
@@ -49,6 +49,7 @@ def render(row):
 
     public = dict(
         status=s["status"],
+        chatPairs=row["meta"].get("chatPairs", 0),
         steps=s["steps"],
         tools=row["tools"],
         modelCalls=s["totalModelCalls"],

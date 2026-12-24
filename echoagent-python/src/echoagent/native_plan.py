@@ -39,7 +39,9 @@ async def freeze(svc, t, target):
     if not svc.model or not svc.settings.model_first or t.reply_to:
         return None
     message = t.message.strip()
-    if target == "feedback" and audience.direct_read(message):
+    if target == "feedback" and (
+        audience.direct_read(message) or audience.require_visual(svc, message) or audience.text_only(message)
+    ):
         return None
     page = t.context.get("videoId")
     ids = query.explicit_ids(message)

@@ -9,6 +9,7 @@ from uuid import uuid4
 from .catalog import BASELINE, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
+from .task_view import task_view
 
 ACTIVE = {"QUEUED", "RUNNING", "WAITING_OPERATION"}
 
@@ -28,7 +29,7 @@ def policy(settings, choice, now, deadline):
     # deliberately excludes credentials, per-request timestamps and user input.
     limits = {
         "schemaVersion": "1",
-        "semanticsVersion": "echovideo-python-v3",
+        "semanticsVersion": "echovideo-python-v4",
         "foreground": {
             "maxCalls": MAX_CALLS,
             "tokenLimit": TOKEN_LIMIT,
@@ -40,13 +41,14 @@ def policy(settings, choice, now, deadline):
             "runMillis": settings.timeout * 1000,
             "deterministicRouting": not settings.model_first,
         },
-        "context": {"projectionVersion": "echovideo-v2", "recentMessages": 2},
+        "context": {"projectionVersion": "echovideo-v4", "recentMessages": 8, "chatBytes": 6000},
         "business": {
             "resources": {"contracts": fingerprint(BASELINE), "model": (choice or {}).get("revision")},
             "publishEnabled": settings.allow_publish,
             "preferencesEnabled": settings.share_preferences,
             "liveChatEnabled": settings.live_chat,
             "scopedPreferences": settings.scoped_preferences,
+            "feedbackRequireVisual": settings.feedback_require_visual,
         },
     }
     return {
@@ -419,6 +421,7 @@ class Ledger:
                     raise AgentError("INVALID_EVIDENCE")
                 eids.append(eid)
                 row["evidence"].append(dict(fact, id=eid, runId=rid, owner=scope))
+            s["task"] = await task_view(tx, p, row)
             s["answer"] = dict(text=out.text, evidenceIds=eids, dataNotes=out.meta.get("dataNotes", []))
             for item in out.artifacts:
                 if item.get("mediaType") == "text/html" and item["id"].startswith("rp_"):

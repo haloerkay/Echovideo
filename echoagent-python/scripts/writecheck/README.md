@@ -1,6 +1,6 @@
 # 评论和弹幕确认的隔离联调
 
-2026-12-24 使用 EchoFrame `a9fefd4956`、JDK 17、MySQL 8.4.2、Connector/J 9.3.0、Spring 6.2.9、MyBatis-Plus 3.5.12 和 Python 3.11 验证。原网站的评论和弹幕事务写入新建的临时 MySQL 库。Python 侧任务与草稿使用内存 SQLite。只使用合成视频、合成账号和临时凭据。
+2026-12-24 使用 EchoVideo `a9fefd4956`、JDK 17、MySQL 8.4.2、Connector/J 9.3.0、Spring 6.2.9、MyBatis-Plus 3.5.12 和 Python 3.11 验证。原网站的评论和弹幕事务写入新建的临时 MySQL 库。Python 侧任务与草稿使用内存 SQLite。只使用合成视频、合成账号和临时凭据。
 
 ## 如何复现
 
@@ -14,7 +14,7 @@
 
 `--maven-repo` 可以重复指定，脚本只读取所需版本的 JAR，不调用 Maven 下载依赖。编译清单见 [check.py 的 SOURCES 和 VERSIONS](check.py)，其中通用库版本沿用 [bridgecheck/check.py](../bridgecheck/check.py) 的 DEPENDENCIES。网站侧还要有 MyBatis-Plus 的 core、annotation、spring、extension 模块 3.5.12，MyBatis 3.5.19，MyBatis-Spring 3.0.4，Hutool All 5.7.17，Lombok 1.18.30，Jakarta Annotation 2.1.1 和 Validation 3.0.2。缺少依赖时编译前会列出文件名。
 
-[执行器](check.py) 沿用 `bridgecheck.instance`。每次运行在独立临时目录初始化数据库，先禁用网络并设置随机口令，再把 MySQL 和 Java HTTP 服务绑定到 `127.0.0.1` 的随机端口。脚本没有外部网站或数据库地址参数。它从[网站业务表定义](../../../EchoFrame/deploy/site/business-schema.sql)提取 video、user、video_stats、comment、bullet、deleted_bullet 的建表语句，插入两名用户和一个 30 秒视频。Java 写入账号在临时库中只有 SELECT、INSERT、UPDATE 权限，JDBC 使用 TLS。管理操作走私有 socket。执行器退出时关闭临时进程并回收目录。
+[执行器](check.py) 沿用 `bridgecheck.instance`。每次运行在独立临时目录初始化数据库，先禁用网络并设置随机口令，再把 MySQL 和 Java HTTP 服务绑定到 `127.0.0.1` 的随机端口。脚本没有外部网站或数据库地址参数。它从[网站业务表定义](../../../EchoVideo/deploy/site/business-schema.sql)提取 video、user、video_stats、comment、bullet、deleted_bullet 的建表语句，插入两名用户和一个 30 秒视频。Java 写入账号在临时库中只有 SELECT、INSERT、UPDATE 权限，JDBC 使用 TLS。管理操作走私有 socket。执行器退出时关闭临时进程并回收目录。
 
 ## 验证结果
 
@@ -34,6 +34,6 @@
 
 ## 原代码与夹具边界
 
-- [WriteProbe.java](java/WriteProbe.java) 使用 Spring 事务代理，在启动时检查三个写入服务是否已被代理。原版 [CreatorPublicationController.publish](../../../EchoFrame/src/main/java/com/orangecode/tianmu/agentbridge/CreatorPublicationController.java) 调用 [CreatorPublication.publish](../../../EchoFrame/src/main/java/com/orangecode/tianmu/agentbridge/CreatorPublication.java)。后者锁定视频并校验所有者。评论走 [CommentServiceImpl.createAuthorComment](../../../EchoFrame/src/main/java/com/orangecode/tianmu/service/impl/CommentServiceImpl.java)，弹幕走 [BulletIngestionService.persist](../../../EchoFrame/src/main/java/com/orangecode/tianmu/service/BulletIngestionService.java)。这些类、VideoLookup、VideoStatsServiceImpl、四个 Mapper、实体与请求 DTO 直接从仓库内的 EchoFrame 目录编译。
+- [WriteProbe.java](java/WriteProbe.java) 使用 Spring 事务代理，在启动时检查三个写入服务是否已被代理。原版 [CreatorPublicationController.publish](../../../EchoVideo/src/main/java/com/orangecode/tianmu/agentbridge/CreatorPublicationController.java) 调用 [CreatorPublication.publish](../../../EchoVideo/src/main/java/com/orangecode/tianmu/agentbridge/CreatorPublication.java)。后者锁定视频并校验所有者。评论走 [CommentServiceImpl.createAuthorComment](../../../EchoVideo/src/main/java/com/orangecode/tianmu/service/impl/CommentServiceImpl.java)，弹幕走 [BulletIngestionService.persist](../../../EchoVideo/src/main/java/com/orangecode/tianmu/service/BulletIngestionService.java)。这些类、VideoLookup、VideoStatsServiceImpl、四个 Mapper、实体与请求 DTO 直接从仓库内的 EchoVideo 目录编译。
 - HTTP 路由由 JDK HttpServer 提供，未启动完整网站和 Spring MVC。临时鉴权、视频元数据、预检和 Python 媒体分析使用固定输入。预检刻意放行，确保撤权由真实事务识别。UserService 使用原 UserMapper 和 MyBatis-Plus 的通用查询。与作者发布无关的登录、工作区删除和评论监听分支使用受限替身，调用未支持分支会立即失败。未连接真实 JWT、Redis、媒体、模型或业务网站。
 - 弹幕同编号异内容触发原服务的 `IllegalArgumentException`，发布控制器仅定义了 `BridgeException` 的错误映射。探针为该异常生成带类型的 500 响应，完整网站最终 HTTP 状态仍需另验。测试没有覆盖全局异常处理器、删除墓碑重投、跨进程重启或多实例并发。

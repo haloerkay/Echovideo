@@ -1,8 +1,8 @@
 # EchoAgent 现有架构与 Python 等价重构方案
 
-**建议保留 EchoFrame 网站 Java 后端，另建一个 Python Agent 服务，分能力替换原 Java Agent。** 第一版保持原有的作者助手定位。先用“查昨天的弹幕数 → 那前天呢”证明权限、跨轮上下文和业务调用都正确，再用“评论和弹幕共同反映了什么，给出原文”检验异步任务、模型分析和交付。涉及真正发评论、发弹幕的功能放到最后切换。
+**建议保留 EchoVideo 网站 Java 后端，另建一个 Python Agent 服务，分能力替换原 Java Agent。** 第一版保持原有的作者助手定位。先用“查昨天的弹幕数 → 那前天呢”证明权限、跨轮上下文和业务调用都正确，再用“评论和弹幕共同反映了什么，给出原文”检验异步任务、模型分析和交付。涉及真正发评论、发弹幕的功能放到最后切换。
 
-2026-12-24 · 原始设计基线。当前进展请查看[实现记录](../../README.md)。基线为本地 EchoFrame `a9fefd49560f81ecfe11364281d4678161daa8b5`。对照[上游截至本次检索的差异](https://github.com/blackirlsama/EchoFrame/compare/a9fefd49560f81ecfe11364281d4678161daa8b5...7553b0c1294e68cf2fa5e96f2fbe606f61a458a0)，`agent/` 和 Java 网站 `agentbridge/` 两个目录未见差异。网站其他代码有变化，本文的行号以本地版本为准。
+2026-12-24 · 原始设计基线。当前进展请查看[实现记录](../../README.md)。基线为本地 EchoVideo `a9fefd49560f81ecfe11364281d4678161daa8b5`。对照[上游截至本次检索的差异](https://api.github.com/repositories/1147068003/compare/a9fefd49560f81ecfe11364281d4678161daa8b5...7553b0c1294e68cf2fa5e96f2fbe606f61a458a0)，`agent/` 和 Java 网站 `agentbridge/` 两个目录未见差异。网站其他代码有变化，本文的行号以本地版本为准。
 
 ## 怎么读这份方案
 
@@ -32,7 +32,7 @@
 
 ## 二、原有 Java 架构
 
-原项目已经把网站业务与 Agent 分成两个服务。需要替换的核心位于 `EchoFrame/agent/`。网站通过[业务桥](../../EchoFrame/src/main/java/com/orangecode/tianmu/agentbridge/AgentBridgeController.java#L20-L58)提供身份、资源和业务数据，继续负责对业务写入的最终约束。网站内独立运行的[评论值守](../../EchoFrame/src/main/java/com/orangecode/tianmu/application/CommentWatchWorker.java#L38-L49)保留原位。下图概括主要路径，实际装配见[配置对照](06-python.md#L7-L19)。
+原项目已经把网站业务与 Agent 分成两个服务。需要替换的核心位于 `EchoVideo/agent/`。网站通过[业务桥](../../EchoVideo/src/main/java/com/orangecode/tianmu/agentbridge/AgentBridgeController.java#L20-L58)提供身份、资源和业务数据，继续负责对业务写入的最终约束。网站内独立运行的[评论值守](../../EchoVideo/src/main/java/com/orangecode/tianmu/application/CommentWatchWorker.java#L38-L49)保留原位。下图概括主要路径，实际装配见[配置对照](06-python.md#L7-L19)。
 
 ```mermaid
 flowchart TD
@@ -58,27 +58,27 @@ flowchart TD
   API -->|用户确认草稿| Site
 ```
 
-图中省略鉴权细节和独立的索引、笔记、记忆作业。存储框表示逻辑职责，实际有内存和持久化配置。参见[作者助手执行循环](../../EchoFrame/docs/ARCHITECTURE.md#L122-L172)、[分析链路](../../EchoFrame/docs/ARCHITECTURE.md#L174-L206)和[初始任务表结构](../../EchoFrame/agent/src/main/resources/db/migration/V1__agent_storage.sql#L33-L130)。
+图中省略鉴权细节和独立的索引、笔记、记忆作业。存储框表示逻辑职责，实际有内存和持久化配置。参见[作者助手执行循环](../../EchoVideo/docs/ARCHITECTURE.md#L122-L172)、[分析链路](../../EchoVideo/docs/ARCHITECTURE.md#L174-L206)和[初始任务表结构](../../EchoVideo/agent/src/main/resources/db/migration/V1__agent_storage.sql#L33-L130)。
 
 ## 三、先亲眼读五处源码
 
 | 阅读顺序 | 在源码里找什么 | 对 Python 重构的影响 |
 |---|---|---|
-| 1. [AgentController 18–65](../../EchoFrame/agent/src/main/java/com/tianmu/agent/api/AgentController.java#L18-L65) | 接受任务后返回 202，事件、取消、证据各有入口 | FastAPI 要保留任务式协议，断开订阅后任务仍受原有规则管理 |
-| 2. [RequestOrchestrator 33–81](../../EchoFrame/agent/src/main/java/com/tianmu/agent/runtime/RequestOrchestrator.java#L33-L81) | 普通请求与恢复请求各从哪里进入 | 图应有准备和恢复两个入口，已固定的任务不能在恢复时悄悄重选资源 |
-| 3. [ToolRegistry 52–81](../../EchoFrame/agent/src/main/java/com/tianmu/agent/tool/ToolRegistry.java#L52-L81) | 当前任务能看到哪些工具，执行时再查哪些条件 | 仅把 21 个函数一次性绑定给模型会改变产品行为和权限边界 |
-| 4. [CompletionEvaluator 9–33](../../EchoFrame/agent/src/main/java/com/tianmu/agent/runtime/spi/CompletionEvaluator.java#L9-L33) | 结合工具记录、证据与产物回执做出五类决定 | 用独立策略产出 Continue、Await、Deliver、Clarify、Reject，图按决定分流 |
-| 5. [MysqlRunRepository 502–516](../../EchoFrame/agent/src/main/java/com/tianmu/agent/adapters/storage/MysqlRunRepository.java#L502-L516) | 进程重启时，哪些状态收回，哪些任务失败 | 原版会把符合条件的中断 RUNNING 记为 FAILED / RUNNER_LOST。不能把所有节点都自动重放 |
+| 1. [AgentController 18–65](../../EchoVideo/agent/src/main/java/com/tianmu/agent/api/AgentController.java#L18-L65) | 接受任务后返回 202，事件、取消、证据各有入口 | FastAPI 要保留任务式协议，断开订阅后任务仍受原有规则管理 |
+| 2. [RequestOrchestrator 33–81](../../EchoVideo/agent/src/main/java/com/tianmu/agent/runtime/RequestOrchestrator.java#L33-L81) | 普通请求与恢复请求各从哪里进入 | 图应有准备和恢复两个入口，已固定的任务不能在恢复时悄悄重选资源 |
+| 3. [ToolRegistry 52–81](../../EchoVideo/agent/src/main/java/com/tianmu/agent/tool/ToolRegistry.java#L52-L81) | 当前任务能看到哪些工具，执行时再查哪些条件 | 仅把 21 个函数一次性绑定给模型会改变产品行为和权限边界 |
+| 4. [CompletionEvaluator 9–33](../../EchoVideo/agent/src/main/java/com/tianmu/agent/runtime/spi/CompletionEvaluator.java#L9-L33) | 结合工具记录、证据与产物回执做出五类决定 | 用独立策略产出 Continue、Await、Deliver、Clarify、Reject，图按决定分流 |
+| 5. [MysqlRunRepository 502–516](../../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/storage/MysqlRunRepository.java#L502-L516) | 进程重启时，哪些状态收回，哪些任务失败 | 原版会把符合条件的中断 RUNNING 记为 FAILED / RUNNER_LOST。不能把所有节点都自动重放 |
 
 ## 四、技术选择与取舍
 
 **保留一个作者助手，按任务拆工作流。** 用 FastAPI 和 Pydantic 对齐对外契约，HTTPX 调用 Java 业务桥。LangGraph 表达路由、循环和条件分支。执行器和领域代码负责预算、授权、工具参数、结果校验、任务所有权和终态提交。一次简单查数无需引入多个相互委派的 Agent。复杂报告可以在同一系统内拥有独立的分析流程和数据结构。
 
-**保持单一的任务事实来源。** 首版 Python 进程内有界并发，持久化模式采用独立 MySQL 库和私有对象空间。与旧 Java Agent 隔离写入。任务恢复遵循[原有操作分发规则](../../EchoFrame/agent/src/main/java/com/tianmu/agent/runtime/OperationRegistry.java#L8-L27)。LangGraph 检查点只在确有暂停需求的局部流程引入。代价是仍需自己实现不少运行时约束，也暂时没有多副本并行接管任务的承诺。详见[数据模型和事务设计](06-python.md)。
+**保持单一的任务事实来源。** 首版 Python 进程内有界并发，持久化模式采用独立 MySQL 库和私有对象空间。与旧 Java Agent 隔离写入。任务恢复遵循[原有操作分发规则](../../EchoVideo/agent/src/main/java/com/tianmu/agent/runtime/OperationRegistry.java#L8-L27)。LangGraph 检查点只在确有暂停需求的局部流程引入。代价是仍需自己实现不少运行时约束，也暂时没有多副本并行接管任务的承诺。详见[数据模型和事务设计](06-python.md)。
 
 **借鉴 AegisOps 的职责划分。** 它将[调查流程](https://github.com/emma-sue/AegisOps/blob/211e0fddf193218ebcb31eb0f518591a2d60f127/services/agent-service/ops_agent/workflow.py#L167-L182)和[受限工具调查](https://github.com/emma-sue/AegisOps/blob/211e0fddf193218ebcb31eb0f518591a2d60f127/services/agent-service/ops_agent/investigator.py#L119-L163)分层，并让[Java 服务检查最终结果](https://github.com/emma-sue/AegisOps/blob/211e0fddf193218ebcb31eb0f518591a2d60f127/services/ops-api/src/main/java/dev/enterprise/ops/RunService.java#L427-L453)。在这里，Python 检查分析证据与任务交付，Java 网站验证业务授权和实际发布。运维场景的节点顺序、数据结构和固定角色没有必要搬来。结构检查也不能证明总结语义正确，报告还需抽样对照原文。
 
-**先冻结配置，再谈等价。** [默认策略](../../EchoFrame/agent/src/main/resources/application.yml#L134-L177)与[上游演示](../../EchoFrame/docs/AGENT_EVALUATION.md#L5-L14)不同。第一轮按可控业务样本做确定性对照，再分别接真实业务和模型。不能把演示数据、上游运行结果或未绑定的场景计作本人通过。
+**先冻结配置，再谈等价。** [默认策略](../../EchoVideo/agent/src/main/resources/application.yml#L134-L177)与[上游演示](../../EchoVideo/docs/AGENT_EVALUATION.md#L5-L14)不同。第一轮按可控业务样本做确定性对照，再分别接真实业务和模型。不能把演示数据、上游运行结果或未绑定的场景计作本人通过。
 
 ## 五、设计自测
 

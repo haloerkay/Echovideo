@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 project = Path(__file__).resolve().parents[1]
-upstream = project.parent / "EchoFrame"
+upstream = project.parent / "EchoVideo"
 agent = upstream / "agent"
 target = project / "src/echoagent/baseline.json"
 
@@ -27,7 +27,7 @@ def descriptors(name):
 
 def generate():
     # Provenance of the imported source tree, independent of the enclosing
-    # Echovideo HEAD. Descriptor hashes below are computed from the local files.
+    # EchoVideo HEAD. Descriptor hashes below are computed from the local files.
     revision = "a9fefd49560f81ecfe11364281d4678161daa8b5"
     scenarios = json.loads((agent / "eval/scenarios.json").read_text())["cases"]
     tools = descriptors("tool")

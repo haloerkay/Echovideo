@@ -8,6 +8,7 @@ from ..business import valid_id
 from ..contracts import AgentError, Outcome, Task
 from ..model import usage
 from ..query import explicit_ids
+from . import consent
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
 from .reading import original, original_text, ranked, search_feedback
@@ -40,6 +41,16 @@ _LITERAL = re.compile(
 _NUMERALS = dict(zip("一二三四五六七八九十", range(1, 11)))
 
 
+text_only = consent.text_only
+_DATETIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
+_WINDOW = re.compile(rf"(?<![0-9])({_DATETIME})\s*(?:至|到|~|～)\s*({_DATETIME})(?![:0-9.+-])")
+_FOCUS = re.compile(r'(?:聚焦|重点关注|重点看|特别关注)\s*[：:]?\s*[“「‘"]?([^”」’"，。？?]{1,80})')
+
+
+def require_visual(svc, message):
+    return bool(getattr(svc.settings, "feedback_require_visual", False) and _REPORT.search(message))
+
+
 def literal_target(message):
     return _LITERAL.search(message)
 
@@ -47,6 +58,7 @@ def literal_target(message):
 def direct_read(message):
     return bool(
         literal_target(message)
+        or consent.requested_sources(_QUOTED.sub("", message))
         or _SAMPLE.search(message)
         or "弹幕" in message
         and any(pattern.search(message) for pattern in (_HOUR, _MISSING, _REACTION, _SUGGEST))
@@ -91,7 +103,25 @@ def _range(task: Task, message: str, video_id: str) -> dict:
     day = end.replace(hour=0, minute=0, second=0)
     when = re.search(r"昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2}", message)
     recent = re.search(r"(?:近|过去)\s*(\d+|[一二三四五六七八九十])\s*天", message)
-    if when:
+    # Vue's buildReportMessage supplies both endpoints in Shanghai wall time.
+    # Never silently coerce a multi-day interval into the first calendar day.
+    dates = re.findall(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", message)
+    if span := _WINDOW.search(message):
+        try:
+            start, stop = (datetime.fromisoformat(part) for part in span.groups())
+        except ValueError as exc:
+            raise AgentError("INVALID_ANALYSIS_RANGE") from exc
+        if (
+            len(dates) != 2
+            or start < day - timedelta(days=30)
+            or not start < stop <= end
+            or stop - start > timedelta(days=30)
+        ):
+            raise AgentError("INVALID_ANALYSIS_RANGE")
+        end = stop
+    elif len(dates) > 1 or re.search(r"\d{4}-\d{1,2}-\d{1,2}[ T]\d+:", message):
+        raise AgentError("INVALID_ANALYSIS_RANGE")
+    elif when:
         if when[0] in ("昨天", "前天", "今天"):
             start = day - timedelta(days={"昨天": 1, "前天": 2, "今天": 0}[when[0]])
         else:
@@ -155,6 +185,8 @@ def _result(job: dict, text: str, data: dict, tools: list[str], artifacts=None) 
         **data,
     }
     meta = {"videoId": str(request["videoId"]), "feedbackRunId": job["job_id"]}
+    if job.get("required_version"):
+        meta["videoEvidence"] = {"videoId": meta["videoId"], "sourceVersion": job["required_version"]}
     if job.get("video"):
         meta["videoEvidence"] = {"videoId": meta["videoId"], "sourceVersion": job["video"]["sourceVersion"]}
     return Outcome(
@@ -301,7 +333,7 @@ async def _observe(svc, task, job, start=None, end=None):
             str(job["request"]["videoId"]),
             start_ms=start,
             end_ms=end,
-            source_version=task.context.get("sourceVersion"),
+            source_version=job.get("required_version", task.context.get("sourceVersion")),
         )
         job["video"] = {
             k: facts[k]
@@ -317,11 +349,44 @@ async def _observe(svc, task, job, start=None, end=None):
             )
         }
     except AgentError as exc:
-        if exc.code not in ("VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE"):
+        if exc.code not in ("VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE") and not (
+            job.get("require_visual") and exc.code == "VIDEO_CONTENT_UNAVAILABLE"
+        ):
             raise
         job["video_fallback_reason"] = exc.code
     finish_video(job, before)
     await persist(svc.store, task.principal.owner, job)
+
+
+async def _visual_gate(svc, task, job):
+    from ..video.bridge import video
+
+    v = video(svc)
+    vid = str(job["request"]["videoId"])
+    version = task.context.get("sourceVersion")
+    if version:
+        job.setdefault("required_version", version)
+    if job.get("video_fallback_reason"):
+        return consent.proposal(task, job)
+    if not job.get("video"):
+        # No synthesized footage can fulfill an explicit real-media requirement.
+        try:
+            if v.demo:
+                raise AgentError("VIDEO_MODEL_UNAVAILABLE")
+            v.require_models()
+        except AgentError as error:
+            if error.code != "VIDEO_MODEL_UNAVAILABLE":
+                raise
+            job["video_fallback_reason"] = error.code
+        else:
+            source = await v.source(task.principal, vid)
+            if job.setdefault("required_version", source["sourceVersion"]) != source["sourceVersion"]:
+                raise AgentError("VIDEO_VERSION_CHANGED", 409)
+            await _observe(svc, task, job)
+    if job.get("video_fallback_reason"):
+        return consent.proposal(task, job)
+    if not job.get("video") or job["video"].get("sourceVersion") != job.get("required_version"):
+        raise AgentError("INVALID_EVIDENCE")
 
 
 async def _analyze(svc, task, job, message, materials):
@@ -329,13 +394,11 @@ async def _analyze(svc, task, job, message, materials):
     if job.get("revision", revision) != revision:
         raise AgentError("ANALYSIS_REVISION_UNAVAILABLE")
     job.update(analysis=analysis, revision=revision)
-    job.setdefault("force_refresh", bool(_REFRESH.search(_QUOTED.sub("", message))))
-    if focus := re.search(r'(?:聚焦|重点关注|重点看|特别关注)[“「‘"]?([^”」’"，。？?]{1,80})', message):
-        job["focus"] = focus[1].strip()
     if job.get("video_reserved") or job.get("pending_call"):
         raise AgentError("OPERATION_RESULT_UNKNOWN")
     if (
         re.search(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)", message)
+        and not job.get("feedback_only")
         and "video" not in job
         and "video_fallback_reason" not in job
     ):
@@ -478,6 +541,12 @@ async def _process(svc, task, job, message, *, literal=None):
     if not report and _SEARCH.search(message):
         return _search(job, rows, message)
     materials = Materials(rows)
+    job.setdefault("force_refresh", bool(_REFRESH.search(_QUOTED.sub("", message))))
+    if focus := _FOCUS.search(message):
+        job["focus"] = focus[1].strip()
+    if job.get("require_visual") and materials.eligible:
+        if question := await _visual_gate(svc, task, job):
+            return question
     if not materials.eligible:
         if not report or rows:
             return _empty(job, rows)
@@ -506,7 +575,7 @@ async def _process(svc, task, job, message, *, literal=None):
             text += "重排未完成的候选已按原序选取。"
     if job.get("video_fallback_reason"):
         text += "视频分析暂不可用，本次仅依据留言。"
-    tools = ["analyze_video_content"] if job.get("video") or job.get("video_fallback_reason") else []
+    tools = ["analyze_video_content"] if job.get("video") or "video_usage" in job else []
     if not report:
         for topic in document["topics"][:3]:
             rep = topic["representatives"][0]
@@ -537,6 +606,13 @@ async def _process(svc, task, job, message, *, literal=None):
 
 async def execute(svc, task: Task) -> Outcome:
     p, prior, message = task.principal, task.previous, task.message
+    if prior.get("feedbackConsent") and (task.reply_to or text_only(message)):
+        source = await consent.resolve(svc, task)
+        if isinstance(source, Outcome):
+            return source
+        return await _execute_job(svc, task, "观众反馈报告", str(source["request"]["videoId"]), source=source)
+    if text_only(message) and not task.reply_to:
+        return Outcome(clarification="请先指定一份需要继续的反馈报告。", route="CLARIFY")
     quoted = literal_target(message)
     literal = quoted[1] if quoted else None
     if quoted:
@@ -592,10 +668,26 @@ async def execute(svc, task: Task) -> Outcome:
             route="CLARIFY",
             meta={"feedbackPending": True},
         )
+    return await _execute_job(svc, task, message, video_id, literal=literal)
+
+
+async def _execute_job(svc, task, message, video_id, *, literal=None, source=None):
+    p = task.principal
     job = await svc.store.get(p.owner, JOBS, task.run_id)
     if not job:
-        job = new_job(svc, task, _range(task, message, video_id))
+        request = source["request"] if source else _range(task, message, video_id)
+        job = new_job(svc, task, request)
         job["workflow"] = "feedback-v2"
+        if source:
+            await consent.copy_verified(svc, task, source, job)
+        else:
+            # An explicit final instruction to use only written feedback also
+            # prevents contacting vision when the deployment requires confirmation.
+            selected = consent.requested_sources(_QUOTED.sub("", message)) if not literal else None
+            job["feedback_only"] = bool(selected)
+            if selected:
+                job["request"]["sources"] = selected
+            job["require_visual"] = require_visual(svc, message) and not literal and not job["feedback_only"]
         await persist(svc.store, p.owner, job)
     elif meter := usage.get():
         # Reauthorization starts a fresh worker. Preserve already incurred charges in the final trace.
@@ -603,6 +695,8 @@ async def execute(svc, task: Task) -> Outcome:
         meter.calls += job["model_calls"] + video_calls
         meter.tokens += job["charged_tokens"] + video_tokens
     try:
+        if source and (source["job_id"] != job.get("confirmed_from") or source["request"] != job["request"]):
+            raise AgentError("INVALID_OPERATION_STATE")
         if job["job_id"] != task.run_id or str(job["request"]["videoId"]) != video_id:
             raise AgentError("INVALID_OPERATION_STATE")
         if datetime.now(UTC) >= datetime.fromisoformat(job["deadline"]):

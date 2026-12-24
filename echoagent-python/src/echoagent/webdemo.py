@@ -31,19 +31,19 @@ if (raw && previous?.token !== 'demo') {
 </script>"""
 
 
-def application(dist):
+def application(dist, *, require_visual=False):
     if any(k.startswith("ECHO_") and v for k, v in os.environ.items()):
         raise ValueError("The local demo requires an isolated ECHO_* environment")
     root = Path(dist).resolve()
     page = (root / "index.html").read_text(encoding="utf-8")
-    if "/static/js/" not in page or "/EchoFrame/static/" in page:
+    if "/static/js/" not in page or "/EchoVideo/static/" in page:
         raise ValueError("Use the regular Vue build, not the Pages build")
     # Omit third-party stylesheets so no remote assets are needed for the demo.
     page = re.sub(r'<link[^>]*href="https?://[^"]+"[^>]*>', "", page)
     page = page.replace("<head>", "<head>" + INIT, 1).replace(
-        "<title>EchoFrame</title>", "<title>本地演示 · Echovideo</title>"
+        "<title>EchoVideo</title>", "<title>本地演示 · EchoVideo</title>"
     )
-    api = build_app(Settings())
+    api = build_app(Settings(feedback_require_visual=require_visual))
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @api.get("/", include_in_schema=False)
@@ -72,8 +72,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("dist", type=Path)
     parser.add_argument("--port", type=int, default=8210)
+    parser.add_argument("--require-visual", action="store_true")
     args = parser.parse_args()
     for key in list(os.environ):
         if key.startswith("ECHO_"):
             del os.environ[key]
-    uvicorn.run(application(args.dist), host="127.0.0.1", port=args.port, access_log=False)
+    uvicorn.run(
+        application(args.dist, require_visual=args.require_visual),
+        host="127.0.0.1",
+        port=args.port,
+        access_log=False,
+    )

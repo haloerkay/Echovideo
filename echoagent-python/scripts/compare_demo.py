@@ -72,14 +72,14 @@ def run(c, case, previous):
     }
 
 
-def compare(port, verbose):
+def compare(port, verbose, require_visual=False):
     for key in list(os.environ):
         if key.startswith("ECHO_"):
             del os.environ[key]
     required = []
     with (
         httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=AUTH, trust_env=False, timeout=90) as java,
-        TestClient(build_app(Settings()), headers=AUTH) as py,
+        TestClient(build_app(Settings(feedback_require_visual=require_visual)), headers=AUTH) as py,
     ):
         for path in CHECKS:
             a, b = (c.get(BASE + path) for c in (java, py))
@@ -125,5 +125,10 @@ if __name__ == "__main__":
         help="Port of an isolated local Java demo with no live providers",
     )
     cli.add_argument("--verbose", action="store_true")
+    cli.add_argument(
+        "--require-visual",
+        action="store_true",
+        help="Ask for consent to deliver text-only feedback when visuals are unavailable",
+    )
     args = cli.parse_args()
-    compare(args.demo_port, args.verbose)
+    compare(args.demo_port, args.verbose, args.require_visual)

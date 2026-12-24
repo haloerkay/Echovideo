@@ -78,7 +78,7 @@ python -m echoagent.rollout thaw lab 8
 ```bash
 python -m pytest -q tests/test_rollout.py
 python scripts/check_rollout.py --java-home "$JAVA_HOME" --mysql-home "$MYSQL_HOME" \
-  --jar ../EchoFrame/agent/target/operations-agent-0.7.0-SNAPSHOT.jar
+  --jar ../EchoVideo/agent/target/operations-agent-0.7.0-SNAPSHOT.jar
 ```
 
 验证使用本机模拟身份查询、两个真实回环 Agent 服务、进程内 FastAPI 网关。给两个服务设置不同的合成弹幕计数，用证据识别实际处理请求的一端。另查会话、报告 JSON、事件续读和重复写入。未使用正式 JWT、真实发布、外部模型或线上数据库。

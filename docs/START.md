@@ -2,15 +2,15 @@
 
 在仓库根目录执行命令。准备 Python 3.11+、Node.js 22.13+ 或 24 LTS 和 npm。Windows 可将 `python3` 换成 `py -3.11`。首次构建需要网络，`npm ci` 会重新安装前端依赖。
 
-## 先看原版前端
+## 先看视频社区
 
 ```sh
 python3 scripts/run_site.py preview
 ```
 
-打开 [静态预览](http://127.0.0.1:4173/EchoFrame/)。入口依次运行 [前端](../EchoFrame/front/package.json) 的 `npm ci`、`npm run build:pages` 和 `npm run preview:pages`，使用仓库自带素材与演示数据。无须 Java、数据库或模型密钥。登录、上传与真实业务问答请使用开发模式。
+打开 [静态预览](http://127.0.0.1:4173/EchoVideo/)。入口依次运行 [前端](../EchoVideo/front/package.json) 的 `npm ci`、`npm run build:pages` 和 `npm run preview:pages`，使用仓库自带素材与演示数据。无须 Java、数据库或模型密钥。登录、上传与真实业务问答请使用开发模式。
 
-## 在原版 Vue 页面里向 Python 助手提问
+## 在 Vue 页面里向 Python 助手提问
 
 ```sh
 python3 scripts/run_site.py assistant
@@ -18,16 +18,24 @@ python3 scripts/run_site.py assistant
 
 打开 [本地助手](http://127.0.0.1:8210/agent)。可以依次输入“查询视频1001昨天的弹幕数”“那前天呢？”“给视频1001生成观众反馈报告”。页面从 Python 服务获取本轮事件、证据和报告。本地演示使用合成数据，不需要 Java、数据库服务或模型密钥。不会向网站写入。与静态体验版分开运行，两个模式可复用同一次克隆。
 
+要体验画面不可用时的确认流程，停止上一个演示后执行以下命令。
+
+```sh
+python3 scripts/run_site.py assistant --require-visual --skip-build
+```
+
+发送“给视频1001做一份观众反馈报告”。演示服务会在没有画面证据时暂停。保持在同一个会话，回复“只看评论和弹幕”继续，或回复“取消”。首次运行请去掉 `--skip-build`。此开关只用于 `assistant`，开发站点使用 `ECHO_FEEDBACK_REQUIRE_VISUAL=1`。
+
 只在本机使用。此入口在 8210 端口托管 Vue 正式构建，给浏览器植入固定的演示账号 `demo`。若该地址已有其他登录信息，请改用独立浏览器窗口。服务重启会清空内存任务。支持助手与 Trace 页面，其他网站功能请使用完整开发站点。模型和业务相关的环境变量不会传给演示服务。
 
 ## 完整开发站点
 
-请使用隔离的开发环境。原站点有真实写入和消息消费能力，不能连接生产库、线上队列或真实用户数据。先按 [原项目部署说明](../EchoFrame/docs/DEPLOYMENT.md) 准备以下服务，启动器不会安装中间件、导入 SQL、创建用户或清空旧库。
+请使用隔离的开发环境。原站点有真实写入和消息消费能力，不能连接生产库、线上队列或真实用户数据。先按 [站点部署说明](../EchoVideo/docs/DEPLOYMENT.md) 准备以下服务，启动器不会安装中间件、导入 SQL、创建用户或清空旧库。
 
 - 安装 JDK 17，设置 `JAVA_HOME`，使用项目自带 Maven Wrapper。Linux 上还要确保 Python 可用 `venv`。
-- MySQL 默认在 3306，库和用户均为 `tianmu`。在空开发库中导入[业务表](../EchoFrame/deploy/site/business-schema.sql)，新库无需重复执行升级脚本。已有开发库按[站点部署说明](../EchoFrame/deploy/site/README.md)检查差异和迁移。准备可登录的测试账号和视频数据。使用 Redis 6379 保存登录状态。登录和业务桥的 Redis 数据库编号必须一致。
+- MySQL 默认在 3306，库和用户均为 `tianmu`。在空开发库中导入[业务表](../EchoVideo/deploy/site/business-schema.sql)，新库无需重复执行升级脚本。已有开发库按[站点部署说明](../EchoVideo/deploy/site/README.md)检查差异和迁移。准备可登录的测试账号和视频数据。使用 Redis 6379 保存登录状态。登录和业务桥的 Redis 数据库编号必须一致。
 - 准备 MinIO 9000 与 `tianmu-upload` 桶，保证浏览器可访问上传地址并允许开发站点跨域。准备 Elasticsearch 9200、对应 IK 分词器与索引、RocketMQ NameServer 9876 与可达的 Broker、Canal 11111 与匹配的 MySQL binlog 和 destination。邮件验证码还需要 SMTP。
-- 参照 [环境变量模板](../EchoFrame/.env.example) 与 [网站配置](../EchoFrame/src/main/resources/application.yml)，将配置注入启动终端。不会自动读取根目录的 .env。必填项为 `TIANMU_DB_PASSWORD`、`TIANMU_MINIO_ACCESS_KEY`、`TIANMU_MINIO_SECRET_KEY`、`JWT_SECRET_BASE64`（至少 32 字节随机密钥的 Base64）和 `BUSINESS_ACTIVE_USER_STATES`（依实际有效账号状态填写，例如 `normal`）。请勿提交密钥。
+- 参照 [环境变量模板](../EchoVideo/.env.example) 与 [网站配置](../EchoVideo/src/main/resources/application.yml)，将配置注入启动终端。不会自动读取根目录的 .env。必填项为 `TIANMU_DB_PASSWORD`、`TIANMU_MINIO_ACCESS_KEY`、`TIANMU_MINIO_SECRET_KEY`、`JWT_SECRET_BASE64`（至少 32 字节随机密钥的 Base64）和 `BUSINESS_ACTIVE_USER_STATES`（依实际有效账号状态填写，例如 `normal`）。请勿提交密钥。
 
 ```sh
 python3 scripts/run_site.py dev --check

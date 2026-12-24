@@ -13,7 +13,7 @@ from echoagent.business import SHANGHAI
 from echoagent.config import Settings
 
 SPEC = json.loads(
-    (Path(__file__).resolve().parents[2] / "EchoFrame/agent/eval/engineering-cases.json").read_text()
+    (Path(__file__).resolve().parents[2] / "EchoVideo/agent/eval/engineering-cases.json").read_text()
 )
 ALICE = {"Authorization": "Bearer demo-alice"}
 BOB = {"Authorization": "Bearer demo-bob"}

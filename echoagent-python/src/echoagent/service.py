@@ -14,6 +14,7 @@ from .model import Usage, usage
 from .objects import Vault
 from .registry import Registry
 from .store import Store
+from .task_view import task_view
 from .video import start_workers, stop_workers
 
 log = logging.getLogger(__name__)
@@ -116,8 +117,18 @@ class Service:
         accepted = row["snapshot"].get("executionPolicy")
         if accepted:
             now = policy(self.settings, row.get("choice"), None, None)
-            if accepted["semanticsVersion"] == "echovideo-python-v2" and not (
-                self.settings.live_chat or self.settings.scoped_preferences
+            if (
+                accepted["semanticsVersion"] in ("echovideo-python-v2", "echovideo-python-v3")
+                and not self.settings.feedback_require_visual
+            ):
+                # Older admissions did not require visual confirmation.
+                now["semanticsVersion"] = "echovideo-python-v3"
+                now["context"] = {"projectionVersion": "echovideo-v2", "recentMessages": 2}
+                now["business"].pop("feedbackRequireVisual")
+            if (
+                now["semanticsVersion"] == "echovideo-python-v3"
+                and accepted["semanticsVersion"] == "echovideo-python-v2"
+                and not (self.settings.live_chat or self.settings.scoped_preferences)
             ):
                 # Old runs never opted in to immediate text delivery.
                 now["semanticsVersion"] = accepted["semanticsVersion"]
@@ -128,7 +139,11 @@ class Service:
                 for k in ("semanticsVersion", "foreground", "business", "timeouts", "context")
             ):
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
-        elif self.settings.live_chat or self.settings.scoped_preferences:
+        elif (
+            self.settings.live_chat
+            or self.settings.scoped_preferences
+            or self.settings.feedback_require_visual
+        ):
             raise AgentError("EXECUTION_POLICY_CHANGED", 409)
         return model
 
@@ -220,6 +235,13 @@ class Service:
         if row is None:
             raise AgentError("RUN_NOT_FOUND", 404)
         await self.check_meta(p, row["meta"])
+        # Older accepted runs predate the task projection. Never rewrite their snapshots.
+        if (
+            row["snapshot"]["status"] == "SUCCEEDED"
+            and not row["snapshot"].get("task")
+            and row["snapshot"].get("executionPolicy", {}).get("semanticsVersion") != "echovideo-python-v4"
+        ):
+            row["snapshot"]["task"] = await task_view(self.store, p, row)
         return row
 
     async def owned(self, p, run_id):

@@ -1,10 +1,10 @@
 # 第二轮迁移验收
 
-> 以下为 0.2.0 的历史记录。当前进度、复核方法和仍存在的差距见[第三轮迁移验收](ROUND3.md)。
+> 以下为 0.2.0 的历史记录。当前进度、复核方法和仍存在的差距见[第四轮迁移验收](ROUND4.md)。
 
 2026-12-24 · 0.2.0 · [本机启动](START.md) · [第一轮设计](echoagent-python/README.md)
 
-[EchoFrame/](../EchoFrame/) 包含完整 Java 业务、原版 Agent、Vue 前端、部署与素材。导入时的 Git 树为 `1d996d2c7c1f63a1eb0ec78cbc9eccfa1c08dcc1`，与上游 `a9fefd49560f81ecfe11364281d4678161daa8b5` 的 1,673 个文件逐项一致。普通克隆即可获取。Python 服务与原实现分目录，按启动方式选择，互不自动转发请求。
+[EchoVideo/](../EchoVideo/) 包含完整 Java 业务、原版 Agent、Vue 前端、部署与素材。导入时的 Git 树为 `1d996d2c7c1f63a1eb0ec78cbc9eccfa1c08dcc1`，与上游 `a9fefd49560f81ecfe11364281d4678161daa8b5` 的 1,673 个文件逐项一致。普通克隆即可获取。Python 服务与原实现分目录，按启动方式选择，互不自动转发请求。
 
 **判断**　可以从 Vue 页面使用 Python 服务做本地演示，也可以开始隔离站点联调。当前证据不足以认定完整生产等价或下线原版。
 
@@ -26,7 +26,7 @@
 
 ```sh
 # 终端一，在仓库根目录
-cd EchoFrame
+cd EchoVideo
 sh mvnw -B -Dmaven.test.skip=true -f agent/pom.xml package
 java -jar agent/target/operations-agent-0.7.0-SNAPSHOT.jar --server.address=127.0.0.1 --server.port=18121 --spring.profiles.active=demo
 # 终端二，在仓库根目录，使用已安装 Python 服务的环境
@@ -40,7 +40,7 @@ python scripts/compare_demo.py --demo-port 18121 --verbose
 |---|---|---|
 | FAQ、昨天查数、明确日历日期查数、页面上下文查数 | 成功 | 成功。后三项视频编号、日期、指标、值、时区、完整性逐项相同 |
 | 视频编号缺失、非本人视频 | 澄清、拒绝 | 澄清、拒绝。失败任务不交付答案 |
-| 当前视频未指定日期 | 成功，起点显示 1970 年 | 成功，采用[场景草案](../EchoFrame/agent/eval/scenarios.json)要求的受理时刻前七天 |
+| 当前视频未指定日期 | 成功，起点显示 1970 年 | 成功，采用[场景草案](../EchoVideo/agent/eval/scenarios.json)要求的受理时刻前七天 |
 | 同会话追问“那前天呢？”与独立提问“查询视频1001前天的弹幕数” | 均要求澄清 | 均重新查询前天。前者仅在上轮授权与回执绑定通过时接续 |
 | 给视频1001做一份观众反馈报告 | 缺少画面时要求澄清 | 交付带来源标识的模拟评论与弹幕报告 |
 

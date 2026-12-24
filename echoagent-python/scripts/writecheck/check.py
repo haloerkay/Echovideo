@@ -79,7 +79,7 @@ def compile_probe(args, work):
 
 
 def fixture(work, load):
-    schema = (PROJECT.parent / "EchoFrame/deploy/site/business-schema.sql").read_text()
+    schema = (PROJECT.parent / "EchoVideo/deploy/site/business-schema.sql").read_text()
     statements = []
     for name in ("video", "user", "video_stats", "bullet", "comment", "deleted_bullet"):
         ddl = re.search(rf"CREATE TABLE IF NOT EXISTS `?{name}`? \(.*?;", schema, re.S)
