@@ -18,8 +18,9 @@ _PAIRS = (
     _CLOCK_PAIR,
     re.compile(_START + f"({_NUMBER})" + r"\s*(?:秒|s)?" + _JOIN + f"第?({_NUMBER})" + r"\s*(?:秒|s)" + _END),
 )
+# “视频1001分析画面” includes an ID followed by a verb, not a minute offset.
 _HINT = re.compile(
-    r"秒|分钟|[0-9]\s*(?:分|s\b)|[0-9]\s*[:：]\s*[0-9]|[0-9]\s*(?:到|至|~|～|—|–|-)\s*第?[0-9]"
+    r"秒|分钟|[0-9]\s*(?:分(?!析)|s\b)|[0-9]\s*[:：]\s*[0-9]|[0-9]\s*(?:到|至|~|～|—|–|-)\s*第?[0-9]"
 )
 _DATE = re.compile(r"(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)?(?![0-9])")
 CURRENT = re.compile(

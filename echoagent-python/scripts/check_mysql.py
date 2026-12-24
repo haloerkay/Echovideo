@@ -81,6 +81,49 @@ async def restore_model_result(url):
     print("MySQL LangGraph recovery passed with one synthetic model dispatch and one terminal event.")
 
 
+def check_memory(settings):
+    """A correction transfers ownership of the learned entry to its latest source session."""
+    headers = {"Authorization": "Bearer demo-bob"}
+    memories = "/api/agent/memories"
+
+    def declare(client, message, decision):
+        run = client.post("/api/agent/runs", json={"message": message}).raise_for_status()
+        path = run.headers["location"]
+        assert client.get(path + "/events").raise_for_status().text.count("event:DONE") == 1
+        snapshot = client.get(path).raise_for_status().json()
+        assert snapshot["status"] == "SUCCEEDED" and snapshot["totalModelCalls"] == 0
+        [job] = client.get(path + "/memory-jobs").raise_for_status().json()
+        assert job["state"] == "SUCCEEDED" and job["decision_counts"] == {decision: 1}
+        return "/api/agent/sessions/" + snapshot["sessionId"]
+
+    with TestClient(build_app(settings), headers=headers) as client:
+        original = declare(client, "记一下，我在天津大学", "ADD")
+        [first] = client.get(memories).raise_for_status().json()["items"]
+        assert first["version"] == 1 and first["content"]["text"] == "我在天津大学"
+        correction = declare(client, "请记住，我现在转到南开大学了", "SUPERSEDE_AUTO")
+        assert correction != original
+        manual = dict(kind="PROFILE", text="手工录入的资料", scope=dict(type="USER", key="self"))
+        receipt = (
+            client.post(
+                memories,
+                json=dict(expectedVersion=0, content=manual),
+                headers={"Idempotency-Key": "test.mysql.manual"},
+            )
+            .raise_for_status()
+            .json()
+        )
+    with TestClient(build_app(settings), headers=headers) as client:
+        client.delete(original).raise_for_status()
+        learned = memories + "/" + first["id"]
+        current = client.get(learned).raise_for_status().json()
+        assert current["version"] == 2 and current["content"]["text"] == "我现在转到南开大学了"
+        client.delete(correction).raise_for_status()
+        assert client.get(learned).status_code == 404
+        [remaining] = client.get(memories).raise_for_status().json()["items"]
+        assert remaining["id"] == receipt["id"] and remaining["content"]["text"] == manual["text"]
+    print("MySQL memory revision, restart, source deletion and manual entry retention passed.")
+
+
 def main():
     url = os.environ["ECHO_CHECK_DATABASE"]
     for key in list(os.environ):
@@ -133,6 +176,7 @@ def main():
     print(
         "Writer exclusion, 12 idempotent requests, events, restart, history, isolation and deletion passed."
     )
+    check_memory(settings)
 
 
 if __name__ == "__main__":

@@ -8,20 +8,19 @@ from langgraph.runtime import Runtime
 
 from . import (
     catalog,
+    chat_digest,
     dialogue,
-    feedback,
     history,
     interaction,
     memory,
-    native_dialog,
     native_feedback,
     native_plan,
+    planning,
     query,
     video,
 )
 from .catalog import validate as validate
 from .contracts import AgentError, Outcome, Task
-from .feedback.workflow import literal_target
 from .model import MAX_TURNS, usage
 from .native import Session
 from .native import encode as native_json
@@ -50,33 +49,14 @@ async def prepare(state: State, runtime: Runtime[Context]):
     svc, t = runtime.context.svc, runtime.context.task
     if outcome := await memory.direct(svc, t):
         return {"branch": "direct", "outcome": outcome}
-    if exact := dialogue.repeat(t):
+    if exact := await dialogue.repeat(svc, t):
         return {"branch": "direct", "outcome": exact}
-    resolved = await native_dialog.resolve(svc, t)
+    resolved = await planning.resolve(svc, t)
     if isinstance(resolved, Outcome):
         return {"branch": "direct", "outcome": resolved}
-    runtime.context.task = t = resolved
-    if t.reply_to and t.previous.get("metricPending"):
-        target = "query"
-    elif t.reply_to and t.previous.get("feedbackPending"):
-        target = "feedback"
-    elif t.reply_to and t.previous.get("videoPending"):
-        target = "video"
-    elif literal_target(t.message) and not t.reply_to:
-        target = "feedback"
-    elif (t.reply_to and t.previous.get("draftPending")) or interaction.matches(t.message):
-        target = "interaction"
-    elif history.matches(t.message):
-        target = "history"
-    elif feedback.matches(t.message):
-        target = "feedback"
-    elif video.matches(t.message):
-        target = "video"
-    elif query.matches(t.message) or not svc.model:
-        target = "query"
-    else:
-        target = "model"
-    plan = await native_plan.freeze(svc, t, target)
+    runtime.context.task = t = resolved.task
+    target = resolved.target
+    plan = resolved.plan or await native_plan.freeze(svc, t, target)
     if not plan:
         if target in {"query", "history"}:
             # Resolution can rewrite a follow-up into a standalone read. Persist
@@ -88,9 +68,16 @@ async def prepare(state: State, runtime: Runtime[Context]):
         return {"branch": target}
     runtime.context.native = native = Session(svc, t, plan)
     if plan.waiting:
+        # The intent pass belongs to this same run. Seal its cost with the
+        # native job so that recovery never repeats it or resets the budget.
+        if (meter := usage.get()) and meter.calls:
+            native.planning_usage = [meter.calls, meter.tokens]
+            native.feedback.job["planning_usage"] = native.planning_usage.copy()
         return {"branch": "feedback"}
-    prefs, refs = await memory.for_chat(svc, t) if target == "model" else ([], [])
-    context = await dialogue.project(svc, t) if target == "model" else None
+    context = await dialogue.project(svc, t) if plan.kind == "chat" else None
+    if isinstance(context, Outcome):
+        return {"branch": "direct", "outcome": context}
+    prefs, refs = await memory.for_chat(svc, t) if plan.kind == "chat" else ([], [])
     return native.start(prefs, refs, context)
 
 
@@ -115,12 +102,17 @@ async def model(state: State, runtime: Runtime[Context]):
         raise AgentError("STEP_LIMIT")
     native = runtime.context.native
     await native.checkpoint()
-    if refs := state.get("refs"):
+    refs = state.get("refs")
+    digest = native.chat_meta.get("chatDigest")
+    if refs or digest:
         svc = runtime.context.svc
         p = runtime.context.task.principal
-        await svc.check_meta(p, {"memoryRefs": refs})
+        await svc.check_meta(p, {"memoryRefs": refs or []})
         async with svc.store.transaction() as tx:
-            await memory.validate_refs(tx, p.owner, refs)
+            if refs:
+                await memory.validate_refs(tx, p.owner, refs)
+            if digest:
+                await chat_digest.validate(tx, p.owner, native.task.session_id, digest)
     meter = usage.get()
     before = (meter.calls, meter.tokens) if meter else (0, 0)
     adapter = runtime.context.svc.model

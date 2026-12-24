@@ -13,6 +13,11 @@ class Settings:
     allow_publish: bool = False
     share_preferences: bool = False
     scoped_preferences: bool = False
+    memory_embedding_port: int | None = None
+    memory_embedding_model: str | None = None
+    memory_embedding_min_cosine: float = 0.90
+    chat_summaries: bool = False
+    background_memory: bool = False
     feedback_require_visual: bool = False
     model_discovery: bool = False
     model_first: bool = False
@@ -48,6 +53,15 @@ class Settings:
             raise ValueError("Incomplete model settings")
         if self.model_catalog and self.model_name:
             raise ValueError("Specify a catalog or a single model")
+        if (
+            type(self.memory_embedding_min_cosine) not in (int, float)
+            or not 0.5 <= self.memory_embedding_min_cosine <= 1
+        ):
+            raise ValueError("Expected a memory embedding similarity threshold from 0.5 to 1")
+        if self.memory_embedding_port is not None or self.memory_embedding_model is not None:
+            from .memory_semantic import validate_config
+
+            validate_config(self.memory_embedding_port, self.memory_embedding_model)
         if self.artifact_dir and self.s3_bucket:
             raise ValueError("Specify a private file directory or a bucket")
         if self.workers < 1 or self.max_pending < self.workers or self.timeout <= 0:
@@ -79,4 +93,9 @@ class Settings:
             allow_publish=get("ECHO_ALLOW_PUBLISH") == "1",
             share_preferences=get("ECHO_MODEL_PREFERENCES") == "1",
             scoped_preferences=get("ECHO_MODEL_SCOPED_PREFERENCES") == "1",
+            memory_embedding_port=int(port) if (port := get("ECHO_MEMORY_EMBEDDING_PORT")) else None,
+            memory_embedding_model=get("ECHO_MEMORY_EMBEDDING_MODEL") or None,
+            memory_embedding_min_cosine=float(get("ECHO_MEMORY_EMBEDDING_MIN_COSINE", "0.90")),
+            chat_summaries=get("ECHO_CHAT_SUMMARIES") == "1",
+            background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )

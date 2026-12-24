@@ -9,7 +9,7 @@ from importlib.resources import files
 from .business import MAX_LONG, java_length
 from .contracts import AgentError
 
-BASELINE = json.loads(files("echoagent").joinpath("baseline.json").read_text())
+BASELINE = json.loads(files("echoagent").joinpath("baseline.json").read_text(encoding="utf-8"))
 TOOLS = frozenset(BASELINE["tools"])
 GENERAL = {"read_skill", "ask_clarification"}
 SKILLS = {k: frozenset(v["tools"]) for k, v in BASELINE["skills"].items()}

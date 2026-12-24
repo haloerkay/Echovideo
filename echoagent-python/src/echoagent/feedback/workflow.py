@@ -9,7 +9,7 @@ from ..business import valid_id
 from ..contracts import AgentError, Outcome, Task
 from ..model import usage
 from ..query import explicit_ids
-from . import consent
+from . import consent, scope
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
 from .reading import original, original_text, ranked, search_feedback
@@ -21,7 +21,8 @@ from .stores import JOBS, load_chunks, persist, save_chunks
 from .vectors import select
 
 _REPORT = re.compile(r"报告|简报|报表")
-_VISION = re.compile(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)")
+# Jobs accepted before source selection was frozen retain their original visual policy.
+_LEGACY_VISION = re.compile(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)")
 _RANK = re.compile(r"热评|高赞|最高赞|赞数|点赞|排行")
 _QUOTE = re.compile(r"[CcDd]:[1-9][0-9]{0,18}(?![0-9])")
 _QUOTED = re.compile(r'[“「‘"]([^”」’"]*)[”」’"]')
@@ -49,7 +50,9 @@ _FOCUS = re.compile(r'(?:聚焦|重点关注|重点看|特别关注)\s*[：:]?\s
 
 
 def require_visual(svc, message):
-    return bool(getattr(svc.settings, "feedback_require_visual", False) and _REPORT.search(message))
+    return bool(
+        getattr(svc.settings, "feedback_require_visual", False) and _REPORT.search(scope.unquoted(message))
+    )
 
 
 def literal_target(message):
@@ -57,12 +60,13 @@ def literal_target(message):
 
 
 def direct_read(message):
+    control = scope.unquoted(message)
     return bool(
         literal_target(message)
-        or consent.requested_sources(_QUOTED.sub("", message))
-        or _SAMPLE.search(message)
-        or "弹幕" in message
-        and any(pattern.search(message) for pattern in (_HOUR, _MISSING, _REACTION, _SUGGEST))
+        or any(text_only(part) for part in re.split(r"[，,。！？!?；;]", control))
+        or _SAMPLE.search(control)
+        or "弹幕" in control
+        and any(pattern.search(control) for pattern in (_HOUR, _MISSING, _REACTION, _SUGGEST))
     )
 
 
@@ -70,7 +74,7 @@ def _clip_bounds(task, message):
     from ..video.playback import InvalidRange, bounds
 
     try:
-        if interval := bounds(_QUOTED.sub("", message), feedback=True):
+        if interval := bounds(scope.unquoted(message), feedback=True):
             return interval
     except InvalidRange:
         return None
@@ -98,7 +102,11 @@ def matches(message: str) -> bool:
     return bool(_REPORT.search(message) and _SEARCH.search(message))
 
 
-def _range(task: Task, message: str, video_id: str) -> dict:
+def _range(task: Task, message: str, video_id: str, *, selection: scope.Scope | None = None) -> dict:
+    selection = selection or scope.parse(message)
+    if selection.conflict or not selection.sources:
+        raise AgentError("INVALID_REQUEST")
+    message = scope.unquoted(message)
     end = windows.anchor(task)
     day = end.replace(hour=0, minute=0, second=0)
     message = windows.normalize(message, task.today)
@@ -115,7 +123,7 @@ def _range(task: Task, message: str, video_id: str) -> dict:
                 raise AgentError("INVALID_ANALYSIS_RANGE") from exc
         if start < day - timedelta(days=30) or start >= end:
             raise AgentError("INVALID_ANALYSIS_RANGE")
-        if "弹幕" in message and (hour := _HOUR.search(message)):
+        if "DANMAKU" in selection.sources and (hour := _HOUR.search(message)):
             if int(hour[1]) >= 24:
                 raise AgentError("INVALID_ANALYSIS_RANGE")
             start += timedelta(hours=int(hour[1]))
@@ -126,20 +134,21 @@ def _range(task: Task, message: str, video_id: str) -> dict:
             end = min(start + timedelta(days=1), end)
     else:
         start = end - timedelta(days=7)
-    comments = bool(re.search("评论|留言|热评", message))
-    bullets = "弹幕" in message
-    sources = ["COMMENT", "DANMAKU"] if comments == bullets else ["COMMENT"] if comments else ["DANMAKU"]
+    sources = list(selection.sources)
     return {"videoId": int(video_id), "start": start.isoformat(), "end": end.isoformat(), "sources": sources}
 
 
-async def prepare_for_draft(svc, task: Task, video_id: str) -> dict:
-    rows, receipt = await export(svc.bridge, task.principal, _range(task, "观众反馈", video_id))
+async def prepare_for_draft(svc, task: Task, video_id: str, request: dict) -> dict:
+    if request["videoId"] != int(video_id):
+        raise AgentError("TASK_CONSTRAINT_VIOLATION")
+    rows, receipt = await export(svc.bridge, task.principal, request)
     materials = Materials(rows)
     topics = materials.rule_topics()
     cards = materials.confirm(topics)[0] if topics else []
     await svc.bridge.require(task.principal, video_id)
     return {
         "videoId": int(video_id),
+        "request": request,
         "counts": receipt.counts.model_dump(),
         "dataAsOf": receipt.dataAsOf.isoformat(),
         "demo": svc.bridge.base_url is None,
@@ -380,18 +389,16 @@ async def _analyze(svc, task, job, message, materials):
     job.update(analysis=analysis, revision=revision)
     if job.get("video_reserved") or job.get("pending_call"):
         raise AgentError("OPERATION_RESULT_UNKNOWN")
-    if (
-        _VISION.search(message)
-        and not job.get("feedback_only")
-        and "video" not in job
-        and "video_fallback_reason" not in job
-    ):
+    observe = job["include_visual"] if "include_visual" in job else _LEGACY_VISION.search(message)
+    if observe and not job.get("feedback_only") and "video" not in job and "video_fallback_reason" not in job:
         await _observe(svc, task, job)
     job["mode"] = "KEYWORDS"
     if svc.model is None:
         return materials.rule_topics()
     if analysis == "batch":
-        return await batch(Calls(svc, task, job), materials, quick=not _REPORT.search(message))
+        return await batch(
+            Calls(svc, task, job), materials, quick=not _REPORT.search(scope.unquoted(message))
+        )
     size, payload = materials.projection()
     if size > DIRECT_BYTES:
         size, payload = await select(svc, task.principal, job, materials)
@@ -415,8 +422,9 @@ async def _analyze(svc, task, job, message, materials):
     )
 
 
-def new_job(svc, task: Task, request: dict) -> dict:
+def new_job(svc, task: Task, request: dict, *, selection: scope.Scope | None = None) -> dict:
     anchor = task.requested_at or datetime.now(UTC)
+    selection = selection or scope.parse(task.message)
     timeout = min(svc.settings.timeout, 3600)
     analysis, revision = policy(svc)
     return {
@@ -424,6 +432,8 @@ def new_job(svc, task: Task, request: dict) -> dict:
         "revision": revision,
         "job_id": task.run_id,
         "request": request,
+        "include_visual": selection.visual is True,
+        "feedback_only": selection.visual is False,
         "phase": "SNAPSHOTTING",
         "deadline": (anchor + timedelta(seconds=timeout)).isoformat(),
         "completed_work": 0,
@@ -453,8 +463,15 @@ async def prepare_snapshot(svc, task, job):
 
 async def _process(svc, task, job, message, *, literal=None):
     request = job["request"]
-    report = bool(_REPORT.search(message))
-    clip = not report and not literal and (_REACTION.search(message) or _SUGGEST.search(message))
+    control = scope.unquoted(message)
+    report = bool(_REPORT.search(control))
+    clip = (
+        not report
+        and not literal
+        and not job.get("feedback_only")
+        and "DANMAKU" in request["sources"]
+        and (_REACTION.search(control) or _SUGGEST.search(control))
+    )
     if clip and not (bounds := _clip_bounds(task, message)):
         return Outcome(
             clarification="无法可靠定位这段画面。请提供起止秒数，或暂停在片段末尾后重新提问。",
@@ -475,7 +492,7 @@ async def _process(svc, task, job, message, *, literal=None):
             {"direct_text_matches": len(matched), "references": refs},
             ["analyze_feedback", "search_feedback"],
         )
-    if not report and _SAMPLE.search(message):
+    if not report and _SAMPLE.search(control):
         text, data = audience_sample(rows)
         return _result(job, text, data, ["analyze_feedback"])
     if clip:
@@ -490,30 +507,31 @@ async def _process(svc, task, job, message, *, literal=None):
         ):
             await _observe(svc, task, job, start, end)
             tools.append("analyze_video_content")
-        text, data = clip_answer(rows, start, end, job.get("video"), bool(_SUGGEST.search(message)))
+        text, data = clip_answer(rows, start, end, job.get("video"), bool(_SUGGEST.search(control)))
         return _result(job, text, {"clip": data}, tools)
-    if not report and request["sources"] == ["COMMENT"] and _RANK.search(message):
-        return _ranked(job, rows, message)
+    if not report and request["sources"] == ["COMMENT"] and _RANK.search(control):
+        return _ranked(job, rows, control)
     if (
         not report
-        and "弹幕" in message
-        and (_TREND.search(message) or _MISSING.search(message) or _HOUR.search(message))
+        and "DANMAKU" in request["sources"]
+        and "弹幕" in control
+        and (_TREND.search(control) or _MISSING.search(control) or _HOUR.search(control))
     ):
         trend = playback(rows)
-        if _MISSING.search(message):
+        if _MISSING.search(control):
             text = (
                 f"本次快照有 {trend['omitted']} 条弹幕缺少播放位置。"
                 "仅凭发送时间或其他弹幕的分布，无法可靠定位这些弹幕在回应哪个片段。"
             )
             return _result(job, text, {"unknownPosition": trend["omitted"]}, ["analyze_danmaku"])
         text = f"快照发送时间范围（上海时间）{request['start']} 至 {request['end']}，不含终点。"
-        if _HOUR.search(message):
+        if _HOUR.search(control):
             text += "这个时段只限定发送时间。缺少对照时段，无法确认弹幕是否变多。"
         return _result(job, text + playback_text(trend), {"playback": trend}, ["analyze_danmaku"])
-    if not report and _SEARCH.search(message):
+    if not report and _SEARCH.search(control):
         return _search(job, rows, message)
     materials = Materials(rows)
-    job.setdefault("force_refresh", bool(_REFRESH.search(_QUOTED.sub("", message))))
+    job.setdefault("force_refresh", bool(_REFRESH.search(control)))
     if focus := _FOCUS.search(message):
         job["focus"] = focus[1].strip()
     if job.get("require_visual") and materials.eligible:
@@ -589,7 +607,7 @@ async def execute(svc, task: Task) -> Outcome:
     literal = quoted[1] if quoted else None
     if quoted:
         message = message[: quoted.start(1)] + message[quoted.end(1) :]
-    ids = explicit_ids(message)
+    ids = explicit_ids(scope.unquoted(message))
     if task.reply_to and prior.get("feedbackPending"):
         if valid_id(message.strip()):
             ids.add(message.strip())
@@ -599,7 +617,7 @@ async def execute(svc, task: Task) -> Outcome:
             previous = previous[: quoted.start(1)] + previous[quoted.end(1) :]
         message = previous + " " + message
         if not ids and not task.context.get("videoId"):
-            ids.update(explicit_ids(previous))
+            ids.update(explicit_ids(scope.unquoted(previous)))
     video_id = task.context.get("videoId")
     if len(ids) > 1 or (ids and video_id and video_id not in ids) or not all(valid_id(v) for v in ids):
         return Outcome(
@@ -608,15 +626,14 @@ async def execute(svc, task: Task) -> Outcome:
             meta={"feedbackPending": True},
         )
     video_id = next(iter(ids), video_id)
-    historic = re.search(r"刚才|刚刚|上次|上轮|上一轮|历史|之前", message)
+    control = scope.unquoted(message)
+    historic = re.search(r"刚才|刚刚|上次|上轮|上一轮|历史|之前", control)
     if literal is None and (
-        _QUOTE.search(_QUOTED.sub("", message))
-        or _SEARCH.search(message)
-        and (prior.get("feedbackRunId") or historic)
+        _QUOTE.search(control) or _SEARCH.search(control) and (prior.get("feedbackRunId") or historic)
     ):
         from ..history import authorized_source, latest_job
 
-        job = await latest_job(svc, task, report="报告" in message)
+        job = await latest_job(svc, task, report="报告" in control)
         if not job:
             return Outcome(clarification="当前会话没有匹配的反馈快照。", route="CLARIFY")
         facts, rows, generated = await authorized_source(
@@ -647,26 +664,31 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
     p = task.principal
     job = await svc.store.get(p.owner, JOBS, task.run_id)
     if not job:
-        request = source["request"] if source else _range(task, message, video_id)
-        job = new_job(svc, task, request)
+        selection = scope.parse(message)
+        if not source and (selection.conflict or not selection.sources):
+            return Outcome(
+                clarification="请确认本次需要使用哪些来源（评论、弹幕、画面），并重新说明分析需求。",
+                route="CLARIFY",
+            )
+        request = source["request"] if source else _range(task, message, video_id, selection=selection)
+        job = new_job(svc, task, request, selection=selection)
         job.update(workflow="feedback-v2", instruction=message, literal=literal)
         if source:
+            job.update(feedback_only=True, include_visual=False)
             await consent.copy_verified(svc, task, source, job)
         else:
             # An explicit final instruction to use only written feedback also
             # prevents contacting vision when the deployment requires confirmation.
-            selected = consent.requested_sources(_QUOTED.sub("", message)) if not literal else None
-            job["feedback_only"] = bool(selected)
-            if selected:
-                job["request"]["sources"] = selected
+            if literal:
+                job["include_visual"] = False
             job["require_visual"] = require_visual(svc, message) and not literal and not job["feedback_only"]
-            if not literal and not selected and (job["require_visual"] or _VISION.search(message)):
+            if job["require_visual"] or job["include_visual"]:
                 from ..video.playback import InvalidRange, bounds
 
                 correcting = task.reply_to and task.previous.get("feedbackRangePending")
                 playback = task.message if correcting else message
                 try:
-                    clean = _QUOTED.sub("", playback)
+                    clean = scope.unquoted(playback)
                     interval = bounds(clean, feedback=True)
                     if not interval and re.search(r"当前播放|当前片段|(?:当前|刚才|这段)(?:的)?画面", clean):
                         anchor = task.context.get("playbackMs")

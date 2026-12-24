@@ -1,6 +1,7 @@
 """Resolve visible choices and explicit follow-ups before selecting a tool family."""
 
 import re
+import unicodedata
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -27,9 +28,6 @@ _PICK = re.compile(
 _SAME = re.compile(
     r"^(?:那|再|看看|分析|总结|查一下|给)?(?:它|这条视频|这个视频|那个视频|同一(?:个|条)?视频|该视频|刚才(?:的)?视频)"
 )
-_FOLLOW = re.compile(
-    r"^(?:继续|接着|再来|再说|再举|再给|换个|展开|详细点|具体点|简短点|刚才|上轮|上面|你说的|把刚才|基于上|按上)"
-)
 _AMBIGUOUS = re.compile(
     r"^(?:请|麻烦|帮我|请帮我)?(?:分析|看|查|处理|总结|复盘|看看|分析分析)(?:一下|下)?(?:这个|那个|它|这条|这里)?[?？。！! ]*$"
 )
@@ -41,10 +39,15 @@ _PUB = re.compile(
 _NUMBERS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
 
 
+def sensitive(text):
+    normalized = re.sub(r"[\u200b-\u200f\ufeff]", "", unicodedata.normalize("NFKC", text))
+    return bool(_SECRET.search(normalized) or _SECRET.search(re.sub(r"\s+", "", normalized)))
+
+
 def verify_text(text):
     clean = re.sub(r"[\s\u200b-\u200f\ufeff]", "", text)
     if (
-        _SECRET.search(clean)
+        sensitive(text)
         or _RECEIPT.search(clean)
         or re.search(r"(?:播放量|点赞数|弹幕数|视频\d+|弹幕总数).{0,14}\d+|\d+条(?:评论|弹幕)", clean)
         or re.search(r"[\x00\ud800-\udfff]", text)
@@ -200,7 +203,9 @@ async def resolve(svc, t):
         rows = found["items"]
         if not rows:
             return query.clarify("没有查到符合条件的作品，请重新提供标题或编号和具体需求。")
-        if not re.search(r"反馈|评论|弹幕|草稿|画面|概括|报告|分析|内容|讲了|转写|复盘|总结", base):
+        if not re.search(
+            r"反馈|评论|弹幕|草稿|画面|概括|报告|分析|内容|讲了|转写|复盘|总结|观众|大家|大伙|底下|粉丝", base
+        ):
             return query.listing(rows, found["hasMore"])
         if len(rows) != 1 or found["hasMore"]:
             return options(rows, found["hasMore"] or len(rows) > 5, t)
@@ -227,10 +232,6 @@ async def resolve(svc, t):
         rows = found["items"]
         if len(rows) > 1 or found["hasMore"]:
             return options(rows, found["hasMore"] or len(rows) > 5, t)
-    if interaction.matches(text):
-        kinds = set(re.findall("评论|弹幕", text))
-        if len(kinds) > 1 and not re.search("反馈|根据|参考|结合|针对", text):
-            return query.clarify("请确认要准备评论草稿还是弹幕草稿。", draftPending=True)
     if re.search(
         r"^(?:帮我|请|给我|直接|确认|立即|现在|就|把它)*(?:发布|发送|提交|发出去)(?:吧|一下|它|草稿|这些|全部|这条|上一条|上面的)*[！!。 ]*$",
         text,

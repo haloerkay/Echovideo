@@ -54,7 +54,7 @@ def test_endpoints():
         return re.sub(r"\{[^}]+\}", "{}", s)
 
     root = Path(__file__).resolve().parents[2]
-    table = (root / "docs/echoagent-python/01-contracts.md").read_text()
+    table = (root / "docs/echoagent-python/01-contracts.md").read_text(encoding="utf-8")
     old = re.findall(r"^\| (GET|POST|DELETE|PUT|PATCH) \| `([^`]+)`", table, re.M)
     expected = {(method, normalize(API + path)) for method, path in old[:49]}
     actual = {

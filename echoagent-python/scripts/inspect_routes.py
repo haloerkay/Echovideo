@@ -11,7 +11,8 @@ def normalized(path):
 
 
 def contracts():
-    text = (Path(__file__).resolve().parents[2] / "docs/echoagent-python/01-contracts.md").read_text()
+    contract = Path(__file__).resolve().parents[2] / "docs/echoagent-python/01-contracts.md"
+    text = contract.read_text(encoding="utf-8")
     methods = re.findall(r"^\| (GET|POST|DELETE|PUT|PATCH) \| `([^`]+)`", text, re.M)
     upstream = {(method, normalized("/api/agent" + path)) for method, path in methods[:49]}
     actual = {

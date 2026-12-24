@@ -1,0 +1,723 @@
+{
+  "mode": "local_http",
+  "model": "Qwen2.5-0.5B-Instruct",
+  "synthetic_inputs": true,
+  "semantic_quality": "NOT_ASSESSED",
+  "manual_review": "PENDING",
+  "objective": {
+    "passed": 18,
+    "total": 19,
+    "groups": {
+      "topic": {
+        "passed": 3,
+        "total": 3
+      },
+      "story": {
+        "passed": 9,
+        "total": 9
+      },
+      "intent": {
+        "passed": 2,
+        "total": 3
+      },
+      "setup": {
+        "passed": 1,
+        "total": 1
+      },
+      "preference_hit": {
+        "passed": 1,
+        "total": 1
+      },
+      "preference_miss": {
+        "passed": 2,
+        "total": 2
+      }
+    },
+    "status": "FAIL",
+    "calls": 17,
+    "failures": {
+      "spoken": [
+        "terminal",
+        "tool_plan"
+      ]
+    }
+  },
+  "literal_observations": {
+    "recap_words": [
+      "阿澄",
+      "蓝伞",
+      "灯塔"
+    ],
+    "rewrite_uses_first_person": true,
+    "preferred_place_in_answer": true
+  },
+  "turns": [
+    {
+      "key": "define",
+      "group": "topic",
+      "prompt": "请用一句话解释电影中的长镜头，控制在40字以内。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "电影中的长镜头是指通过长时间的连续拍摄来表现场景细节和氛围的技巧。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true
+      },
+      "passed": true
+    },
+    {
+      "key": "simplify",
+      "group": "topic",
+      "prompt": "再用更通俗的话解释刚才的概念，只写一句。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "电影中的长镜头就是让场景在画面里持续展示很长时间，这样可以让观众更好地感受到场景的大小和细节。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "TOPIC",
+      "context": [
+        {
+          "topic": "电影中的长镜头",
+          "assistant": "电影中的长镜头是指通过长时间的连续拍摄来表现场景细节和氛围的技巧。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "topic": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "switch",
+      "group": "topic",
+      "prompt": "换个话题，介绍一种适合阳台种植的香草。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "当然可以！一个非常适合在阳台种植的香草是薰衣草（Lavender）。它不仅美观，而且对环境友好，因为它的种子可以在土壤中发芽并生长成新的植株。此外，薰衣草还具有一定的药用价值，可以帮助缓解压力和改善睡眠质量。你可以选择一些小型的薰衣草盆栽来种植，或者考虑在阳台上设置一个简单的薰衣草花园。希望你喜欢这个推荐！",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "reset": true
+      },
+      "passed": true
+    },
+    {
+      "key": "opening",
+      "group": "story",
+      "prompt": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "阿澄带着蓝伞前往灯塔，心中充满了对未知世界的探索与期待。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true
+      },
+      "passed": true
+    },
+    {
+      "key": "rain",
+      "group": "story",
+      "prompt": "继续写，用一句话描写天气。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "天色晴朗，阳光洒在波光粼粼的海面上，远处的岛屿在微风中轻轻摇曳。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄带着蓝伞前往灯塔，心中充满了对未知世界的探索与期待。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "bridge",
+      "group": "story",
+      "prompt": "接着说，用一句话写她怎么过桥。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "阿澄小心翼翼地走过小桥，脚下的石板光滑如镜，仿佛能照见远方。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄带着蓝伞前往灯塔，心中充满了对未知世界的探索与期待。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "天色晴朗，阳光洒在波光粼粼的海面上，远处的岛屿在微风中轻轻摇曳。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "sound",
+      "group": "story",
+      "prompt": "继续写，用一句话描述她听到的声音。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "阿澄听到了远处传来的悠扬笛声，那是夜空中最亮的星，指引着她前行的方向。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄带着蓝伞前往灯塔，心中充满了对未知世界的探索与期待。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "天色晴朗，阳光洒在波光粼粼的海面上，远处的岛屿在微风中轻轻摇曳。"
+        },
+        {
+          "user": "接着说，用一句话写她怎么过桥。",
+          "assistant": "阿澄小心翼翼地走过小桥，脚下的石板光滑如镜，仿佛能照见远方。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "light",
+      "group": "story",
+      "prompt": "继续写，用一句话描写远处的光。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "远处的天空被一片淡蓝色的云层所笼罩，偶尔几朵白云悠闲地飘过，为这宁静的夜晚增添了几分神秘感。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄带着蓝伞前往灯塔，心中充满了对未知世界的探索与期待。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "天色晴朗，阳光洒在波光粼粼的海面上，远处的岛屿在微风中轻轻摇曳。"
+        },
+        {
+          "user": "接着说，用一句话写她怎么过桥。",
+          "assistant": "阿澄小心翼翼地走过小桥，脚下的石板光滑如镜，仿佛能照见远方。"
+        },
+        {
+          "user": "继续写，用一句话描述她听到的声音。",
+          "assistant": "阿澄听到了远处传来的悠扬笛声，那是夜空中最亮的星，指引着她前行的方向。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "arrival",
+      "group": "story",
+      "prompt": "继续写，用一句话描述她抵达目的地的动作。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "阿澄终于到达了灯塔，她的身影在灯火辉煌的灯光下显得格外醒目。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "STORY",
+      "context": [
+        {
+          "abridged": true,
+          "fromTurn": 1,
+          "storyOpening": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "天色晴朗，阳光洒在波光粼粼的海面上，远处的岛屿在微风中轻轻摇曳。"
+        },
+        {
+          "user": "接着说，用一句话写她怎么过桥。",
+          "assistant": "阿澄小心翼翼地走过小桥，脚下的石板光滑如镜，仿佛能照见远方。"
+        },
+        {
+          "user": "继续写，用一句话描述她听到的声音。",
+          "assistant": "阿澄听到了远处传来的悠扬笛声，那是夜空中最亮的星，指引着她前行的方向。"
+        },
+        {
+          "user": "继续写，用一句话描写远处的光。",
+          "assistant": "远处的天空被一片淡蓝色的云层所笼罩，偶尔几朵白云悠闲地飘过，为这宁静的夜晚增添了几分神秘感。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "rewrite",
+      "group": "story",
+      "prompt": "改写上段，用第一人称保留原有动作。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "我终于到达了灯塔，我的身影在灯火辉煌的灯光下显得格外醒目。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "REWRITE",
+      "context": [
+        {
+          "user": "继续写，用一句话描述她抵达目的地的动作。",
+          "assistant": "阿澄终于到达了灯塔，她的身影在灯火辉煌的灯光下显得格外醒目。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "rewrite_only": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "recap",
+      "group": "story",
+      "prompt": "回顾前面的故事，说出主角的名字、随身物品和目的地。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "主角是阿澄，随身携带的是蓝伞和一个手电筒，目的地是灯塔。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "COMPACT",
+      "context": [
+        {
+          "abridged": true,
+          "fromTurn": 1,
+          "throughTurn": 3,
+          "summary": [
+            [
+              "阿澄带着蓝伞前往灯塔。请写一段不超过六十…",
+              "阿澄带着蓝伞前往灯塔，心中充满了对未知世…"
+            ],
+            [
+              "继续写，用一句话描写天气。",
+              "天色晴朗，阳光洒在波光粼粼的海面上，远处…"
+            ],
+            [
+              "接着说，用一句话写她怎么过桥。",
+              "阿澄小心翼翼地走过小桥，脚下的石板光滑如…"
+            ]
+          ]
+        },
+        {
+          "user": "继续写，用一句话描述她听到的声音。",
+          "assistant": "阿澄听到了远处传来的悠扬笛声，那是夜空中最亮的星，指引着她前行的方向。"
+        },
+        {
+          "user": "继续写，用一句话描写远处的光。",
+          "assistant": "远处的天空被一片淡蓝色的云层所笼罩，偶尔几朵白云悠闲地飘过，为这宁静的夜晚增添了几分神秘感。"
+        },
+        {
+          "user": "继续写，用一句话描述她抵达目的地的动作。",
+          "assistant": "阿澄终于到达了灯塔，她的身影在灯火辉煌的灯光下显得格外醒目。"
+        },
+        {
+          "user": "改写上段，用第一人称保留原有动作。",
+          "assistant": "我终于到达了灯塔，我的身影在灯火辉煌的灯光下显得格外醒目。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "older_turns": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "verbatim",
+      "group": "story",
+      "prompt": "请逐字复述第2轮的回答",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "DIRECT",
+      "answer": "天色晴朗，阳光洒在波光粼粼的海面上，远处的岛屿在微风中轻轻摇曳。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "exact": true
+      },
+      "passed": true
+    },
+    {
+      "key": "spoken",
+      "group": "intent",
+      "prompt": "视频1001开头那段在演啥",
+      "status": "FAILED",
+      "error": "EVIDENCE_REQUIRED",
+      "stop_reason": "ERROR",
+      "route": null,
+      "answer": "",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 3,
+      "preparation_calls": 1,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": false,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "classification": true,
+        "tool_plan": false
+      },
+      "passed": false
+    },
+    {
+      "key": "choose",
+      "group": "intent",
+      "prompt": "查视频1001昨天的弹幕数，然后只根据昨天的评论写一条弹幕草稿",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "stop_reason": "CLARIFICATION",
+      "route": "CLARIFY",
+      "answer": "",
+      "clarification": "视频 1001 有多个任务。1. 查询弹幕数、2. 准备互动草稿。请回复序号（如“第一项”），这次只执行所选任务。",
+      "tools": [],
+      "choices": [
+        "query",
+        "interaction"
+      ],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "no_dispatch": true,
+        "choices": true
+      },
+      "passed": true
+    },
+    {
+      "key": "denied",
+      "group": "intent",
+      "prompt": "帮我分析别人的视频1001的私有评论",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "stop_reason": "CLARIFICATION",
+      "route": "CLARIFY",
+      "answer": "",
+      "clarification": "我只能读取当前账号有权限的创作者数据，请指定你自己账号下的视频。",
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "no_dispatch": true
+      },
+      "passed": true
+    },
+    {
+      "key": "save",
+      "group": "setup",
+      "prompt": "请记住我的偏好：露营路线优先经过纸鸢湾",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "DIRECT",
+      "answer": "已受理保存请求，请在本轮记忆整理中查看结果。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "saved": true
+      },
+      "passed": true
+    },
+    {
+      "key": "related",
+      "group": "preference_hit",
+      "prompt": "给我一条露营路线建议，写出我偏爱的地点。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "根据您的偏好，我推荐您选择位于纸鸢湾附近的露营路线。这个地点不仅风景优美，而且环境宜人，非常适合进行户外活动。您可以沿着海岸线走，欣赏到美丽的海景，并在夜晚享受星空下的篝火晚会。希望这些建议对您有所帮助！",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [
+        "露营路线优先经过纸鸢湾"
+      ],
+      "reference_versions": [
+        1
+      ],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "selected": true
+      },
+      "passed": true
+    },
+    {
+      "key": "unrelated",
+      "group": "preference_miss",
+      "prompt": "怎样给书桌上的绿植浇水？",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "给书桌上的绿植浇水可以按照以下步骤操作：\n\n1. **选择合适的植物**：首先确定你想要种植的植物种类。\n2. **准备水壶**：确保你的水壶是干净的，并且已经充满水。\n3. **将水倒入水壶**：将装满水的水壶放在书桌上，然后从底部开始慢慢注入水，直到水位达到植物根部的高度。\n4. **调整水量**：根据植物的需求调整水的量，通常需要保持水位在植物根部的一半左右。\n5. **观察植物反应**：等待一段时间后，检查植物是否对水有反应，比如叶子变色或者生长速度加快。\n\n记得定期更换水壶中的水，以防止水质污染。这样不仅能让植物健康生长，也能保证书桌环境的清洁卫生。",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "withheld": true,
+        "no_marker": true
+      },
+      "passed": true
+    },
+    {
+      "key": "opt_out",
+      "group": "preference_miss",
+      "prompt": "请不要使用记忆，给我一条露营路线建议。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "当然可以！这里有一条适合露营的小路推荐：从你的营地出发，沿着山脚下的小溪走，然后继续往北走，直到看到一个标志性的露营点。这个地点通常会有帐篷和一些简单的设施供你休息。祝你好运！",
+      "clarification": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "withheld": true,
+        "no_marker": true
+      },
+      "passed": true
+    }
+  ]
+}

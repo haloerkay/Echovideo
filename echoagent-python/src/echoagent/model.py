@@ -26,6 +26,7 @@ class Usage:
     final_stream: str | None = None
     publish: object = None
     audit: object = None
+    preparing: bool = False
 
 
 usage: ContextVar[Usage | None] = ContextVar("usage", default=None)

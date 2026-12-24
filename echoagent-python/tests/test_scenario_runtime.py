@@ -13,9 +13,9 @@ from echoagent.contracts import AgentError
 from echoagent.feedback import snapshot
 from echoagent.service import Service
 
-CASES = json.loads((Path(__file__).resolve().parents[2] / "EchoVideo/agent/eval/scenarios.json").read_text())[
-    "cases"
-]
+CASES = json.loads(
+    (Path(__file__).resolve().parents[2] / "EchoVideo/agent/eval/scenarios.json").read_text(encoding="utf-8")
+)["cases"]
 PROMPTS = {case["id"]: case["prompt_template"] for case in CASES}
 
 

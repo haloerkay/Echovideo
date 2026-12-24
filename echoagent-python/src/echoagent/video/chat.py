@@ -116,7 +116,7 @@ async def execute(svc, task: Task):
         ctx = ctx or task.previous.get("context", {})
     v = video(svc)
     explicit = re.findall(
-        r"视频\s*(?:ID|编号|#)?\s*([1-9][0-9]{0,18})(?![0-9]|\s*(?:[秒分:：到至~～—–-]))",
+        r"视频\s*(?:ID|编号|#)?\s*([1-9][0-9]{0,18})(?![0-9]|\s*(?:[秒:：到至~～—–-]|分(?!析)))",
         message,
         re.IGNORECASE,
     )
@@ -127,7 +127,11 @@ async def execute(svc, task: Task):
         meta["videoPending"] = True
         return Outcome(clarification=prompt, meta=meta, tools=["ask_clarification"])
 
-    if len(set(explicit)) > 1 or (correcting and task.previous.get("videoId") != vid):
+    if (
+        len(set(explicit)) > 1
+        or (explicit and ctx.get("videoId", vid) != vid)
+        or (correcting and task.previous.get("videoId") != vid)
+    ):
         return clarify("请指定一条需要分析的视频。")
     if not vid:
         return clarify("请打开目标视频，或提供视频编号。")

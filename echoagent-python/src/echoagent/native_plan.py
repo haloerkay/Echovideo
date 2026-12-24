@@ -8,6 +8,7 @@ from . import history, interaction, query, windows
 from .business import valid_id
 from .contracts import AgentError
 from .feedback import workflow as audience
+from .feedback.scope import parse, unquoted
 from .video import chat
 
 
@@ -35,6 +36,8 @@ class Plan:
 
 
 async def freeze(svc, t, target):
+    if target == "conversation":
+        return Plan("chat", "resource-discovery", set())
     if target == "model":
         return Plan("chat", "resource-discovery", {"search_my_videos"})
     if not svc.model or not svc.settings.model_first or t.reply_to:
@@ -100,16 +103,24 @@ async def freeze(svc, t, target):
     if target == "feedback":
         if audience._QUOTE.search(message) or len(query._DATE.findall(message)) > 1:
             return None
-        request = audience._range(t, message, vid)
+        selection = parse(message)
+        if selection.conflict or not selection.sources:
+            return None
+        request = audience._range(t, message, vid, selection=selection)
         sources = request["sources"]
         skill = {"COMMENT": "comment-analysis", "DANMAKU": "danmaku-analysis"}.get(
             sources[0] if len(sources) == 1 else None, "audience-report"
         )
-        report = bool(audience._REPORT.search(message))
-        vision = bool(audience._VISION.search(message))
+        report = bool(audience._REPORT.search(unquoted(message)))
+        vision = selection.visual is True
         if vision:
             try:
-                if not report or chat.bounds(message, feedback=True) or chat.CURRENT.search(message):
+                if (
+                    len(sources) != 2
+                    or not report
+                    or chat.bounds(message, feedback=True)
+                    or chat.CURRENT.search(message)
+                ):
                     return None
             except chat.InvalidRange:
                 return None
@@ -127,11 +138,14 @@ async def freeze(svc, t, target):
 
     if target not in ("video", "interaction"):
         return None
+    draft = interaction.draft_conditions(t, message, vid) if target == "interaction" else None
+    if target == "interaction" and not draft:
+        return None
     speech = target == "video" and bool(re.search(r"转写|读字幕|语音识别|逐字稿|对话字幕", message))
     if chat.SCREEN.search(message):
         return None
     try:
-        bounded = chat.bounds(message, transcript=speech)
+        bounded = chat.bounds(message, transcript=speech, feedback=bool(draft and draft["feedback"]))
     except chat.InvalidRange:
         return None
     if bounded:
@@ -157,16 +171,8 @@ async def freeze(svc, t, target):
         if cond["report"]:
             tools.add("create_video_report")
         return Plan("video", "video-content", tools, cond, vid)
-    kinds = re.findall("评论|弹幕", message)
-    if not kinds:
-        return None
-    kind = interaction._KINDS[kinds[-1]]
-    driven = bool(
-        re.search(r"反馈|吐槽|意见|(?:根据|结合|参考|针对).*?(?:评论|弹幕).*(?:写|生成|拟)", message)
-    )
-    if len(set(kinds)) > 1 and not driven:
-        return None
-    cond.update(kind=kind, feedback=driven)
+    cond.update(draft)
+    kind, driven = draft["kind"], draft["feedback"]
     tools.add(interaction._TOOLS[kind])
     tools.add("analyze_feedback" if driven else "prepare_creator_interactions")
     return Plan("draft", "smart-" + kind.lower(), tools, cond, vid)

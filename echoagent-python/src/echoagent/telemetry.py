@@ -140,6 +140,9 @@ def render(row):
     public = dict(
         status=s["status"],
         chatPairs=row["meta"].get("chatPairs", 0),
+        chatSummaryPairs=row["meta"].get("chatSummaryPairs", 0),
+        chatBytes=row["meta"].get("chatBytes", 0),
+        chatMode=row["meta"].get("chatMode", "NONE"),
         steps=s["steps"],
         tools=row["tools"],
         modelCalls=calls,
@@ -159,7 +162,7 @@ def render(row):
         "span.type": "agent_start",
         "model.name": row.get("model"),
         "request.route": s.get("route"),
-        "run.model_calls": max(s.get("modelCalls", 0), live.get("calls", 0)),
+        "run.model_calls": max(s.get("modelCalls", 0), live.get("calls", 0) - s.get("preparationCalls", 0)),
         "run.preparation_calls": s.get("preparationCalls"),
         "run.background_model_calls": s.get("backgroundModelCalls"),
         "run.e2e_ms": (stop - start) / 1e6,

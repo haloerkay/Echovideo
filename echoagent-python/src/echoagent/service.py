@@ -2,11 +2,12 @@
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
 
-from . import feedback, telemetry, workflow
+from . import feedback, memory_queue, telemetry, workflow
 from .business import SHANGHAI, Business
 from .checkpoints import ForegroundSaver, graph_config
 from .contracts import AgentError, Task
@@ -42,6 +43,7 @@ class Service:
         self.streams = asyncio.Semaphore(64)
         self.inflight = {}
         self.watch = None
+        self.memory_worker = None
 
     @property
     def model(self):
@@ -69,6 +71,11 @@ class Service:
             if await self.store.get("_", "schema", "site") != binding:
                 raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
         await self.vault.bind()
+        if self.settings.background_memory:
+            self.memory_worker = self.spawn(memory_queue.worker(self.store))
+        else:
+            while await memory_queue.drain(self.store, enabled=False) == memory_queue.MAX_BATCH:
+                pass
         await self.recover()
         self.feedback_warmer = feedback.start_warmer(self)
         await start_workers(self)
@@ -80,6 +87,8 @@ class Service:
         # Finish outstanding database statements before closing the single connection.
         if self.watch:
             self.watch.cancel()
+        if self.memory_worker:
+            self.memory_worker.cancel()
         if exporter := getattr(self, "exporter", None):
             exporter.cancel()
         if warmer := getattr(self, "feedback_warmer", None):
@@ -118,8 +127,26 @@ class Service:
     def restore(self, row):
         model = self.registry.restore(row)
         accepted = row["snapshot"].get("executionPolicy")
-        if accepted:
+        if isinstance(accepted, dict) and accepted.get("semanticsVersion"):
             now = policy(self.settings, row.get("choice"), None, None)
+            # Never plan a queued legacy request with a new intent policy.
+            # Frozen reads, completed answers and sealed jobs skip preparation.
+            legacy = accepted["semanticsVersion"] in (
+                "echovideo-python-v2",
+                "echovideo-python-v3",
+                "echovideo-python-v4",
+            )
+            if legacy and row["snapshot"]["status"] == "QUEUED":
+                raise AgentError("EXECUTION_POLICY_CHANGED", 409)
+            if legacy and row["snapshot"]["status"] == "WAITING_OPERATION" and not row.get("feedbackHash"):
+                raise AgentError("EXECUTION_POLICY_CHANGED", 409)
+            if accepted["semanticsVersion"] == "echovideo-python-v4":
+                now["semanticsVersion"] = accepted["semanticsVersion"]
+            # A completed projection is not re-executed when a sealed job or
+            # checkpoint resumes. Never silently upgrade a queued chat.
+            prior = {"projectionVersion": "echovideo-v4", "recentMessages": 8, "chatBytes": 6000}
+            if accepted.get("context") == prior and row["snapshot"]["status"] != "QUEUED":
+                now["context"] = prior
             if (
                 accepted["semanticsVersion"] in ("echovideo-python-v2", "echovideo-python-v3")
                 and not self.settings.feedback_require_visual
@@ -142,11 +169,7 @@ class Service:
                 for k in ("semanticsVersion", "foreground", "business", "timeouts", "context")
             ):
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
-        elif (
-            self.settings.live_chat
-            or self.settings.scoped_preferences
-            or self.settings.feedback_require_visual
-        ):
+        else:
             raise AgentError("EXECUTION_POLICY_CHANGED", 409)
         return model
 
@@ -228,7 +251,8 @@ class Service:
         if (
             row["snapshot"]["status"] == "SUCCEEDED"
             and not row["snapshot"].get("task")
-            and row["snapshot"].get("executionPolicy", {}).get("semanticsVersion") != "echovideo-python-v4"
+            and row["snapshot"].get("executionPolicy", {}).get("semanticsVersion")
+            not in ("echovideo-python-v4", "echovideo-python-v7")
         ):
             row["snapshot"]["task"] = await task_view(self.store, p, row)
         return row
@@ -278,7 +302,11 @@ class Service:
         previous = {}
         if row["previous"]:
             prev = await self.store.get(p.owner, "runs", row["previous"])
-            if prev:
+            if prev and (
+                prev["snapshot"]["runId"] == row["previous"]
+                and prev["snapshot"]["sessionId"] == s["sessionId"]
+                and prev["snapshot"]["turnSeq"] + 1 == s["turnSeq"]
+            ):
                 try:
                     await self.check_meta(p, prev["meta"])
                 except AgentError as error:
@@ -367,6 +395,20 @@ class Service:
                 if not row:
                     return
             task = await self.prepare(p, row)
+            if resume and ("waitingScope" in row or "waitingScopeHash" in row):
+                scope = row.get("waitingScope")
+                if (
+                    not isinstance(scope, dict)
+                    or scope.keys() != {"message", "context", "reply_to"}
+                    or row.get("waitingScopeHash")
+                    != fingerprint([p.owner, rid, row["request"], row["previous"], scope])
+                ):
+                    raise AgentError("INVALID_OPERATION_STATE")
+                task = replace(task, **scope)
+            elif (
+                resume and task.reply_to and task.previous.get("taskChoices") and not row.get("feedbackHash")
+            ):
+                raise AgentError("OPERATION_RESULT_UNKNOWN")
             ctx = workflow.Context(self, task)
             if not resume:
                 state = await self.foreground.ainvoke(
@@ -378,7 +420,12 @@ class Service:
                 if state["action"] == "await":
                     initial = ctx.native.feedback.job if ctx.native and ctx.native.feedback else None
                     if not await self.ledger.transition(
-                        p.owner, rid, "RUNNING", "WAITING_OPERATION", initial_job=initial
+                        p.owner,
+                        rid,
+                        "RUNNING",
+                        "WAITING_OPERATION",
+                        initial_job=initial,
+                        resolved=ctx.task if ctx.task != task and not initial else None,
                     ):
                         return
         if resume or state["action"] == "await":

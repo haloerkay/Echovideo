@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from time import time_ns
 from uuid import uuid4
 
+from . import chat_window
 from .catalog import BASELINE, SKILLS, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
@@ -29,7 +30,7 @@ def policy(settings, choice, now, deadline):
     # deliberately excludes credentials, per-request timestamps and user input.
     limits = {
         "schemaVersion": "1",
-        "semanticsVersion": "echovideo-python-v4",
+        "semanticsVersion": "echovideo-python-v7",
         "foreground": {
             "maxCalls": MAX_CALLS,
             "tokenLimit": TOKEN_LIMIT,
@@ -41,7 +42,7 @@ def policy(settings, choice, now, deadline):
             "runMillis": settings.timeout * 1000,
             "deterministicRouting": not settings.model_first,
         },
-        "context": {"projectionVersion": "echovideo-v4", "recentMessages": 8, "chatBytes": 6000},
+        "context": chat_window.policy(),
         "business": {
             "resources": {"contracts": fingerprint(BASELINE), "model": (choice or {}).get("revision")},
             "publishEnabled": settings.allow_publish,
@@ -51,6 +52,20 @@ def policy(settings, choice, now, deadline):
             "feedbackRequireVisual": settings.feedback_require_visual,
         },
     }
+    if settings.share_preferences and settings.memory_embedding_port:
+        limits["business"]["preferenceEmbedding"] = fingerprint(
+            [
+                settings.memory_embedding_port,
+                settings.memory_embedding_model,
+                settings.memory_embedding_min_cosine,
+            ]
+        )
+    if settings.chat_summaries:
+        from .chat_digest import policy as digest_policy
+
+        limits["context"]["digest"] = digest_policy()
+    if settings.background_memory:
+        limits["business"]["backgroundMemory"] = True
     return {
         **limits,
         "acceptedAt": now,
@@ -106,7 +121,8 @@ def record_usage(row):
             )
         row["observations"] = row.get("observations", []) + observations
         row["usage"] = live["tokens"]
-        row["snapshot"].update(modelCalls=live["calls"], totalModelCalls=live["calls"])
+        snap = row["snapshot"]
+        snap.update(modelCalls=live["calls"] - snap.get("preparationCalls", 0), totalModelCalls=live["calls"])
 
 
 async def finish(tx, owner, row, status, reason, code=None):
@@ -115,6 +131,8 @@ async def finish(tx, owner, row, status, reason, code=None):
         return
     rid = s["runId"]
     record_usage(row)
+    row.pop("waitingScope", None)
+    row.pop("waitingScopeHash", None)
     row.pop("feedbackHash", None)
     if row.pop("graphHash", None) is not None or s["status"] == "RUNNING":
         await tx.delete(owner, "graph_checkpoints", rid)
@@ -280,6 +298,8 @@ class Ledger:
             # Persist the reservation before provider dispatch, even when
             # another request cancels this run before the response arrives.
             row["liveMeter"] = dict(tokens=meter.tokens, calls=meter.calls, observations=meter.observations)
+            if meter.preparing:
+                row["snapshot"]["preparationCalls"] = meter.calls
 
         await self.update_active(owner, rid, apply)
 
@@ -331,12 +351,20 @@ class Ledger:
         await self.update_active(owner, rid, apply)
         return call_id
 
-    async def transition(self, owner, rid, before, after, phase=None, *, initial_job=None):
+    async def transition(self, owner, rid, before, after, phase=None, *, initial_job=None, resolved=None):
         async with self.store.transaction() as tx:
             row = await load(tx, owner, rid)
             s = row["snapshot"]
             if s["status"] != before:
                 return None
+            if resolved is not None:
+                if (before, after) != ("RUNNING", "WAITING_OPERATION") or resolved.run_id != rid:
+                    raise AgentError("INVALID_OPERATION_STATE")
+                # Persist the selected clause and public inputs, never the Task,
+                # principal, previous evidence or model conversation.
+                scope = dict(message=resolved.message, context=resolved.context, reply_to=resolved.reply_to)
+                row["waitingScope"] = scope
+                row["waitingScopeHash"] = fingerprint([owner, rid, row["request"], row["previous"], scope])
             s["status"] = after
             row["phase"] = phase
             if phase == "waiting_auth":
@@ -413,13 +441,27 @@ class Ledger:
                 from .memory import validate_refs
 
                 await validate_refs(tx, p.owner, refs)
+            if guard := out.meta.get("chatDigest"):
+                from .chat_digest import validate
+
+                await validate(tx, p.owner, s["sessionId"], guard)
+            if overview := out.meta.get("memoryOverview"):
+                from .memory import settings as memory_settings
+
+                conf = await memory_settings(tx, p.owner)
+                if conf["mode"] == "OFF" or overview != [
+                    conf["sequence"],
+                    conf["consentEpoch"],
+                    conf["eraseEpoch"],
+                ]:
+                    raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
             row.update(meta=out.meta, tools=out.tools, usage=tokens)
             s.update(
                 route=out.route,
                 steps=len(out.tools),
                 faqId=out.meta.get("faqId"),
                 faqVersion=out.meta.get("faqVersion"),
-                modelCalls=calls,
+                modelCalls=calls - s.get("preparationCalls", 0),
                 totalModelCalls=calls,
             )
             completed = [v["tool"] for v in row.get("toolSpans", []) if "end" in v]
@@ -468,24 +510,34 @@ class Ledger:
             if consent := out.meta.get("extract"):
                 from .memory import extract
 
-                if not await extract(tx, p, rid, *consent):
+                if not await extract(tx, p.owner, rid, *consent):
                     raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
             elif (
                 row.get("allowAutoMemory") and out.meta.get("plainChat") and not row["request"].get("context")
             ):
-                from .memory import extract
+                if self.settings.background_memory:
+                    from .memory_queue import enqueue
 
-                await extract(tx, p, rid, *row["memoryEpochs"])
+                    await enqueue(tx, p.owner, row)
+                else:
+                    from .memory import extract
+
+                    await extract(tx, p.owner, rid, *row["memoryEpochs"])
 
     async def delete_session(self, o, sid):
+        from .memory_sources import remove_session
+
         async with self.store.transaction() as tx:
             seq = await tx.get(o, "sessions", sid)
             if not seq:
                 return
+            await remove_session(tx, o, sid, set(seq["runs"]))
+            await tx.delete(o, "chat_digest", sid)
             for rid in seq["runs"]:
                 row = await load(tx, o, rid)
                 await tx.delete("_", "active", rid)
                 await tx.delete("_", "trace_outbox", rid)
+                await tx.delete("_", "memory_pending", rid)
                 await tx.delete(o, "traces", row["snapshot"]["traceId"])
                 if row["key"]:
                     await tx.delete(o, "keys", row["key"])

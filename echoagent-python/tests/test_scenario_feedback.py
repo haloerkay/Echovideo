@@ -12,7 +12,9 @@ from echoagent.business import SHANGHAI
 from echoagent.config import Settings
 from echoagent.feedback import snapshot
 
-SPEC = json.loads((Path(__file__).resolve().parents[2] / "EchoVideo/agent/eval/scenarios.json").read_text())
+SPEC = json.loads(
+    (Path(__file__).resolve().parents[2] / "EchoVideo/agent/eval/scenarios.json").read_text(encoding="utf-8")
+)
 PROMPTS = {c["id"]: c["prompt_template"] for c in SPEC["cases"]}
 
 

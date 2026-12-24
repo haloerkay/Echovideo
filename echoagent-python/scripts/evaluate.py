@@ -291,4 +291,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # Piped reports must be readable as UTF-8 JSON just like --output files.
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
     raise SystemExit(main())

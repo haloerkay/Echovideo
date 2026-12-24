@@ -16,17 +16,6 @@ def text_only(message):
     return bool(_ACCEPT.fullmatch(message.strip()))
 
 
-def requested_sources(message):
-    scopes = {
-        answer[1].replace("弹幕和评论", "评论和弹幕")
-        for clause in re.split(r"[，,。！？!?；;]", message)
-        if (answer := _ACCEPT.fullmatch(clause.strip()))
-    }
-    if len(scopes) > 1:
-        raise AgentError("INVALID_REQUEST")
-    return next((list(key) for key, label in _SCOPE.items() if label in scopes), None)
-
-
 def ask(job, ref):
     request = job["request"]
     sources = _SCOPE[tuple(request["sources"])]

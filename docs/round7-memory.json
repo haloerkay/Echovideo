@@ -1,0 +1,162 @@
+{
+  "java": {
+    "firstJob": {
+      "type": "CONSOLIDATE",
+      "state": "SUCCEEDED",
+      "decisions": {
+        "ADD": 1
+      }
+    },
+    "original": [
+      [
+        1,
+        "PROFILE",
+        "我来自天津大学"
+      ]
+    ],
+    "firstRefs": [
+      [
+        1,
+        true,
+        "我来自天津大学"
+      ]
+    ],
+    "secondJob": {
+      "type": "CONSOLIDATE",
+      "state": "SUCCEEDED",
+      "decisions": {
+        "SUPERSEDE_AUTO": 1
+      }
+    },
+    "sameItem": true,
+    "correction": [
+      [
+        2,
+        "PROFILE",
+        "我现在转到南开大学了"
+      ]
+    ],
+    "firstRefsAfterCorrection": [
+      [
+        1,
+        true,
+        "我来自天津大学"
+      ]
+    ],
+    "secondRefs": [
+      [
+        2,
+        true,
+        "我现在转到南开大学了"
+      ]
+    ],
+    "afterDeletingFirst": [
+      [
+        2,
+        "PROFILE",
+        "我现在转到南开大学了"
+      ]
+    ],
+    "secondRefsAfterDeletingFirst": [
+      [
+        2,
+        false,
+        null
+      ]
+    ],
+    "afterDeletingSecond": [
+      [
+        1,
+        "PREFERENCE",
+        "先举例"
+      ]
+    ],
+    "secondRefsAfterDeletingSecond": [
+      [
+        2,
+        false,
+        null
+      ]
+    ]
+  },
+  "python": {
+    "firstJob": {
+      "type": "EXTRACT",
+      "state": "SUCCEEDED",
+      "decisions": {
+        "ADD": 1
+      }
+    },
+    "original": [
+      [
+        1,
+        "PROFILE",
+        "我来自天津大学"
+      ]
+    ],
+    "firstRefs": [
+      [
+        1,
+        true,
+        "我来自天津大学"
+      ]
+    ],
+    "secondJob": {
+      "type": "EXTRACT",
+      "state": "SUCCEEDED",
+      "decisions": {
+        "SUPERSEDE_AUTO": 1
+      }
+    },
+    "sameItem": true,
+    "correction": [
+      [
+        2,
+        "PROFILE",
+        "我现在转到南开大学了"
+      ]
+    ],
+    "firstRefsAfterCorrection": [
+      [
+        1,
+        false,
+        null
+      ]
+    ],
+    "secondRefs": [
+      [
+        2,
+        true,
+        "我现在转到南开大学了"
+      ]
+    ],
+    "afterDeletingFirst": [
+      [
+        2,
+        "PROFILE",
+        "我现在转到南开大学了"
+      ]
+    ],
+    "secondRefsAfterDeletingFirst": [
+      [
+        2,
+        true,
+        "我现在转到南开大学了"
+      ]
+    ],
+    "afterDeletingSecond": [
+      [
+        1,
+        "PREFERENCE",
+        "先举例"
+      ]
+    ],
+    "secondRefsAfterDeletingSecond": [
+      [
+        2,
+        false,
+        null
+      ]
+    ]
+  }
+}
