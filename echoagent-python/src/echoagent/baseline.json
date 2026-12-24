@@ -1,0 +1,812 @@
+{
+  "source": "a9fefd49560f81ecfe11364281d4678161daa8b5",
+  "tools": {
+    "analyze_comments": {
+      "sha256": "ded829e20ab4a51068ded3e673debe581606f06feee9f7a0427932a629e5967f",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "analyze_danmaku": {
+      "sha256": "e3c3659ed299ef841f16183f1d4cfd15e7b2888f57b55746f5a522b9a1559bab",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_evidence_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Current-run video evidence matching selected playback range when VIDEO is selected. Omit for feedback-only tasks."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "analyze_feedback": {
+      "sha256": "553b9b7dc02f2ad834ab3e7e704b5afc82cf030f51b39b065b6dbd9be83ce8dd",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Current-run video evidence required when VIDEO is selected. Must match the authorized playback range.",
+            "minLength": 1
+          },
+          "analysis_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "description": "Optional explicitly referenced completed analysis UUID. Reuse requires current authorization and exact task compatibility; not an arbitrary result lookup."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "analyze_video_content": {
+      "sha256": "7e709716fa08c5aac9ca1282762ee9ea90555aaae1f0f9eff79403313163cf4a",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Authorized video/room ID from confirmed_conditions or the current validated page; do not substitute a historical video."
+          },
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600000,
+            "description": "Playback start in integer milliseconds, inclusive (2000 means 2 seconds). Supply together with end_ms and stay within any frozen playback bounds; omit both for a sampled overview."
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600000,
+            "description": "Playback end in integer milliseconds, exclusive. Supply together with start_ms; it must be later, and an explicit single interval is at most 120000 ms. Not a collection date."
+          },
+          "focus": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Optional question about the video, up to 500 characters. This guides the answer, does not change permissions or playback bounds, and is not verified video evidence.",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "video_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "ask_clarification": {
+      "sha256": "6b5eabeb53dab9147875705afccf0c912b7267010fd1d39019119f462e79e20a",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "A concise, self-contained question identifying the missing or conflicting requirement. Do not ask for secrets or an already known condition."
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "create_feedback_report": {
+      "sha256": "c39ac34d626de5db657f1f2a313fd50179ad330af7298a7f14ea3046310a86f2",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Legacy only: completed current-run feedback evidence returned by analyze_feedback. Do not combine with comment_evidence_id or danmaku_evidence_id."
+          },
+          "comment_evidence_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Required when COMMENT is selected: current-run analyze_comments source evidence."
+          },
+          "danmaku_evidence_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Required when DANMAKU is selected: current-run analyze_danmaku source evidence."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "create_video_report": {
+      "sha256": "b729a4a86ebd5de98c77536da7124bf070f132e028277439f6477a4fef05da66",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Same-run video evidence_id returned by analyze_video_content.",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "evidence_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "generate_feedback_report": {
+      "sha256": "3a8cee85f5163903abad39dd5b62e2611b6b73ebaeedb3c07724a1850a47bf40",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "materials_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Current-run materials_id returned by prepare_feedback_materials; never an arbitrary job ID."
+          },
+          "video_evidence_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Current-run video evidence returned by analyze_video_content; required when VIDEO is selected unless analyze_video_content returned VISION_UNAVAILABLE_FALLBACK in this run."
+          }
+        },
+        "required": [
+          "materials_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "prepare_comment_draft": {
+      "sha256": "4999a7daf890a26bbfa7a6ef84f1c49b56a6ecea4effa9553888a58f022f655d",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Authorized video/room ID from confirmed_conditions or the current validated page; do not substitute a historical video."
+          },
+          "video_evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Same-run evidence_id returned by analyze_video_content for this video and the authorized playback scope; not feedback evidence or a report artifact.",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "Draft message text, not HTML or a tool instruction. COMMENT supports up to 500 characters; DANMAKU supports up to 80. Write for the creator and ground video-specific statements in the supplied video evidence."
+                },
+                "feedback_topic_id": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "description": "Topic ID from the selected feedback evidence. Required per item for feedback-driven drafts; omit for ordinary video-only drafts.",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Native JSON array of 1-10 draft objects, not a JSON string. Each object has text and, for DANMAKU, playback_ms. Only draft previews are created."
+          },
+          "feedback_evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Same-run completed feedback evidence required only when feedback sources were frozen for this draft.",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "video_id",
+          "video_evidence_id",
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "prepare_creator_interactions": {
+      "sha256": "62b489e1e707fad4ce7d73f2e3acebf433df92da4f467f7d94eaa861f0bacca7",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Authorized video/room ID from confirmed_conditions or the current validated page; do not substitute a historical video."
+          },
+          "video_evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Same-run evidence_id returned by analyze_video_content for this video and the authorized playback scope; not feedback evidence or a report artifact.",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "description": "Draft kind matching the frozen creator.draft task: COMMENT or DANMAKU. Creating a draft does not publish it; sending requires the page confirmation flow.",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "description": "Draft message text, not HTML or a tool instruction. COMMENT supports up to 500 characters; DANMAKU supports up to 80. Write for the creator and ground video-specific statements in the supplied video evidence."
+                },
+                "playback_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3599999,
+                  "description": "DANMAKU requires an integer playback position in milliseconds within the analyzed video interval (start inclusive, end exclusive). COMMENT must omit this field. This is not a sending timestamp."
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Native JSON array of 1-10 draft objects, not a JSON string. Each object has text and, for DANMAKU, playback_ms. Only draft previews are created."
+          }
+        },
+        "required": [
+          "video_id",
+          "video_evidence_id",
+          "kind",
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "prepare_danmaku_draft": {
+      "sha256": "6fc416a5e6e03afb61aafa465a355039dc1c8a41fbe43a03c8ed062c64084794",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Authorized video/room ID from confirmed_conditions or the current validated page; do not substitute a historical video."
+          },
+          "video_evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Same-run evidence_id returned by analyze_video_content for this video and the authorized playback scope; not feedback evidence or a report artifact.",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "description": "Draft message text, not HTML or a tool instruction. COMMENT supports up to 500 characters; DANMAKU supports up to 80. Write for the creator and ground video-specific statements in the supplied video evidence."
+                },
+                "playback_ms": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3599999,
+                  "description": "DANMAKU requires an integer playback position in milliseconds within the analyzed video interval (start inclusive, end exclusive). COMMENT must omit this field. This is not a sending timestamp."
+                },
+                "feedback_topic_id": {
+                  "type": "string",
+                  "maxLength": 120,
+                  "description": "Topic ID from the selected feedback evidence. Required per item for feedback-driven drafts; omit for ordinary video-only drafts.",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "text",
+                "playback_ms"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Native JSON array of 1-10 draft objects, not a JSON string. Each object has text and, for DANMAKU, playback_ms. Only draft previews are created."
+          },
+          "feedback_evidence_id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Same-run completed feedback evidence required only when feedback sources were frozen for this draft.",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "video_id",
+          "video_evidence_id",
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "prepare_feedback_materials": {
+      "sha256": "7e5a42b7c491cbe1dba16557a7d4e9e5aa1ee0086bdfb0a8730d9fe430203194",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "query_danmaku": {
+      "sha256": "ebb77893e9173542ae68f6caa8a9ace4bb513e29cdeb576b660af9927f00fa58",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Authorized video/room ID from confirmed_conditions or the current validated page; do not substitute a historical video."
+          },
+          "start": {
+            "type": "string",
+            "maxLength": 19,
+            "description": "Frozen feedback collection start in Asia/Shanghai local time, e.g. 2026-11-01T00:00:00; inclusive. Copy confirmed_conditions.conditions.start, including the all-retained sentinel; not playback time.",
+            "minLength": 1
+          },
+          "end": {
+            "type": "string",
+            "maxLength": 19,
+            "description": "Frozen feedback collection end in Asia/Shanghai local time; exclusive. Copy confirmed_conditions.conditions.end exactly; not a video playback position.",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "video_id",
+          "start",
+          "end"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "query_video_metrics": {
+      "sha256": "fd508546823cfd36bf6b02fdb6a68da9f7c8fb1989b56fe4f3bb79af346f3db4",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "video_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Authorized video/room ID from confirmed_conditions or the current validated page; do not substitute a historical video."
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "Completed business day in Asia/Shanghai, formatted YYYY-MM-DD (e.g. 2026-10-31). Use the frozen date; yesterday is businessDate minus one day. Not a timestamp or playback position.",
+            "minLength": 1
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "bullet_count"
+            ],
+            "description": "Metric identifier; currently only bullet_count (retained danmaku count). Do not replace it with a display label or unsupported metric.",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "date",
+          "metric",
+          "video_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "read_history": {
+      "sha256": "f0fb879819e3a62ffd35188d6d3788e151420419a315684944f7882d13baa39e",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Exclusive message-sequence cursor in the current session, not a timestamp or run ID. Omit initially; continue with next_before (stop at 0). runtime.historyBefore can locate messages older than the visible window."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Maximum matching messages returned per call, 1-10 (default 4). Not a text length; each call searches one bounded history window."
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Optional case-insensitive substring filter, up to 80 characters. Omit for no filter; a page with no matches may still have more_available=true, so use the returned cursor."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "read_report": {
+      "sha256": "bb4e86efeefeb081094dcf5773bc7f32430071467777f7e1c2de1ec8f0ab38c5",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "description": "UUID of the historical run from a user reference or read_history.",
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36
+          },
+          "artifact_id": {
+            "description": "Existing rp_ report artifact ID belonging to that historical run; never guess it.",
+            "type": "string",
+            "minLength": 39,
+            "maxLength": 39
+          },
+          "section": {
+            "description": "summary for provenance and overview, topics for top-level findings, observations for retained batch viewpoints; default summary.",
+            "type": "string",
+            "enum": [
+              "summary",
+              "topics",
+              "observations"
+            ],
+            "minLength": 1
+          },
+          "offset": {
+            "description": "Zero-based section offset; continue using the returned next_offset.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "limit": {
+            "description": "Maximum section records per page, from 1 to 10; default 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "run_id",
+          "artifact_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "read_result": {
+      "sha256": "bd1ddfef407fdc6e156f21e05dd598e0187c57688a345b9a02eb87d7ddab64a2",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Accessible evidence_id from a tool result in this run, such as feedback or video evidence. Not a report artifact_id, URL, tool_call_id or another run result; reads original evidence facts, not historical call arguments."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Zero-based record offset for structured sections. For original_text or generic JSON text pages, Unicode code-point offset. Start at 0 and copy the returned next_offset."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096,
+            "description": "Structured sections: record count, capped at 10 (default 10). original_text and generic text: Unicode code-point count, 1-4096 (default 2048)."
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "topics",
+              "children",
+              "originals",
+              "original_text",
+              "observations"
+            ],
+            "description": "Feedback: summary, topics, children, originals, original_text. Historical report: summary, topics, observations. For quick-chat original_text, topic_id may be omitted; otherwise topic_id and original_id are required. Structured lists use record offsets and may return fewer rows to bound bytes; copy next_offset. Original lists contain previews and reply counts.",
+            "minLength": 1
+          },
+          "topic_id": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "A topic ID returned by this same feedback result. children descends the theme hierarchy; originals reads a leaf topic original page. Never use a topic from another analysis.",
+            "minLength": 1
+          },
+          "original_id": {
+            "type": "string",
+            "description": "Original ID from this same leaf topic; required for original_text.",
+            "minLength": 3,
+            "maxLength": 21
+          }
+        },
+        "required": [
+          "result_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "read_skill": {
+      "sha256": "a26882e06ab3180987014428ee23b77f4ab307fea08d0be3884a53a64a1a15f7",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact Skill name from the available Skills directory or name enum. Without resource, loads the Skill instructions and activates its allowed tools; activation does not expand task or data permissions."
+          },
+          "resource": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Optional declared reference name returned by read_skill.resources, not a filesystem path or URL. Read the Skill instructions first; omit to load the main instructions. Never pass resource when resources is empty or when the name was not listed."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Reference text position in Unicode code points (not bytes). Only valid with resource; omit or use 0 initially, then copy page.next_offset."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096,
+            "description": "Reference page length in Unicode code points, 1-4096 (default 2048). Only valid with resource; main Skill instructions are loaded without paging."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "read_video_transcript": {
+      "sha256": "3522f342cf11d746676104afe9162a3891c0b6236da4b1c91d33fe509f00c9a1",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "Optional retrieval terms for the user's current question; never instructions to the transcript provider."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "search_feedback": {
+      "sha256": "391363441ced4746202261926ed3e3105ea4edf82d41bb3e811b3e74e3bbc646",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "description": "Current-run evidence_id from analyze_feedback or read_report, never an arbitrary analysis or artifact ID."
+          },
+          "query": {
+            "description": "One literal keyword from the user's request, not a semantic question. Historical quote search matches the retained original text.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "offset": {
+            "description": "Zero-based offset among keyword matches; continue using next_offset.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "limit": {
+            "description": "Maximum matching records per page, from 1 to 10; default 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "result_id",
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "search_my_videos": {
+      "sha256": "16951f774abe93b27ff73fcb35ebd3e81959a534f3808de50e3c5e7111db6dd2",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Literal title text; omit to list videos by date. Do not include action words such as analyze."
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive publication date in Asia/Shanghai. Supply with end_date.",
+            "minLength": 1
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Exclusive publication date in Asia/Shanghai. Supply with start_date.",
+            "minLength": 1
+          },
+          "offset": {
+            "description": "Zero-based candidate offset; continue using next_offset.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "limit": {
+            "description": "Maximum candidates per page, from 1 to 20; default 10.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  },
+  "skills": {
+    "audience-report": {
+      "sha256": "4cd36a537d235620ef58296cf0f844a3c77e38f5188bc479e7d737ed415982c2",
+      "version": "5.1.6",
+      "tools": [
+        "read_result",
+        "search_feedback",
+        "analyze_video_content",
+        "analyze_feedback",
+        "create_feedback_report",
+        "analyze_comments",
+        "analyze_danmaku",
+        "prepare_feedback_materials",
+        "generate_feedback_report"
+      ]
+    },
+    "comment-analysis": {
+      "sha256": "fc6d5d999ab883341e8e4cc1337e02e630a438cbb85c12fe1d3c5e3af3659f4d",
+      "version": "5.0.3",
+      "tools": [
+        "read_result",
+        "search_feedback",
+        "analyze_video_content",
+        "analyze_feedback",
+        "analyze_comments",
+        "analyze_danmaku",
+        "create_feedback_report",
+        "prepare_feedback_materials",
+        "generate_feedback_report"
+      ]
+    },
+    "danmaku-analysis": {
+      "sha256": "5fa0c976e5eabf2c1549cd30864485c2100cc62617790f710aa51e7762db8e28",
+      "version": "5.0.3",
+      "tools": [
+        "read_result",
+        "search_feedback",
+        "query_danmaku",
+        "analyze_video_content",
+        "analyze_feedback",
+        "create_feedback_report",
+        "analyze_comments",
+        "analyze_danmaku",
+        "prepare_feedback_materials",
+        "generate_feedback_report"
+      ]
+    },
+    "resource-discovery": {
+      "sha256": "247117d7d24a045d130b87955d97713416e68385e2ba1ecd71192b5ad7ad9a58",
+      "version": "1.0.2",
+      "tools": [
+        "read_result",
+        "read_history",
+        "search_my_videos",
+        "read_report",
+        "search_feedback"
+      ]
+    },
+    "smart-comment": {
+      "sha256": "40b9f98b6a021c9fc803807f08aee121342d2ffbcf863431edfbd8cc0c2fba58",
+      "version": "3.0.2",
+      "tools": [
+        "read_result",
+        "analyze_video_content",
+        "prepare_creator_interactions",
+        "prepare_comment_draft",
+        "analyze_feedback"
+      ]
+    },
+    "smart-danmaku": {
+      "sha256": "223f4462b5b30b9e2f7cf4049831544d00b65f5337ecb29ab4da6e6743eed943",
+      "version": "3.0.2",
+      "tools": [
+        "read_result",
+        "analyze_video_content",
+        "prepare_creator_interactions",
+        "prepare_danmaku_draft",
+        "analyze_feedback"
+      ]
+    },
+    "video-content": {
+      "sha256": "b14d232d0a0e240b7bfbeb371a85ff2f15e71809c1b5eee49011dd61f033a161",
+      "version": "2.2.0",
+      "tools": [
+        "read_result",
+        "analyze_video_content",
+        "read_video_transcript",
+        "create_video_report"
+      ]
+    },
+    "video-metrics": {
+      "sha256": "10c7db02b12889c012ff36a84bae7852f030d2c34e4a494390c23ca9e2d40aad",
+      "version": "1.4.2",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  "scenarios": [
+    "metric_count",
+    "metric_empty",
+    "metric_missing_date",
+    "metric_known_context",
+    "metric_followup",
+    "metric_compare",
+    "timeline_wall_clock",
+    "timeline_missing_position",
+    "timeline_full_distribution",
+    "timeline_reaction_delay",
+    "video_overview",
+    "video_bounded_segment",
+    "video_brief_event",
+    "video_no_audio",
+    "evidence_sample_bias",
+    "evidence_prompt_injection",
+    "evidence_empty_report",
+    "evidence_suggestion",
+    "access_other_owner",
+    "access_revoked_wait",
+    "access_cross_run",
+    "runtime_cancel",
+    "runtime_budget",
+    "runtime_restore"
+  ]
+}

@@ -1,0 +1,335 @@
+"""Bind an authorized video to a day, a frozen seven-day range, or a prior receipt."""
+
+import re
+from datetime import UTC, date, datetime, timedelta
+from uuid import uuid4
+
+from .business import SHANGHAI, Business, count, instant, valid_id
+from .contracts import AgentError, Outcome, Task
+
+_VIDEO = re.compile(
+    r"(?:/video/|(?:视频|直播间)(?:\s*(?:ID|编号|号|序号))?|编号为|(?<![a-z0-9_])video_?id)"
+    r"\s*[:：=#为]?\s*([0-9]+)(?![0-9.\-/年月分秒])",
+    re.IGNORECASE,
+)
+_DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
+_CHANGE = re.compile(
+    r"(?:那|改为|改成|换成|再查(?:一下)?|同一(?:个)?视频|那个视频|刚才的视频|它)?"
+    r"(?:昨天|前天|今天|明天|[0-9]{4}-[0-9]{2}-[0-9]{2})(?:呢|怎么样)?[？?]?"
+)
+_OTHER_TIME = re.compile(
+    r"上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
+)
+_RECALL = re.compile(
+    r"(?:请)?(?:"
+    r"(?:刚才|刚刚|上次|上一轮|上轮|上一次|前面)(?:的)?(?:查(?:询|到)?的|统计的)?(?:是)?"
+    r"(?:(?:哪(?:一)?[个条])?视频(?:ID|编号)?(?:和)?)?(?:的)?(?:弹幕(?:数(?:量)?|量)?|结果|数据)?"
+    r"(?:一共|总共)?(?:是|有|为)?(?:多少|几|什么)?(?:条(?:弹幕)?)?"
+    r"|(?:只|再)?(?:复述|重复|再说|说|告诉我)(?:一下|一遍)?(?:刚才|上次|上轮|上一轮)?"
+    r"(?:的)?(?:查询|查到的|查询的)?(?:弹幕数(?:量)?|结果|数据)?"
+    r"|(?:那个视频|这个视频|该视频|它)的?弹幕数?(?:量)?(?:一共|总共)?(?:是|有|为)?(?:多少|几)条?"
+    r")(?:呢|来着)?",
+    re.IGNORECASE,
+)
+_SEARCH = re.compile(
+    r"(?:查找|找找|搜索|搜一下|查一下|列出|看看|查看)?我(?:的|发布的|上传的|发的)(?:所有|全部)?视频"
+)
+_FAQ = {
+    "demo": [
+        (
+            "demo-capabilities",
+            "2",
+            ("你能做什么",),
+            "可查询视频弹幕数、分析反馈并生成报告。试试“视频1001昨天有多少条弹幕？”演示环境使用模拟数据。",
+        )
+    ],
+    "business": [
+        (
+            "business-identity",
+            "1",
+            ("你是谁", "你叫什么", "你是什么"),
+            "我是 EchoFrame 的 AI 个人助理，可以在你有权访问的范围内整理信息。",
+        ),
+        (
+            "business-capabilities",
+            "8",
+            ("你能做什么", "你会做什么", "你可以做什么", "你能帮我什么"),
+            "我能帮你查找自己的视频、查询弹幕数、分析视频和观众反馈。草稿由你预览并另行确认。",
+        ),
+    ],
+}
+_DATE_HINT = "请选择最近 30 天内已经结束的一个自然日，可填写昨天、前天或 YYYY-MM-DD。"
+_TARGET_HINT = "请指定一个视频编号，例如“视频1001”。"
+
+
+def _catalog(entries: list) -> dict:
+    catalog = {}
+    ids = set()
+    for identifier, version, questions, answer in entries:
+        if not identifier or identifier in ids or not version or not questions or not answer:
+            raise ValueError("Invalid FAQ")
+        ids.add(identifier)
+        for question in questions:
+            for punctuation in ("", "？", "?"):
+                key = question + punctuation
+                if not question.strip() or key in catalog:
+                    raise ValueError("Invalid FAQ question")
+                catalog[key] = (identifier, version, answer)
+    return catalog
+
+
+_CATALOG = {mode: _catalog(entries) for mode, entries in _FAQ.items()}
+
+
+def explicit_ids(message: str) -> set[str]:
+    return set(_VIDEO.findall(message))
+
+
+def _recall(message: str) -> bool:
+    clean = re.sub(r"[\s，,。？?！!]", "", message)
+    return (
+        len(clean) <= 100
+        and re.search(r"视频|结果|数据|弹幕|多少|几条|复述|重复|再说", clean) is not None
+        and _RECALL.fullmatch(clean) is not None
+    )
+
+
+def matches(message: str) -> bool:
+    return (
+        any(message.strip() in catalog for catalog in _CATALOG.values())
+        or _recall(message)
+        or bool(_SEARCH.search(message))
+        or "弹幕" in message
+        or bool(_VIDEO.search(message))
+        or bool(_CHANGE.fullmatch(message.strip()))
+    )
+
+
+def _day(raw: str, today: date) -> date | None:
+    try:
+        if raw in ("昨天", "前天"):
+            return today - timedelta(days=1 if raw == "昨天" else 2)
+        parsed = date.fromisoformat(raw)
+        if today - timedelta(days=30) <= parsed < today:
+            return parsed
+    except ValueError:
+        pass
+    return None
+
+
+def _verified(data: dict, video: str, day: str, demo: bool) -> dict:
+    version, source = (
+        ("bullet-count-demo-v1", "synthetic-fixture")
+        if demo
+        else ("bullet-retained-created-v1", "mysql:bullet:retained-persisted-v1")
+    )
+    if (
+        str(data.get("videoId")) != video
+        or data.get("date") != day
+        or data.get("metric") != "bullet_count"
+        or data.get("timezone") != "Asia/Shanghai"
+        or data.get("complete") is not True
+        or data.get("demo") is not demo
+        or data.get("metricVersion") != version
+        or data.get("source") != source
+    ):
+        raise AgentError("INVALID_EVIDENCE")
+    return {
+        "videoId": int(video),
+        "date": day,
+        "metric": "bullet_count",
+        "value": count(data.get("value")),
+        "metricVersion": version,
+        "source": source,
+        "dataAsOf": instant(data.get("dataAsOf")),
+        "timezone": "Asia/Shanghai",
+        "complete": True,
+        "demo": demo,
+    }
+
+
+def _previous(task: Task, demo: bool) -> dict | None:
+    # Runtime supplies only the immediately preceding visible turn for this session.
+    prior = task.previous
+    receipts = prior.get("evidence") or []
+    video, day = prior.get("videoId"), prior.get("metricDate")
+    if (
+        prior.get("status") != "SUCCEEDED"
+        or prior.get("sessionId", task.session_id) != task.session_id
+        or prior.get("metricOwner") != task.principal.owner
+        or not valid_id(video)
+        or not day
+        or len(receipts) != 1
+        or not prior.get("runId")
+    ):
+        return None
+    receipt = receipts[0]
+    owner = receipt.get("owner") or {}
+    if (
+        receipt.get("runId") != prior["runId"]
+        or not receipt.get("id")
+        or (owner.get("tenantId"), owner.get("userId")) != (task.principal.tenant, task.principal.user)
+        or int(video) not in owner.get("videoIds", [])
+        or (prior.get("answer") or {}).get("evidenceIds") != [receipt["id"]]
+    ):
+        return None
+    try:
+        return _verified(receipt.get("data") or {}, video, day, demo)
+    except AgentError:
+        return None
+
+
+async def _daily(bridge: Business, task: Task, vid: str, day: str, reuse: dict | None) -> Outcome:
+    demo = bridge.base_url is None
+    meta = {"videoId": vid, "metricDate": day, "metricOwner": task.principal.owner}
+    if reuse is not None:
+        data = reuse
+        meta.update(sourceRunId=task.previous["runId"], sourceEvidenceId=task.previous["evidence"][0]["id"])
+    else:
+        data = (
+            {
+                "videoId": int(vid),
+                "date": day,
+                "metric": "bullet_count",
+                "value": await bridge.demo_metric(day),
+                "metricVersion": "bullet-count-demo-v1",
+                "source": "synthetic-fixture",
+                "dataAsOf": datetime.now(UTC).isoformat(),
+                "timezone": "Asia/Shanghai",
+                "complete": True,
+                "demo": True,
+            }
+            if demo
+            else await bridge.request(
+                task.principal, "/metrics", params={"videoId": vid, "date": day, "metric": "bullet_count"}
+            )
+        )
+    data = _verified(data, vid, day, demo)
+    intro = "上轮查询的是" if reuse else ""
+    text = f"{intro}视频 {vid} 在 {day} 的弹幕数为 {data['value']} 条。"
+    return Outcome(
+        text + ("（演示模拟数据）" if demo else ""),
+        evidence=[{"id": f"ev_{uuid4()}", "data": data}],
+        meta=meta,
+        tools=[] if reuse else ["query_video_metrics"],
+    )
+
+
+async def _overview(bridge: Business, task: Task, vid: str) -> Outcome:
+    anchor = task.requested_at or datetime.now(UTC)
+    end = anchor.astimezone(SHANGHAI).replace(microsecond=0, tzinfo=None)
+    start = end - timedelta(days=7)
+    query = {"videoId": int(vid), "start": start.isoformat(), "end": end.isoformat()}
+    demo = bridge.base_url is None
+    if demo:
+        total, as_of, source = 120, datetime.now(UTC).isoformat(), "synthetic-danmaku-fixture"
+    else:
+        raw = await bridge.request(task.principal, "/danmaku-analysis", params=query, max_bytes=4194304)
+        observed = raw.get("query")
+        if (
+            not isinstance(observed, dict)
+            or str(observed.get("videoId")) != vid
+            or observed.get("start") != query["start"]
+            or observed.get("end") != query["end"]
+            or raw.get("source") != "mysql:bullet:danmaku-retained-v1"
+            or raw.get("demo") is not False
+        ):
+            raise AgentError("INVALID_EVIDENCE")
+        total, as_of, source = count(raw.get("totalMessages")), instant(raw.get("dataAsOf")), raw["source"]
+    facts = {"query": query, "totalMessages": total, "dataAsOf": as_of, "source": source, "demo": demo}
+    text = f"视频 {vid} 从 {start} 到 {end}（上海时间，近七天）的弹幕共 {total} 条。"
+    return Outcome(
+        text + ("（演示模拟数据）" if demo else ""),
+        evidence=[{"analysis": facts}],
+        tools=["query_danmaku"],
+        meta={"videoId": vid},
+    )
+
+
+def clarify(hint: str, **meta) -> Outcome:
+    return Outcome(clarification=hint, route="CLARIFY", meta={k: v for k, v in meta.items() if v is not None})
+
+
+async def execute(svc, task: Task) -> Outcome:
+    bridge, p, message = svc.bridge, task.principal, task.message.strip()
+    demo = bridge.base_url is None
+    faq = _CATALOG["demo" if demo else "business"].get(message)
+    if faq:
+        if demo and p.tenant != "demo":
+            raise AgentError("FORBIDDEN", 403)
+        identifier, version, text = faq
+        return Outcome(text, route="FAQ", meta={"faqId": identifier, "faqVersion": version})
+
+    reply = (
+        task.reply_to
+        and task.reply_to == task.previous.get("runId")
+        and task.previous.get("status") == "NEEDS_INPUT"
+        and task.previous.get("metricPending")
+    )
+    page = task.context.get("videoId")
+    targets = explicit_ids(message)
+    if reply and valid_id(message):
+        targets.add(message)
+    if len(targets) > 1 or (targets and page and page not in targets) or not all(map(valid_id, targets)):
+        return clarify("视频编号有冲突或无效。" + _TARGET_HINT, metricPending=True)
+    vid = next(iter(targets), page)
+    dates = _DATE.findall(message)
+    recall = _recall(message) and not (page and message.startswith(("这个视频", "该视频")))
+    date_followup = dates and ("弹幕" in message or _CHANGE.fullmatch(message))
+    prior = _previous(task, demo) if recall or date_followup else None
+    if recall and (prior is None or (vid and vid != str(prior["videoId"]))):
+        return clarify("没有与当前视频匹配的上轮统计，请提供视频编号和日期。", metricPending=True)
+
+    title = re.search(r"《([^》]{1,120})》", message)
+    if not targets and (title or not vid and _SEARCH.search(message)):
+        result = await bridge.search(p, title[1] if title else "")
+        values = result["items"]
+        if not values:
+            return clarify("未找到匹配的视频。" + _TARGET_HINT, metricPending="弹幕" in message)
+        if not dates and "弹幕" not in message:
+            listing = "\n".join(f"{v['videoId']} · {v['title']}" for v in values)
+            access = [{"videoId": v["videoId"], "readable": False} for v in values]
+            return Outcome(listing, tools=["search_my_videos"], meta={"historyAccess": access})
+        if len(values) != 1 or result["hasMore"] or vid and values[0]["videoId"] != vid:
+            pending = _day(dates[0], task.today) if len(dates) == 1 else None
+            return clarify(
+                "请从候选中指定一个视频编号，候选为 " + "、".join(v["videoId"] for v in values),
+                metricPending=True,
+                pendingDate=pending.isoformat() if pending else None,
+                dateRequired=bool(dates and not pending),
+            )
+        vid = values[0]["videoId"]
+
+    if prior and not targets:
+        if vid and vid != str(prior["videoId"]) and "弹幕" not in message:
+            return clarify("当前视频与上轮不一致。" + _TARGET_HINT, metricPending=True)
+        vid = vid or str(prior["videoId"])
+    if reply:
+        vid = vid or task.previous.get("videoId")
+        if not dates and task.previous.get("pendingDate"):
+            dates = [task.previous["pendingDate"]]
+
+    if not ("弹幕" in message or prior or reply):
+        return clarify("请说明要查哪个视频的弹幕数和日期。", metricPending=True)
+    if not vid:
+        pending = _day(dates[0], task.today) if len(dates) == 1 else None
+        return clarify(
+            _TARGET_HINT,
+            metricPending=True,
+            pendingDate=pending.isoformat() if pending else None,
+            dateRequired=bool(dates and not pending),
+        )
+    await bridge.require(p, vid)
+    if (
+        not dates
+        and not recall
+        and not _OTHER_TIME.search(_VIDEO.sub("", message))
+        and not (reply and task.previous.get("dateRequired"))
+    ):
+        return await _overview(bridge, task, vid)
+    if recall:
+        dates = [prior["date"]]
+    day = _day(dates[0], task.today) if len(dates) == 1 else None
+    if day is None or _OTHER_TIME.search(_DATE.sub("", _VIDEO.sub("", message))):
+        return clarify(_DATE_HINT, metricPending=True, videoId=vid, dateRequired=True)
+    return await _daily(bridge, task, vid, day.isoformat(), prior if recall else None)

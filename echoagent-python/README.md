@@ -1,0 +1,39 @@
+# EchoAgent Python 服务
+
+使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
+
+## 配置
+
+配置由进程环境变量提供。服务不自动加载 .env。不要将真实凭证写入代码、测试夹具、日志或 Git。
+
+| 变量 | 默认与说明 |
+|---|---|
+| ECHO_MODE | 默认 demo。切换到 business 时必须同时提供 Java 网站地址 |
+| ECHO_BRIDGE_URL | Java 网站的受信服务前缀。适配器自动补全 /internal/agent。使用真实业务时需要网站启用相应能力和有效用户令牌 |
+| ECHO_DATABASE | 默认为内存 SQLite。文件示例 `sqlite+aiosqlite:///./echo.db`。MySQL 示例 `mysql+asyncmy://USER:PASSWORD@HOST:3306/echoagent_python?charset=utf8mb4`。使用独立数据库，不要指向网站或旧助手库 |
+| ECHO_MODEL_URL、ECHO_MODEL_NAME、ECHO_MODEL_TOKEN | 三项同时设置，地址以服务前缀为准，例如 https://provider.example/v1。会向服务商发起 chat/completions 请求。可能产生费用。未配置时使用确定性业务分支 |
+| ECHO_MODEL_PREFERENCES | 默认为 0。设为 1 后，普通模型对话最多携带四条当前可用的本人用户级偏好。该开关不影响视频与反馈处理 |
+| ECHO_ALLOW_PUBLISH | 默认为 0。真实业务发布还要求授权通过、预览成功和用户单独确认。只在可核对写入结果的隔离环境启用 |
+
+模型调用可能包含任务文本或用户授权材料。启用前需核对数据处理权限和预算。生产环境使用受信任的内网或 TLS，配置独立密钥。其他可选服务见[反馈配置](src/echoagent/feedback/README.md)和[视频配置](src/echoagent/video/README.md)。
+
+## 代码导读
+
+| 入口 | 职责 |
+|---|---|
+| [app.py](src/echoagent/app.py) | HTTP 受理、错误映射、SSE 游标、产物、会话与 Trace |
+| [ledger.py](src/echoagent/ledger.py) 和 [store.py](src/echoagent/store.py) | 会话内单活、请求指纹、终态和事件事务、数据库写入锁 |
+| [service.py](src/echoagent/service.py) | 进程生命周期、权限复验、过期任务与等待恢复 |
+| [workflow.py](src/echoagent/workflow.py) 和 [model.py](src/echoagent/model.py) | 图分流、模型工具提案、批次校验、预算和交付 |
+| [business.py](src/echoagent/business.py) 和 [query.py](src/echoagent/query.py) | 业务桥、受权范围、上海日期、指标与多轮证据 |
+| [history.py](src/echoagent/history.py) 和 [memory.py](src/echoagent/memory.py) | 授权后的历史与报告回读、手动偏好、设置和版本 |
+| [feedback/](src/echoagent/feedback/) 和 [video/](src/echoagent/video/) | 快照分析、原文追踪、视频内容、转写与笔记 |
+| [interaction.py](src/echoagent/interaction.py) | 草稿选中、冻结、逐次确认、未知结果保护 |
+
+## 运行注意事项
+
+- 初次启动在指定空库中创建 `echo_documents_v1`。当前 schema 未导入旧版 Java 表。持久库绑定网站地址摘要或演示身份，禁止混用。单写者模式下仅开一个 Uvicorn worker。SQLite 文件库使用独立锁文件，MySQL 使用连接级写锁。数据库连接失效后停止接受该连接的事务。
+- 普通请求预算为 120 秒，最多 200 个活动任务，前台并行 4，反馈并行 4。SSE 最多 64 个订阅，单次订阅 60 秒，断开后携带 Last-Event-ID 重新连接。模型分支最多 6 轮工具决策，文本适配器每个工作上下文限制 16 次请求和 64000 计量单位。缺失用量时按 UTF-8 请求字节数加 3072 估算。多模态、向量和重排分别管理，尚无统一计费账本。
+- NEEDS_INPUT 已经结束。用户补答带上原 sessionId 和 replyToRunId，在 24 小时内新建一轮。WAITING_OPERATION 保存原任务。需要重新授权时由原账号调用分析恢复接口。不会把原始网站令牌放进 SQL 账本。
+- 仅在显式开启自动提取后处理“记住我的偏好”加冒号开头的单条偏好。作业结果与本轮终态同一事务提交。自动学习、主题检索和原版长期记忆算法尚未完整复现。
+- 发生待核对的发布时，先查 Java 网站业务回执和原条目。原 ID、原文、原顺序与弹幕时间必须保持一致。禁止把整笔操作转到另一版本重新投递。服务不会自动发帖。

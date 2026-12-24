@@ -1,0 +1,382 @@
+"""Observable memory API. Reads are version-checked, scoped and opt-in."""
+
+import re
+from datetime import UTC, datetime
+from typing import Literal
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Header, Request
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+from .business import valid_id
+from .contracts import AgentError
+from .ledger import fingerprint, stamp
+
+router = APIRouter()
+DEFAULT = {
+    "sequence": 0,
+    "consentEpoch": 0,
+    "eraseEpoch": 0,
+    "version": 0,
+    "mode": "ON",
+    "autoExtract": False,
+}
+Key = Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Scope(Input):
+    type: Literal["USER", "TOPIC", "VIDEO"]
+    key: str = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def validate_key(self):
+        match self.type:
+            case "USER":
+                if self.key != "self":
+                    raise ValueError
+            case "TOPIC":
+                self.key = str(UUID(self.key))
+            case "VIDEO":
+                if not valid_id(self.key):
+                    raise ValueError
+        return self
+
+
+class Content(Input):
+    scope: Scope
+    kind: Literal["PREFERENCE", "GOAL", "PROFILE", "EPISODE", "EXPERIENCE", "SESSION_SUMMARY"]
+    text: str = Field(min_length=1, max_length=1024)
+    expiresAt: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def check(self):
+        self.text = self.text.strip()
+        if (
+            not self.text
+            or len(self.text.encode()) > 1024
+            or re.search(
+                r"-----BEGIN .*PRIVATE KEY-----|Bearer\s+\S{12,}|sk-[\w-]{20,}|(?:api[_-]?key|password|secret[_-]?key|密码|密钥|cookie|access[_-]?token)\s*[:=：]\s*\S+|[\x00-\x08\x0b-\x1f\x7f-\x9f]",
+                self.text,
+                re.I,
+            )
+        ):
+            raise ValueError
+        return self
+
+
+class Change(Input):
+    expectedVersion: int = Field(ge=0, strict=True)
+    content: Content
+
+
+class Automatic(Input):
+    expectedVersion: int = Field(ge=0, strict=True)
+    enabled: bool = Field(strict=True)
+
+
+class Mode(Input):
+    expectedVersion: int = Field(ge=0, strict=True)
+    mode: Literal["ON", "READ_ONLY", "OFF"]
+
+
+class Topic(Input):
+    name: str = Field(min_length=1, max_length=120)
+
+
+async def actor(request):
+    svc = request.app.state.service
+    return svc, await svc.authenticate(request)
+
+
+async def authorize(svc, p, scope):
+    if scope["type"] == "VIDEO":
+        await svc.bridge.require(p, scope["key"], readable=True)
+    elif scope["type"] == "TOPIC" and not await svc.store.get(p.owner, "topics", scope["key"]):
+        raise AgentError("MEMORY_NOT_FOUND", 404)
+
+
+async def settings(store, owner):
+    return await store.get(owner, "prefs", "memory") or DEFAULT.copy()
+
+
+@router.get("/memory-settings")
+async def prefs(request: Request):
+    svc, p = await actor(request)
+    return await settings(svc.store, p.owner)
+
+
+@router.put("/memory-settings/automatic")
+async def automatic(request: Request, body: Automatic):
+    return await configure(request, body.expectedVersion, autoExtract=body.enabled)
+
+
+@router.patch("/memory-settings")
+async def mode(request: Request, body: Mode):
+    return await configure(request, body.expectedVersion, mode=body.mode)
+
+
+async def configure(request, version, **changes):
+    svc, p = await actor(request)
+    async with svc.store.transaction() as tx:
+        conf = await settings(tx, p.owner)
+        if conf["version"] != version:
+            raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        conf.update(changes, version=version + 1, consentEpoch=conf["consentEpoch"] + 1)
+        await tx.put(p.owner, "prefs", "memory", conf)
+        return conf
+
+
+@router.get("/memory-topics")
+async def topics(request: Request):
+    svc, p = await actor(request)
+    return list((await svc.store.scan(p.owner, "topics")).values())
+
+
+@router.post("/memory-topics")
+async def topic(request: Request, body: Topic):
+    svc, p = await actor(request)
+    if not body.name.strip():
+        raise AgentError("INVALID_REQUEST")
+    tid = str(uuid4())
+    await svc.store.put(p.owner, "topics", tid, {"id": tid, "name": body.name.strip()})
+    return {"id": tid}
+
+
+def visible(item):
+    expires = item["content"]["expiresAt"]
+    return not expires or datetime.fromisoformat(expires) > datetime.now(UTC)
+
+
+@router.get("/memories")
+async def page(
+    request: Request,
+    scopeType: str = "USER",
+    scopeKey: str = "self",
+    beforeSequence: int = 2**63 - 1,
+    limit: int = 20,
+    query: str = "",
+):
+    svc, p = await actor(request)
+    if not 1 <= limit <= 100:
+        raise AgentError("INVALID_REQUEST")
+    try:
+        scope = Scope(type=scopeType, key=scopeKey).model_dump()
+    except ValueError:
+        raise AgentError("INVALID_REQUEST") from None
+    await authorize(svc, p, scope)
+    entries = [
+        entry
+        for entry in (await svc.store.scan(p.owner, "memory")).values()
+        if entry["content"]["scope"] == scope
+        and entry["sequence"] < beforeSequence
+        and query.casefold() in entry["content"]["text"].casefold()
+        and visible(entry)
+    ]
+    entries.sort(key=lambda e: e["sequence"], reverse=True)
+    items = entries[:limit]
+    return dict(
+        items=items,
+        moreAvailable=len(entries) > limit,
+        nextBeforeSequence=items[-1]["sequence"] if items else 0,
+    )
+
+
+@router.get("/memories/{id}")
+async def read(request: Request, id: UUID):
+    svc, p = await actor(request)
+    item = await svc.store.get(p.owner, "memory", str(id))
+    if not item or not visible(item):
+        raise AgentError("MEMORY_NOT_FOUND", 404)
+    await authorize(svc, p, item["content"]["scope"])
+    return item
+
+
+async def write(request, action, key, mid=None, version=0, content=None):
+    svc, p = await actor(request)
+    o = p.owner
+    digest = fingerprint([action, mid, version, content])
+    old = await svc.store.get(o, "memory", mid) if mid else None
+    if old:
+        await authorize(svc, p, old["content"]["scope"])
+    if content:
+        await authorize(svc, p, content["scope"])
+    async with svc.store.transaction() as tx:
+        if prior := await tx.get(o, "memory_keys", key):
+            if prior["digest"] != digest:
+                raise AgentError("IDEMPOTENCY_CONFLICT", 409)
+            return prior["receipt"]
+        if mid:
+            if not old:
+                raise AgentError("MEMORY_NOT_FOUND", 404)
+            if old["version"] != version or old != await tx.get(o, "memory", mid):
+                raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        conf = await settings(tx, o)
+        conf["sequence"] += 1
+        if action == "RESET":
+            for name in ("memory", "topics", "memory_keys", "memory_jobs", "memory_retry"):
+                for k in await tx.scan(o, name):
+                    await tx.delete(o, name, k)
+            conf["eraseEpoch"] += 1
+        elif action == "DELETE":
+            await tx.delete(o, "memory", mid)
+        else:
+            if not mid and version != 0:
+                raise AgentError("INVALID_REQUEST")
+            if conf["mode"] != "ON":
+                raise AgentError("MEMORY_UNAVAILABLE", 503)
+            mid = mid or str(uuid4())
+            await tx.put(
+                o,
+                "memory",
+                mid,
+                dict(
+                    id=mid,
+                    version=version + 1,
+                    sequence=conf["sequence"],
+                    content=content,
+                    createdAt=old["createdAt"] if old else stamp(),
+                ),
+            )
+        receipt = dict(id=mid, version=version + 1, sequence=conf["sequence"], action=action)
+        await tx.put(o, "prefs", "memory", conf)
+        await tx.put(o, "memory_keys", key, {"receipt": receipt, "digest": digest})
+        return receipt
+
+
+@router.post("/memories")
+async def create(request: Request, body: Change, key: str = Key):
+    return await write(
+        request, "CREATE", key, None, body.expectedVersion, body.content.model_dump(mode="json")
+    )
+
+
+@router.patch("/memories/{id}")
+async def update(request: Request, id: UUID, body: Change, key: str = Key):
+    return await write(
+        request, "UPDATE", key, str(id), body.expectedVersion, body.content.model_dump(mode="json")
+    )
+
+
+@router.delete("/memories/{id}")
+async def delete(request: Request, id: UUID, expectedVersion: int, key: str = Key):
+    return await write(request, "DELETE", key, str(id), expectedVersion)
+
+
+@router.post("/memories/reset")
+async def reset(request: Request, key: str = Key):
+    return await write(request, "RESET", key)
+
+
+@router.get("/runs/{runId}/memory")
+async def used(request: Request, runId: UUID):
+    svc, p = await actor(request)
+    row = await svc.record(p, runId)
+    refs = row["meta"].get("memoryRefs", [])
+    conf = await settings(svc.store, p.owner)
+    items = []
+    for ref in refs:
+        entry = await svc.store.get(p.owner, "memory", ref["id"])
+        ok = bool(entry and entry["version"] == ref["version"] and visible(entry) and conf["mode"] != "OFF")
+        items.append(dict(ref, available=ok, **({"content": entry["content"]} if ok else {})))
+    return {"items": items}
+
+
+@router.get("/runs/{runId}/memory-jobs")
+async def jobs(request: Request, runId: UUID):
+    svc, p = await actor(request)
+    await svc.owned(p, runId)
+    job = await svc.store.get(p.owner, "memory_jobs", str(runId))
+    return [job] if job else []
+
+
+@router.post("/runs/{runId}/memory-jobs/{jobId}/retry")
+async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
+    svc, p = await actor(request)
+    await svc.owned(p, runId)
+    job = await svc.store.get(p.owner, "memory_jobs", str(runId))
+    if not job or job["id"] != str(jobId):
+        raise AgentError("MEMORY_NOT_FOUND", 404)
+    if job["status"] != "FAILED":
+        raise AgentError("INVALID_OPERATION_STATE")
+    async with svc.store.transaction() as tx:
+        key_hash = fingerprint([str(runId), str(jobId)])
+        if seen := await tx.get(p.owner, "memory_retry", key):
+            if seen["hash"] != key_hash:
+                raise AgentError("IDEMPOTENCY_CONFLICT", 409)
+            return seen["result"]
+        result = await extract(tx, p, str(runId), job["epoch"], job["eraseEpoch"], job)
+        if not result:
+            raise AgentError("INVALID_OPERATION_STATE")
+        await tx.put(p.owner, "memory_retry", key, {"hash": key_hash, "result": result})
+        return result
+
+
+async def extract(tx, p, rid, epoch, erase, prior=None):
+    """Only explicit opt-in preference messages. Commit the job and its result atomically."""
+    row = await tx.get(p.owner, "runs", rid)
+    if not row or row["snapshot"]["status"] != "SUCCEEDED":
+        return
+    conf = await settings(tx, p.owner)
+    if (
+        not conf["autoExtract"]
+        or conf["mode"] != "ON"
+        or epoch != conf["consentEpoch"]
+        or erase != conf["eraseEpoch"]
+    ):
+        return
+    text = re.fullmatch(r"请?记住我的偏好[：: ]+(.+)", row["request"]["message"])
+    if not text:
+        return
+    old = await tx.get(p.owner, "memory_jobs", rid)
+    if old != prior:
+        return old
+    job = prior or dict(id=str(uuid4()), runId=rid, epoch=epoch, eraseEpoch=erase, attempts=0)
+    job["attempts"] += 1
+    try:
+        value = Content(scope=Scope(type="USER", key="self"), kind="PREFERENCE", text=text[1])
+    except ValueError:
+        job.update(status="FAILED", errorCode="INVALID_REQUEST")
+    else:
+        conf["sequence"] += 1
+        mid = str(uuid4())
+        await tx.put(
+            p.owner,
+            "memory",
+            mid,
+            dict(
+                id=mid,
+                sequence=conf["sequence"],
+                version=1,
+                content=value.model_dump(mode="json"),
+                createdAt=stamp(),
+            ),
+        )
+        await tx.put(p.owner, "prefs", "memory", conf)
+        job.update(status="SUCCEEDED")
+    await tx.put(p.owner, "memory_jobs", rid, job)
+    return job
+
+
+async def for_chat(svc, p):
+    # Sending preferences to a model requires explicit deployment opt-in.
+    if not svc.settings.share_preferences:
+        return [], []
+    async with svc.store.transaction() as tx:
+        if (await settings(tx, p.owner))["mode"] == "OFF":
+            return [], []
+        rows = (await tx.scan(p.owner, "memory")).values()
+        safe = [
+            item
+            for item in rows
+            if visible(item)
+            and item["content"]["scope"] == {"type": "USER", "key": "self"}
+            and item["content"]["kind"] == "PREFERENCE"
+        ]
+    selected = sorted(safe, key=lambda item: -item["sequence"])[:4]
+    return [x["content"]["text"] for x in selected], [
+        dict(id=x["id"], version=x["version"], initial=True) for x in selected
+    ]

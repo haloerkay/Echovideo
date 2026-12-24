@@ -1,0 +1,216 @@
+"""Freeze the video and playback boundary before invoking the media adapter."""
+
+import re
+from decimal import Decimal
+from html import escape
+from uuid import uuid4
+
+from ..contracts import Outcome, Task
+from .analysis import analyze
+from .bridge import changed, check, now, video, video_id, window
+from .transcripts import Query, read
+
+TIME = r"([0-9]{1,4}(?::[0-5]?[0-9]){0,2}(?:\.[0-9]{1,3})?)"
+INTERVAL = re.compile(r"第?" + TIME + r"\s*(?:秒|s)?\s*(?:至|到|–|—|-|~|～)\s*第?" + TIME + r"\s*(?:秒|s)?")
+CURRENT = re.compile(r"刚才|刚刚|此时|这一段|这段|这个片段|当前片段|播放到|这一刻|现在|当前画面")
+SCREEN = re.compile(r"读屏|屏幕.*(?:文字|显示|写|字样)|画面.*(?:文字|写着|字幕)|可见文字")
+
+
+def matches(message):
+    if re.search(r"播放量|点赞|收藏|评论|弹幕|指标|我(?:的|发布)|反馈|数据报告|观看量", message):
+        return False
+    return bool(
+        SCREEN.search(message)
+        or re.search(
+            r"视频.*(?:概览|内容|讲|发生|动作|画面|报告|分析|概括|总结|说了|字幕|转写|对白|声音|说的|片段|讲的)|"
+            r"(?:概括|看|总结|概述|介绍|分析|解读|讲讲|看看).{0,10}视频|画面|转写|台词|读字幕|"
+            r"(?:刚才|刚刚|这一段|这段|片段).*(?:说|讲|发生|做|看|什么)|(?:秒|片段).*(?:内容|发生)",
+            message,
+        )
+    )
+
+
+def ms(value):
+    amount = Decimal(0)
+    for number in value.split(":"):
+        amount = amount * 60 + Decimal(number)
+    return int(amount * 1000)
+
+
+def time_label(value):
+    seconds, rest = divmod(value, 1000)
+    return f"{seconds // 60:02d}:{seconds % 60:02d}" + (f".{rest:03d}" if rest else "")
+
+
+def period(data):
+    return f"{time_label(data['startMs'])}–{time_label(data['endMs'])}"
+
+
+def report(facts, eid):
+    rows = "".join(f"<li>{time_label(m['atMs'])} · {escape(m['observation'])}</li>" for m in facts["moments"])
+    audio = (
+        "<h2>区间转写</h2><p>" + escape(facts["transcript"]) + "</p>"
+        if facts["transcript"]
+        else "<p>未获得可靠音频转写。</p>"
+    )
+    return (
+        f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" '
+        f'content="width=device-width, initial-scale=1"><title>视频内容报告</title>'
+        "<style>body{margin:2rem auto;padding:0 1.2rem;max-width:48rem;background:#fafbf8;color:#182e2a;"
+        "font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}h2{font-size:1.15rem}"
+        "li{padding:.5rem 0;border-bottom:1px solid #d6e4de}details{color:#48615c}</style>"
+        f"<main><h1>视频内容报告</h1><p>{escape(facts['summary'])}</p><h2>采样画面</h2>"
+        f"<p>{period(facts)} 共 {len(facts['sampledAtMs'])} 帧。采样可能遗漏短暂事件，不能确认连续动作或因果。</p>"
+        f"<ul>{rows}</ul>{audio}<details><summary>视频证据引用</summary>{escape(eid)} · "
+        f"{escape(facts['sourceVersion'])}</details></main></html>"
+    )
+
+
+async def transcript_answer(v, p, vid, q, meta):
+    bundle = await read(v, p, vid, q)
+    identity = bundle["identity"]
+    asset = identity["asset"]
+    excerpts = bundle["excerpts"]
+    for row in excerpts:
+        changed(await read(v, p, vid, q, row["citationId"]) == row)
+    changed(await v.identity(p, vid) == identity)
+    context = {
+        "tenantId": p.tenant,
+        "videoId": vid,
+        "sourceVersion": q.sourceVersion,
+        "domain": "public",
+        "epoch": asset["revocationEpoch"],
+        "durationMs": identity["durationMs"],
+        "stageVersion": v.stage,
+        "mode": q.mode,
+        **window(q.startMs or 0, q.endMs or q.anchorMs),
+    }
+    facts = {
+        "kind": "audio-transcript-v1",
+        "context": context,
+        "fragments": excerpts,
+        "readAt": now().isoformat(),
+        **{k: bundle[k] for k in ("requested", "status", "processedRanges", "missingRanges", "limitations")},
+    }
+    text = (
+        "\n".join(f"{period(item)}  {item['text']}" for item in excerpts)
+        or "该范围暂无可核实的转写，无法确认对白。"
+    )
+    if bundle["missingRanges"]:
+        text += "\n转写尚未覆盖 " + "、".join(map(period, bundle["missingRanges"])) + "。"
+    if any(item["precision"] == "CLIP" for item in excerpts):
+        text += "\n时间标记为整段音频的范围。"
+    meta["videoEvidence"] = {"videoId": vid, "identity": identity}
+    return Outcome(text, meta=meta, evidence=[{"transcript": facts}], tools=["read_video_transcript"])
+
+
+async def execute(svc, task: Task):
+    message = task.message
+    ctx = task.context
+    if task.reply_to and task.previous.get("videoPending"):
+        if re.fullmatch(r"[1-9][0-9]{0,18}", message):
+            message = "视频" + message
+        message = message + " " + task.previous["message"]
+        ctx = ctx or task.previous.get("context", {})
+    v = video(svc)
+    explicit = re.findall(
+        r"视频\s*(?:ID|编号|#)?\s*([1-9][0-9]{0,18})(?![0-9]|\s*(?:[秒分:：到至~～—–-]))",
+        message,
+        re.IGNORECASE,
+    )
+    vid = explicit[0] if explicit else ctx.get("videoId") or task.previous.get("videoId")
+    meta = {"readable": True}
+
+    def clarify(prompt):
+        meta["videoPending"] = True
+        return Outcome(clarification=prompt, meta=meta, tools=["ask_clarification"])
+
+    if len(set(explicit)) > 1:
+        return clarify("请指定一条需要分析的视频。")
+    if not vid:
+        return clarify("请打开目标视频，或提供视频编号。")
+    vid = video_id(vid)
+    meta["videoId"] = vid
+    source_version = ctx.get("sourceVersion") if ctx.get("videoId") == vid else None
+    screen = bool(SCREEN.search(message))
+    report_required = "报告" in message
+    speech = bool(re.search(r"转写|读字幕|语音识别|逐字稿|对话字幕", message)) and not screen
+    bounded = INTERVAL.search(message)
+    start = end = None
+    if bounded:
+        start, end = map(ms, bounded.groups())
+        if not 0 <= start < end <= start + (300000 if speech else 120000):
+            return clarify("请提供有效的起止时间。视频分析限 120 秒，转写检索限 300 秒。")
+        meta["windowSource"] = "explicit_range"
+    elif re.search(r"[0-9一二三四五六七八九十百半]+\s*(?:秒|分钟)|\d:\d", message):
+        return clarify("请明确希望查看的起止时间，避免扩大范围。")
+    elif CURRENT.search(message) or screen:
+        end = ctx.get("playbackMs")
+        if ctx.get("videoId") != vid or not end:
+            return clarify("请在对应的视频页面提供当前播放点，或说明起止时间。")
+        start = max(0, end - 30000)
+        meta["windowSource"] = "current_playback_default"
+    if speech:
+        if report_required or end is None or not source_version:
+            return clarify("转写问答需要播放器当前的视频版本和播放点或明确区间，暂不支持生成转写报告。")
+        check(v.transcript_chat and v.transcripts, "VIDEO_CONTENT_UNAVAILABLE", 503)
+        req = window(start, end) if bounded else {"anchorMs": end}
+        q = Query(
+            mode="INTERVAL" if bounded else "CURRENT",
+            sourceVersion=source_version,
+            query=message[:500],
+            **req,
+        )
+        return await transcript_answer(v, task.principal, vid, q, meta)
+    if screen and report_required:
+        return clarify("请确认需要读取画面文字，还是生成视频内容报告。")
+    facts = await analyze(
+        svc,
+        task.principal,
+        vid,
+        start,
+        end,
+        source_version,
+        screen=screen,
+        refresh=bool(re.search("重新分析|强制刷新|重新识别", message)),
+    )
+    meta["videoEvidence"] = {"videoId": vid, "sourceVersion": facts["sourceVersion"]}
+    outcome = Outcome(
+        meta=meta, evidence=[{"id": "e1", "videoContent": facts}], tools=["analyze_video_content"]
+    )
+    if screen:
+        lines = dict.fromkeys(line for row in facts["moments"] for line in row["observation"].splitlines())
+        outcome.text = period(facts) + " 采样画面\n" + ("\n".join(lines) or "未能确认清楚可读的文字。")
+    elif report_required:
+        aid = "rp_" + str(uuid4())
+        url = f"/api/agent/runs/{task.run_id}/reports/{aid}"
+        outcome.artifacts.append(
+            {
+                "id": aid,
+                "name": "视频内容报告",
+                "mediaType": "text/html",
+                "evidenceId": "e1",
+                "content": report(facts, "e1"),
+            }
+        )
+        outcome.tools.append("create_video_report")
+        outcome.text = f"视频内容报告已生成。\n[查看 HTML 报告]({url})（需登录鉴权）"
+    else:
+        samples = "、".join(map(time_label, facts["sampledAtMs"]))
+        speech_text = (
+            "区间转写：" + facts["transcript"]
+            if facts["transcript"]
+            else "没有可靠的音频转写，无法确认对白。"
+        )
+        outcome.text = f"{period(facts)} 采样概览\n{facts['summary']}\n{speech_text}\n采样点 {samples}。短暂事件可能漏采，无法据此确定精确发生时间。"
+    return outcome
+
+
+async def recheck(svc, p, evidence):
+    """Reauthorize delivery and historical reads, including after withdrawal and republication."""
+    v = video(svc)
+    vid = evidence["videoId"]
+    if "identity" in evidence:
+        changed(await v.identity(p, vid) == evidence["identity"])
+    else:
+        changed((await v.source(p, vid))["sourceVersion"] == evidence["sourceVersion"])

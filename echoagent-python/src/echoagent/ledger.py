@@ -1,0 +1,271 @@
+"""A run's durable state, evidence, and terminal events change together."""
+
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from .contracts import AgentError, Outcome
+
+ACTIVE = {"QUEUED", "RUNNING", "WAITING_OPERATION"}
+
+
+def stamp():
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+def fingerprint(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def event(run, kind, data):
+    events = run["events"]
+    events.append(dict(sequence=len(events) + 1, type=kind, data=data, at=stamp()))
+
+
+def message(run, role, text):
+    snap = run["snapshot"]
+    return dict(
+        id=str(uuid4()),
+        runId=snap["runId"],
+        role=role,
+        at=stamp(),
+        text=text,
+        sequence=2 * snap["turnSeq"] - int(role == "USER"),
+    )
+
+
+async def load(tx, owner, rid):
+    row = await tx.get(owner, "runs", rid)
+    if row is None:
+        raise AgentError("RUN_NOT_FOUND", 404)
+    return row
+
+
+async def finish(tx, owner, row, status, reason, code=None):
+    s = row["snapshot"]
+    if s["status"] not in ACTIVE:
+        return
+    rid = s["runId"]
+    s.update(status=status, stopReason=reason, operation=None, errorCode=code)
+    if status == "SUCCEEDED":
+        event(row, "ANSWER", s["answer"])
+        row["messages"].append(message(row, "ASSISTANT", s["answer"]["text"]))
+    elif status == "NEEDS_INPUT":
+        event(row, "CLARIFICATION", {"message": s["clarification"]})
+        row["messages"].append(message(row, "ASSISTANT", s["clarification"]))
+    elif status == "CANCELLED":
+        event(row, "ABORT", {"reason": reason.lower()})
+    else:
+        event(row, "ERROR", {"code": code})
+    event(row, "DONE", {"run_id": rid, "status": status, "stop_reason": reason})
+    await tx.put(owner, "runs", rid, row)
+    await tx.delete("_", "active", rid)
+
+
+class Ledger:
+    def __init__(self, store, settings):
+        self.store, self.settings = store, settings
+
+    async def admit(self, p, body, key):
+        o = p.owner
+        digest = fingerprint(body)
+        async with self.store.transaction() as tx:
+            if key and (old := await tx.get(o, "keys", key)):
+                if old["hash"] != digest:
+                    raise AgentError("IDEMPOTENCY_CONFLICT", 409)
+                return await load(tx, o, old["id"]), False
+            prev = None
+            sid = body.get("sessionId")
+            reply = body.get("replyToRunId")
+            if sid:
+                seq = await tx.get(o, "sessions", sid)
+                if not seq:
+                    raise AgentError("SESSION_NOT_FOUND", 404)
+                prev = await load(tx, o, seq["runs"][-1])
+            else:
+                if reply:
+                    raise AgentError("INVALID_REQUEST")
+                sid = str(uuid4())
+                seq = {"runs": []}
+            if reply:
+                if prev["snapshot"]["runId"] != reply or prev["snapshot"]["status"] != "NEEDS_INPUT":
+                    raise AgentError("CLARIFICATION_CONFLICT", 409)
+                if datetime.fromisoformat(prev["events"][-1]["at"]) + timedelta(hours=24) <= datetime.now(
+                    UTC
+                ):
+                    raise AgentError("CLARIFICATION_CONFLICT", 409)
+                page = prev["request"].get("context")
+                if page:
+                    if body.get("context", page)["videoId"] != page["videoId"]:
+                        raise AgentError("CLARIFICATION_CONFLICT", 409)
+                    body.setdefault("context", page)
+            if prev:
+                await finish(tx, o, prev, "CANCELLED", "SUPERSEDED")
+            if len(await tx.scan("_", "active")) >= self.settings.max_pending:
+                raise AgentError("CAPACITY_EXCEEDED", 429)
+            rid = str(uuid4())
+            now = stamp()
+            snap = dict(
+                runId=rid,
+                sessionId=sid,
+                turnSeq=len(seq["runs"]) + 1,
+                status="QUEUED",
+                createdAt=now,
+                steps=0,
+                answer=None,
+                clarification=None,
+                errorCode=None,
+                traceId=uuid4().hex,
+                stopReason=None,
+                modelCalls=0,
+                route=None,
+                faqId=None,
+                faqVersion=None,
+                preparation=None,
+                task=None,
+                preparationCalls=0,
+                totalModelCalls=0,
+                operation=None,
+                backgroundModelCalls=0,
+            )
+            row = dict(
+                snapshot=snap,
+                request=body,
+                previous=seq["runs"][-1] if prev else None,
+                key=key,
+                events=[],
+                meta={},
+                evidence=[],
+                tools=[],
+                model=self.settings.model_name,
+                deadline=(datetime.fromisoformat(now) + timedelta(seconds=self.settings.timeout)).isoformat(),
+            )
+            row["messages"] = [message(row, "USER", body["message"])]
+            event(row, "PROGRESS", {"stage": "queued", "run_id": rid})
+            seq["runs"].append(rid)
+            await tx.put(o, "sessions", sid, seq)
+            if key:
+                await tx.put(o, "keys", key, {"hash": digest, "id": rid})
+            await tx.put(o, "runs", rid, row)
+            await tx.put(o, "traces", snap["traceId"], {"id": rid})
+            await tx.put("_", "active", rid, {"owner": o, "deadline": row["deadline"]})
+            return row, True
+
+    async def transition(self, owner, rid, before, after, phase=None):
+        async with self.store.transaction() as tx:
+            row = await load(tx, owner, rid)
+            s = row["snapshot"]
+            if s["status"] != before:
+                return None
+            s["status"] = after
+            row["phase"] = phase
+            if after == "WAITING_OPERATION":
+                s["operation"] = dict(id=rid, kind="feedback-analysis", deadline=row["deadline"])
+            else:
+                s["operation"] = None
+            event(row, "PROGRESS", dict(stage=phase or after.lower(), run_id=rid))
+            await tx.put(owner, "runs", rid, row)
+            return row
+
+    async def stop(self, owner, rid, cancel=False, code=None):
+        async with self.store.transaction() as tx:
+            row = await load(tx, owner, rid)
+            reason = (
+                code
+                if code
+                in {
+                    "DEADLINE_EXCEEDED",
+                    "MODEL_CALL_BUDGET_EXCEEDED",
+                    "MODEL_TOKEN_BUDGET_EXCEEDED",
+                    "STEP_LIMIT",
+                    "ADAPTER_TIMEOUT",
+                }
+                else "ERROR"
+            )
+            await finish(
+                tx,
+                owner,
+                row,
+                "CANCELLED" if cancel else "FAILED",
+                "USER_CANCELLED" if cancel else reason,
+                code,
+            )
+            return row["snapshot"]
+
+    async def deliver(self, p, rid, out: Outcome, calls, tokens):
+        async with self.store.transaction() as tx:
+            row = await load(tx, p.owner, rid)
+            s = row["snapshot"]
+            if s["status"] != "RUNNING":
+                return
+            if datetime.now(UTC) >= datetime.fromisoformat(row["deadline"]):
+                return await finish(tx, p.owner, row, "FAILED", "DEADLINE_EXCEEDED", "DEADLINE_EXCEEDED")
+            row.update(meta=out.meta, tools=out.tools, usage=tokens)
+            s.update(
+                route=out.route,
+                steps=len(out.tools),
+                faqId=out.meta.get("faqId"),
+                faqVersion=out.meta.get("faqVersion"),
+                modelCalls=calls,
+                totalModelCalls=calls,
+            )
+            for tool in out.tools:
+                event(row, "PROGRESS", dict(stage="tool_completed", tool=tool))
+            if out.clarification:
+                s["clarification"] = out.clarification
+                return await finish(tx, p.owner, row, "NEEDS_INPUT", "CLARIFICATION")
+            vid = out.meta.get("videoId")
+            ids = [int(vid)] if vid else []
+            scope = dict(
+                tenantId=p.tenant,
+                userId=p.user,
+                videoIds=[] if out.meta.get("readable") else ids,
+                readableVideoIds=ids,
+                authorizationRef="",
+            )
+            eids = []
+            for i, fact in enumerate(out.evidence, 1):
+                eid = str(fact.get("id") or f"e{i}")
+                if eid in eids:
+                    raise AgentError("INVALID_EVIDENCE")
+                eids.append(eid)
+                row["evidence"].append(dict(fact, id=eid, runId=rid, owner=scope))
+            s["answer"] = dict(text=out.text, evidenceIds=eids, dataNotes=out.meta.get("dataNotes", []))
+            await tx.put(p.owner, "artifacts", rid, {"items": out.artifacts})
+            reason = "FAQ_ANSWER" if out.route == "FAQ" else "TOOL_DELIVERY" if out.artifacts else "ANSWER"
+            await finish(tx, p.owner, row, "SUCCEEDED", reason)
+            if consent := out.meta.get("extract"):
+                from .memory import extract
+
+                await extract(tx, p, rid, *consent)
+
+    async def delete_session(self, o, sid):
+        async with self.store.transaction() as tx:
+            seq = await tx.get(o, "sessions", sid)
+            if not seq:
+                return
+            for rid in seq["runs"]:
+                row = await load(tx, o, rid)
+                await tx.delete("_", "active", rid)
+                await tx.delete(o, "traces", row["snapshot"]["traceId"])
+                if row["key"]:
+                    await tx.delete(o, "keys", row["key"])
+                draft = await tx.get(o, "creator_drafts", rid)
+                if draft and draft.get("state") == "PUBLISHING":
+                    raise AgentError("DRAFT_CONFLICT", 409)
+                for ns in (
+                    "creator_drafts",
+                    "runs",
+                    "artifacts",
+                    "feedback_jobs",
+                    "memory_jobs",
+                    "continuations",
+                ):
+                    await tx.delete(o, ns, rid)
+            for key, part in (await tx.scan(o, "feedback_chunks")).items():
+                if part.get("job") in seq["runs"]:
+                    await tx.delete(o, "feedback_chunks", key)
+            await tx.delete(o, "sessions", sid)
