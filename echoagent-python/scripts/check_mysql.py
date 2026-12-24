@@ -4,6 +4,7 @@ import asyncio
 import os
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from echoagent.app import build_app
 from echoagent.config import Settings
 from echoagent.contracts import AgentError
+from echoagent.service import Service
 
 
 async def validate(url):
@@ -28,12 +30,64 @@ async def validate(url):
         await engine.dispose()
 
 
+async def restore_model_result(url):
+    """Exercise the real JSON column, writer lease and a fresh application instance."""
+    calls = []
+
+    async def answer(request):
+        calls.append(request.url.path)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "你好，欢迎回来。"}}],
+                "usage": {"total_tokens": 29},
+            },
+        )
+
+    async def interrupted(*_):
+        raise asyncio.CancelledError
+
+    settings = Settings(
+        database=url,
+        model_url="https://provider.invalid",
+        model_name="synthetic",
+        model_token="local-fixture",
+    )
+    svc = Service(settings, httpx.MockTransport(answer))
+    await svc.start()
+    try:
+        p = await svc.bridge.principal("demo")
+        svc.ledger.deliver = interrupted
+        snap = await svc.create(p, {"message": "你好"}, "mysql.resume")
+        rid = snap["runId"]
+        (result,) = await asyncio.gather(svc.inflight[rid], return_exceptions=True)
+        assert isinstance(result, asyncio.CancelledError)
+        assert await svc.store.get(p.owner, "graph_checkpoints", rid)
+    finally:
+        await svc.close()
+    svc = Service(settings, httpx.MockTransport(answer))
+    await svc.start()
+    try:
+        await asyncio.gather(*list(svc.inflight.values()))
+        row = await svc.record(p, rid)
+        assert row["snapshot"]["status"] == "SUCCEEDED", row["snapshot"]["errorCode"]
+        assert row["snapshot"]["answer"]["text"] == "你好，欢迎回来。"
+        assert row["usage"] == 29 and len(calls) == len(row["observations"]) == 1
+        assert [x["type"] for x in row["events"]].count("DONE") == 1
+        assert not await svc.store.get(p.owner, "graph_checkpoints", rid)
+        await svc.ledger.delete_session(p.owner, snap["sessionId"])
+    finally:
+        await svc.close()
+    print("MySQL LangGraph recovery passed with one synthetic model dispatch and one terminal event.")
+
+
 def main():
     url = os.environ["ECHO_CHECK_DATABASE"]
     for key in list(os.environ):
         if key.startswith("ECHO_"):
             del os.environ[key]
     asyncio.run(validate(url))
+    asyncio.run(restore_model_result(url))
     settings = Settings(database=url)
     headers = {"Authorization": "Bearer demo-alice"}
     with TestClient(build_app(settings), headers=headers) as client:

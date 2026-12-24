@@ -8,7 +8,8 @@ import httpx
 
 from . import feedback, telemetry, workflow
 from .business import SHANGHAI, Business
-from .contracts import AgentError, Outcome, Task
+from .checkpoints import ForegroundSaver, graph_config
+from .contracts import AgentError, Task
 from .ledger import ACTIVE, Ledger, fingerprint, policy
 from .model import Usage, usage
 from .objects import Vault
@@ -33,6 +34,8 @@ class Service:
         self.registry = Registry(self.client, settings)
         self.allow_publish = settings.allow_publish
         self.graph = workflow.build()
+        self.saver = ForegroundSaver(self.store)
+        self.foreground = workflow.build(self.saver)
         self.background = set()
         self.slots = asyncio.Semaphore(settings.workers)
         self.operations = asyncio.Semaphore(settings.workers)
@@ -157,9 +160,6 @@ class Service:
             owner = info["owner"]
             row = await self.store.get(owner, "runs", rid)
             status = row["snapshot"]["status"]
-            if status == "RUNNING":
-                await self.ledger.stop(owner, rid, code="RUNNER_LOST")
-                continue
             try:
                 self.restore(row)
             except AgentError as exc:
@@ -168,48 +168,37 @@ class Service:
             if datetime.fromisoformat(row["deadline"]) <= datetime.now(UTC):
                 await self.ledger.stop(owner, rid, code="DEADLINE_EXCEEDED")
             elif status == "WAITING_OPERATION":
-                # A crash can separate durable job pause and foreground handoff.
-                job = await self.store.get(owner, "feedback_jobs", rid)
-                op = row["snapshot"].get("operation") or {}
-                if (
-                    op.get("id") != rid
-                    or op.get("kind") != "feedback-analysis"
-                    or (job and job.get("job_id") != rid)
-                ):
-                    await self.ledger.stop(owner, rid, code="INVALID_OPERATION_STATE")
+                await feedback.recover(self, owner, rid, row, demo)
+            elif status == "RUNNING":
+                if not row.get("graphHash"):
+                    await self.ledger.stop(owner, rid, code="RUNNER_LOST")
                     continue
-                delivery = bool(row.get("deliveryHash"))
-                if delivery and (not job or job.get("phase") not in {"READY", "WAITING_AUTH"}):
-                    await self.ledger.stop(owner, rid, code="INVALID_OPERATION_STATE")
+                try:
+                    await self.saver.latest(owner, rid)
+                except AgentError as exc:
+                    await self.ledger.stop(owner, rid, code=exc.code)
                     continue
-                if job and (delivery or feedback.recoverable(job)) and owner not in demo:
-                    job["phase"] = "WAITING_AUTH"
-                    await self.store.put(owner, "feedback_jobs", rid, job)
-                if (
-                    job
-                    and job.get("workflow") == "feedback-v2"
-                    and not feedback.recoverable(job)
-                    and not delivery
-                ):
-                    await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
-                    continue
-                if job and job.get("job_id") == rid == op.get("id") and job.get("phase") == "WAITING_AUTH":
-                    if datetime.fromisoformat(job["deadline"]) <= datetime.now(UTC):
-                        await self.ledger.stop(owner, rid, code="DEADLINE_EXCEEDED")
-                    elif row.get("phase") != "waiting_auth":
-                        await self.ledger.transition(
-                            owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "waiting_auth"
-                        )
-                    continue
-                if owner not in demo or (self.model and not feedback.recoverable(job) and not delivery):
-                    # No raw business credential is persisted. Never guess a paid call's outcome.
-                    await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
-                else:
-                    self.schedule(demo[owner], rid, resume=True)
+                if owner in demo:
+                    self.schedule(demo[owner], rid)
+                elif row.get("phase") != "awaiting_identity":
+                    await self.ledger.transition(owner, rid, status, status, "awaiting_identity")
             elif status == "QUEUED" and owner in demo:
                 self.schedule(demo[owner], rid)
+            elif status == "QUEUED" and row.get("key"):
+                if row.get("phase") != "awaiting_identity":
+                    await self.ledger.transition(owner, rid, status, status, "awaiting_identity")
             else:
                 await self.ledger.stop(owner, rid, code="AUTH_CONTEXT_EXPIRED")
+
+    def reconnect(self, p, row, *, retry=False):
+        # The caller has authenticated again and loaded this owner's row.
+        # A subscription may resume a read or delivery. A queued request
+        # could still spend a model call, so it needs the same POST and key.
+        snap = row["snapshot"]
+        if row.get("phase") != "awaiting_identity" or snap["runId"] in self.inflight:
+            return
+        if snap["status"] == "RUNNING" or (retry and snap["status"] == "QUEUED"):
+            self.schedule(p, snap["runId"])
 
     async def authenticate(self, request):
         auth = request.headers.get("Authorization", "")
@@ -265,6 +254,7 @@ class Service:
             self.schedule(p, row["snapshot"]["runId"])
         else:
             await self.check_meta(p, row["meta"])
+            self.reconnect(p, row, retry=True)
         return row["snapshot"]
 
     def schedule(self, p, rid, resume=False):
@@ -358,7 +348,9 @@ class Service:
         finally:
             if pin is not None:
                 self.registry.pinned.reset(pin)
-        if code == "WAITING_AUTH":
+        if code in {"WAITING_AUTH", "AUTH_CONTEXT_EXPIRED", "UNAUTHORIZED"} and await feedback.pause(
+            self, p.owner, rid
+        ):
             if await self.ledger.transition(
                 p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "waiting_auth"
             ):
@@ -369,16 +361,25 @@ class Service:
 
     async def execute(self, p, rid, row, counter, resume):
         async with self.slots:
-            if not resume:
+            restoring = row["snapshot"]["status"] == "RUNNING"
+            if not resume and not restoring:
                 row = await self.ledger.transition(p.owner, rid, "QUEUED", "RUNNING")
                 if not row:
                     return
             task = await self.prepare(p, row)
             ctx = workflow.Context(self, task)
             if not resume:
-                state = await self.graph.ainvoke({}, context=ctx)
+                state = await self.foreground.ainvoke(
+                    None if restoring else {},
+                    config=graph_config(p.owner, rid, resume=restoring),
+                    context=ctx,
+                    durability="sync",
+                )
                 if state["action"] == "await":
-                    if not await self.ledger.transition(p.owner, rid, "RUNNING", "WAITING_OPERATION"):
+                    initial = ctx.native.feedback.job if ctx.native and ctx.native.feedback else None
+                    if not await self.ledger.transition(
+                        p.owner, rid, "RUNNING", "WAITING_OPERATION", initial_job=initial
+                    ):
                         return
         if resume or state["action"] == "await":
             # Waiting jobs don't consume foreground slots. A lost response cannot
@@ -388,14 +389,8 @@ class Service:
                     p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "processing"
                 ):
                     return
-                if resume and row.get("deliveryHash"):
-                    delivery = await self.store.get(p.owner, "pending_delivery", rid)
-                    if not delivery or row["deliveryHash"] != fingerprint([p.owner, rid, delivery]):
-                        raise AgentError("INVALID_OPERATION_STATE")
-                    counter.calls, counter.tokens = delivery["calls"], delivery["tokens"]
-                    counter.observations = row.get("liveMeter", {}).get("observations", [])
-                    result = Outcome(**delivery["outcome"])
-                else:
+                result = await feedback.resume_delivery(self, p, rid, counter) if resume else None
+                if result is None:
                     result = await workflow.operation(ctx, state if not resume else None)
             async with self.slots:
                 if not await self.ledger.transition(

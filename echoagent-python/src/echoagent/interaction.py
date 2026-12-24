@@ -17,10 +17,23 @@ from .query import clarify, explicit_ids
 
 router = APIRouter()
 _DRAFTS = "creator_drafts"
-_LOCKS: WeakValueDictionary = WeakValueDictionary()
+_GATES: WeakValueDictionary = WeakValueDictionary()
 _KINDS = {"评论": "COMMENT", "弹幕": "DANMAKU"}
 _TOOLS = {"COMMENT": "prepare_comment_draft", "DANMAKU": "prepare_danmaku_draft"}
 _REJECTED = {"INVALID_DRAFT", "FORBIDDEN", "UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED"}
+
+
+class _Gate:
+    """Overlap detection within one fenced writer, including slow authentication."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.generation = 0
+
+
+def _arrival(svc, run_id):
+    gate = _GATES.setdefault((svc.store, run_id), _Gate())
+    return gate, gate.generation
 
 
 def matches(message: str) -> bool:
@@ -237,21 +250,76 @@ def _public(draft: dict) -> dict:
     }
 
 
+def _verify(draft, row, demo):
+    """Never reconstruct a missing frozen payload or infer success from the state alone."""
+    kind, video, state = draft["kind"], draft["videoId"], draft["state"]
+    basis, interval = draft["basis"], draft["interval"]
+    evidence = {fact["id"]: fact for fact in row["evidence"]}
+    facts = evidence[basis["videoEvidenceId"]]["videoContent"]
+    if (
+        not valid_id(video)
+        or video != str(row["meta"]["videoId"])
+        or video != str(facts["videoId"])
+        or facts["sourceVersion"] != row["meta"]["videoEvidence"]["sourceVersion"]
+        or interval != [facts["startMs"], facts["endMs"]]
+        or any(type(endpoint) is not int for endpoint in interval)
+        or state not in ("DRAFT", "PUBLISHING", "PUBLISHED")
+    ):
+        raise ValueError
+    task = row["snapshot"].get("task")
+    if task and task["specification"]["conditions"]["kind"] != kind:
+        raise ValueError
+    items = _checked(draft["items"], kind, interval)
+    original = _checked(draft["original"], kind, interval)
+    ids = {item["id"] for item in items}
+    if not ids <= {item["id"] for item in original}:
+        raise ValueError
+    links = basis["itemTopics"]
+    if basis["feedbackEvidenceId"] is not None:
+        feedback = evidence[basis["feedbackEvidenceId"]]["feedback"]
+        topics = {topic["id"] for topic in feedback["topics"]}
+        if str(feedback["videoId"]) != video or links.keys() != ids or not set(links.values()) <= topics:
+            raise ValueError
+    elif links != {} or any("feedback" in fact for fact in row["evidence"]):
+        raise ValueError
+
+    batch, receipt = draft["confirmed"], draft["receipt"]
+    if batch is None:
+        if state != "DRAFT" or items != original:
+            raise ValueError
+    else:
+        # The bridge expects integer timestamps. Python equality alone accepts 3.0 == 3.
+        _checked(batch["items"], kind, interval)
+        if batch != {"videoId": video, "kind": kind, "items": items}:
+            raise ValueError
+    if state == "PUBLISHED":
+        if receipt["published"] is not True or receipt["demo"] is not demo:
+            raise ValueError
+    elif receipt is not None:
+        raise ValueError
+
+
 async def _owned(svc, p, run_id):
-    snapshot = await svc.owned(p, run_id)
-    if snapshot["status"] != "SUCCEEDED":
+    row = await svc.record(p, run_id)
+    if row["snapshot"]["status"] != "SUCCEEDED":
         raise AgentError("DRAFT_NOT_READY")
     draft = await svc.store.get(p.owner, _DRAFTS, run_id)
-    if draft:
+    if draft is not None:
+        if not isinstance(draft, dict):
+            raise AgentError("DRAFT_CONFLICT", 409)
         if (draft.get("runId"), draft.get("tenantId"), draft.get("userId")) != (run_id, p.tenant, p.user):
             raise AgentError("FORBIDDEN", 403)
+        try:
+            _verify(draft, row, svc.bridge.base_url is None)
+        except (AgentError, KeyError, TypeError, ValueError, AttributeError):
+            raise AgentError("DRAFT_CONFLICT", 409) from None
         await svc.bridge.require(p, draft["videoId"])
     return draft
 
 
-async def confirm(svc, p, run_id: str, items: list) -> dict:
-    # Per-run serialization avoids a second in-flight POST. Only the short CAS writes lock the DB.
-    async with _LOCKS.setdefault((p.owner, run_id), asyncio.Lock()):
+async def confirm(svc, p, run_id: str, items: list, *, arrival=None) -> dict:
+    gate, generation = arrival or _arrival(svc, run_id)
+    async with gate.lock:
         current = await _owned(svc, p, run_id)
         if not current:
             raise AgentError("DRAFT_NOT_FOUND")
@@ -260,30 +328,43 @@ async def confirm(svc, p, run_id: str, items: list) -> dict:
             raise AgentError("DRAFT_CONFLICT", 409)
         if current["state"] == "PUBLISHED":
             return _public(current)
+        if generation != gate.generation:
+            # A request already waiting on an unsuccessful attempt is not an explicit retry.
+            raise AgentError("DRAFT_CONFLICT", 409)
         if svc.bridge.base_url is not None and not svc.allow_publish:
             raise AgentError("PUBLICATION_UNAVAILABLE", 503)
         chosen = {item["id"] for item in selected}
         if not chosen <= {item["id"] for item in current["items"]}:
             raise AgentError("INVALID_DRAFT")
+        try:
+            return await _publish(svc, p, run_id, current, selected, chosen)
+        finally:
+            gate.generation += 1
+
+
+async def _publish(svc, p, run_id, current, selected, chosen):
+    replace = svc.store.replace
+    frozen = current
+    if current["state"] == "DRAFT":
         refs = current["basis"]["itemTopics"]
         basis = {**current["basis"], "itemTopics": {k: v for k, v in refs.items() if k in chosen}}
         batch = {"videoId": current["videoId"], "kind": current["kind"], "items": selected}
         frozen = {**current, "state": "PUBLISHING", "items": selected, "basis": basis, "confirmed": batch}
-        replace = svc.store.replace
         if not await replace(p.owner, _DRAFTS, run_id, current, frozen):
             raise AgentError("DRAFT_CONFLICT", 409)
-        try:
-            await svc.bridge.publish(p, batch)
-        except AgentError as exc:
-            # Rejection on retry cannot disprove a prior successful write with a lost response.
-            if exc.code in _REJECTED and current["state"] == "DRAFT":
-                await replace(p.owner, _DRAFTS, run_id, frozen, {**frozen, "state": "DRAFT"})
-            raise
-        receipt = {"published": True, "demo": svc.bridge.base_url is None}
-        published = {**frozen, "state": "PUBLISHED", "receipt": receipt}
-        if not await replace(p.owner, _DRAFTS, run_id, frozen, published):
+    try:
+        await svc.bridge.publish(p, frozen["confirmed"])
+    except AgentError as exc:
+        # Rejection on retry cannot disprove a prior successful write with a lost response.
+        if exc.code in _REJECTED and current["state"] == "DRAFT":
+            await replace(p.owner, _DRAFTS, run_id, frozen, {**frozen, "state": "DRAFT"})
+        raise
+    receipt = {"published": True, "demo": svc.bridge.base_url is None}
+    published = {**frozen, "state": "PUBLISHED", "receipt": receipt}
+    if not await replace(p.owner, _DRAFTS, run_id, frozen, published):
+        if await _owned(svc, p, run_id) != published:
             raise AgentError("DRAFT_CONFLICT", 409)
-        return _public(published)
+    return _public(published)
 
 
 class Confirmation(BaseModel):
@@ -302,6 +383,7 @@ async def read_draft(request: Request, run_id: UUID, response: Response):
 @router.post("/runs/{run_id}/creator-draft/confirm")
 async def confirm_draft(request: Request, run_id: UUID, body: Confirmation, response: Response):
     svc = request.app.state.service
-    result = await confirm(svc, await svc.authenticate(request), str(run_id), body.items)
+    arrival = _arrival(svc, str(run_id))
+    result = await confirm(svc, await svc.authenticate(request), str(run_id), body.items, arrival=arrival)
     response.headers["Cache-Control"] = "no-store"
     return result

@@ -6,6 +6,7 @@ from uuid import uuid4
 from .contracts import AgentError
 from .feedback import workflow as audience
 from .feedback.materials import Materials
+from .feedback.recovery import recoverable, uncertain
 from .feedback.stores import JOBS, persist
 from .model import usage
 
@@ -21,10 +22,26 @@ class FeedbackRun:
     def __init__(self, svc, task, conditions):
         self.svc, self.task, self.scope = svc, task, conditions
         self.job = audience.new_job(svc, task, conditions["request"])
-        self.job["workflow"] = "native-feedback-v1"
+        self.job.update(workflow="native-feedback-v1", instruction=task.message, planning_usage=[0, 0])
         self.sources = {}
         self.materials = None
         self.analysis = None
+
+    async def plan(self, adapter, messages, tools, planning_usage):
+        """Charge planner calls separately from text analysis and video. Never replay a planner."""
+        meter = usage.get()
+        before = (meter.calls, meter.tokens) if meter else (0, 0)
+        self.job["pending_plan"] = True
+        await persist(self.svc.store, self.task.principal.owner, self.job)
+        msg = await adapter.invoke(messages, tools)
+        if meter:
+            self.job["planning_usage"] = [
+                planning_usage[0] + meter.calls - before[0],
+                planning_usage[1] + meter.tokens - before[1],
+            ]
+        self.job.pop("pending_plan")
+        await persist(self.svc.store, self.task.principal.owner, self.job)
+        return msg
 
     def check(self, name, args, video_id):
         report = self.scope["report"]
@@ -105,23 +122,24 @@ async def execute(ctx, start):
     owner = task.principal.owner
     if not native:
         job = await svc.store.get(owner, JOBS, task.run_id)
-        if job and job.get("phase") == "WAITING_AUTH":
+        if job:
             from .native_dialog import strip_scope
 
+            if not recoverable(job):
+                raise AgentError("OPERATION_RESULT_UNKNOWN")
             # Never repeat discovery on renewal. A newer upload could change the selected ordinal.
             vid = str(job["request"]["videoId"])
             ensure(job["job_id"] == task.run_id and task.context.get("videoId", vid) == vid)
+            if "instruction" in job and not job.get("confirmed_from"):
+                return await audience._execute_job(
+                    svc, task, job["instruction"], vid, literal=job.get("literal")
+                )
+            # Compatibility with older jobs predating the resolved instruction.
             if task.previous.get("selectionPending") and task.reply_to:
                 task = replace(task, message=strip_scope(task.previous["message"]) + " " + task.message)
             elif "《" in task.message and not audience.literal_target(task.message):
                 task = replace(task, message=strip_scope(task.message))
             task = replace(task, context={**task.context, "videoId": vid})
-        if job and job.get("workflow") == "native-feedback-v1":
-            if job.get("phase") != "WAITING_AUTH":
-                raise AgentError("OPERATION_RESULT_UNKNOWN")
-            meter = usage.get()
-            if meter:
-                meter.calls, meter.tokens = job["planning_usage"]
         return await audience.execute(svc, task)
     job = native.feedback.job
     await persist(svc.store, owner, job)
@@ -137,12 +155,7 @@ async def execute(ctx, start):
         return result
     except AgentError as exc:
         expired = exc.code in {"UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH"}
-        if expired and (
-            job.get("video_reserved")
-            or job.get("pending_call")
-            or job.get("vector_reserved")
-            and not (job.get("selected") or job.get("degraded_reason"))
-        ):
+        if expired and uncertain(job):
             job.update(phase="FAILED", error_code="OPERATION_RESULT_UNKNOWN")
             await persist(svc.store, owner, job)
             raise AgentError("OPERATION_RESULT_UNKNOWN") from exc

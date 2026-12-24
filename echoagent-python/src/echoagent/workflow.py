@@ -1,6 +1,6 @@
 """LangGraph controls branching. Authorization and final commit live outside the graph."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -36,6 +36,7 @@ class Context:
 
 class State(TypedDict, total=False):
     branch: str
+    read_scope: dict
     outcome: Outcome
     messages: list[dict]
     steps: int
@@ -77,6 +78,13 @@ async def prepare(state: State, runtime: Runtime[Context]):
         target = "model"
     plan = await native_plan.freeze(svc, t, target)
     if not plan:
+        if target in {"query", "history"}:
+            # Resolution can rewrite a follow-up into a standalone read. Persist
+            # only that resolution, never the Task, principal or visible history.
+            return {
+                "branch": target,
+                "read_scope": {"message": t.message, "context": t.context, "reply_to": t.reply_to},
+            }
         return {"branch": target}
     runtime.context.native = native = Session(svc, t, plan)
     if plan.waiting:
@@ -92,7 +100,8 @@ async def domain(state: State, runtime: Runtime[Context]):
         return {"action": "await"}
     handler = {"history": history, "query": query, "interaction": interaction, "video": video}[target]
     ctx = runtime.context
-    return {"outcome": await handler.execute(ctx.svc, ctx.task)}
+    task = replace(ctx.task, **state["read_scope"]) if target in {"query", "history"} else ctx.task
+    return {"outcome": await handler.execute(ctx.svc, task)}
 
 
 def proposal(native, result, tools):
@@ -119,6 +128,10 @@ async def model(state: State, runtime: Runtime[Context]):
         msg = await adapter.invoke(state["messages"], None, live=True)
         if msg.get("tool_calls"):
             raise AgentError("TOOL_NOT_AVAILABLE")
+    elif native.feedback:
+        msg = await native.feedback.plan(
+            adapter, state["messages"], native.available(), native.planning_usage
+        )
     else:
         msg = await adapter.invoke(state["messages"], native.available())
     if meter:
@@ -176,7 +189,7 @@ def decide(state: State):
     return {"action": "clarify" if out.clarification else "deliver"}
 
 
-def build():
+def build(checkpointer=None):
     graph = StateGraph(State, context_schema=Context)
     for node in (prepare, domain, model, tool, decide):
         graph.add_node(node.__name__, node)
@@ -190,7 +203,7 @@ def build():
     graph.add_conditional_edges("model", lambda s: "decide" if s.get("outcome") else "tool")
     graph.add_conditional_edges("tool", lambda s: "decide" if s.get("outcome") else "model")
     graph.add_edge("decide", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
 async def operation(ctx, state=None):

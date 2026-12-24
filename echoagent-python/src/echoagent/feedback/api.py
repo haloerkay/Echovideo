@@ -1,4 +1,3 @@
-from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Request
@@ -6,6 +5,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from ..contracts import AgentError
 from .reading import original
+from .recovery import renewal_target
 from .reports import CSP
 from .stores import JOBS, load_chunks
 
@@ -16,7 +16,12 @@ _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 async def _get_job(svc, p, rid):
     snap = await svc.owned(p, rid)
     job = await svc.store.get(p.owner, JOBS, rid)
-    if not job or job["job_id"] != rid:
+    if (
+        not isinstance(job, dict)
+        or job.get("job_id") != rid
+        or not isinstance(job.get("request"), dict)
+        or not job["request"].get("videoId")
+    ):
         raise AgentError("RESULT_NOT_FOUND", 404)
     await svc.bridge.require(p, str(job["request"]["videoId"]))
     return snap, job
@@ -38,18 +43,8 @@ async def resume(request: Request, run_id: UUID):
     svc = request.app.state.service
     p = await svc.authenticate(request)
     rid = str(run_id)
-    snap = await svc.owned(p, rid)
-    job = await svc.store.get(p.owner, JOBS, rid)
-    if (
-        snap["status"] != "WAITING_OPERATION"
-        or not job
-        or job["job_id"] != rid
-        or job["phase"] != "WAITING_AUTH"
-        or (snap.get("operation") or {}).get("id") != rid
-        or datetime.now(UTC) >= datetime.fromisoformat(job["deadline"])
-    ):
-        raise AgentError("INVALID_OPERATION_STATE")
-    await svc.bridge.require(p, str(job["request"]["videoId"]))
+    vid = await renewal_target(svc, p.owner, rid)
+    await svc.bridge.require(p, vid)
     return await svc.resume(p, rid)
 
 

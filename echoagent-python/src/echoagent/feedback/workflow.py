@@ -13,6 +13,7 @@ from . import consent
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
 from .reading import original, original_text, ranked, search_feedback
+from .recovery import recoverable, spend, uncertain
 from .reports import audience_sample, build_report, clip_answer, playback, playback_text, render
 from .snapshot import export
 from .stages import Calls, batch, policy, review
@@ -450,18 +451,6 @@ async def prepare_snapshot(svc, task, job):
     return rows, receipt
 
 
-def recoverable(job) -> bool:
-    return bool(
-        job
-        and job.get("workflow") == "feedback-v2"
-        and job.get("request", {}).get("videoId")
-        and job.get("phase") in {"SNAPSHOTTING", "ANALYZING", "READY", "WAITING_AUTH"}
-        and not job.get("pending_call")
-        and not job.get("video_reserved")
-        and (not job.get("vector_reserved") or "selected" in job or job.get("degraded_reason"))
-    )
-
-
 async def _process(svc, task, job, message, *, literal=None):
     request = job["request"]
     report = bool(_REPORT.search(message))
@@ -660,7 +649,7 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
     if not job:
         request = source["request"] if source else _range(task, message, video_id)
         job = new_job(svc, task, request)
-        job["workflow"] = "feedback-v2"
+        job.update(workflow="feedback-v2", instruction=message, literal=literal)
         if source:
             await consent.copy_verified(svc, task, source, job)
         else:
@@ -696,11 +685,13 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
                         meta={"feedbackPending": True, "feedbackRangePending": True, "videoId": video_id},
                     )
         await persist(svc.store, p.owner, job)
-    elif meter := usage.get():
-        # Reauthorization starts a fresh worker. Preserve already incurred charges in the final trace.
-        video_calls, video_tokens = job.get("video_usage", (0, 0))
-        meter.calls += job["model_calls"] + video_calls
-        meter.tokens += job["charged_tokens"] + video_tokens
+    else:
+        if not recoverable(job):
+            raise AgentError("OPERATION_RESULT_UNKNOWN")
+        if meter := usage.get():
+            meter.calls, meter.tokens = spend(job)
+        if job.get("revision") != policy(svc)[1]:
+            raise AgentError("ANALYSIS_REVISION_UNAVAILABLE")
     try:
         if source and (source["job_id"] != job.get("confirmed_from") or source["request"] != job["request"]):
             raise AgentError("INVALID_OPERATION_STATE")
@@ -720,12 +711,7 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
         return result
     except AgentError as exc:
         expired = exc.code in ("UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH")
-        if expired and (
-            job.get("video_reserved")
-            or job.get("pending_call")
-            or job.get("vector_reserved")
-            and not (job.get("selected") or job.get("degraded_reason"))
-        ):
+        if expired and uncertain(job):
             job.update(phase="FAILED", error_code="OPERATION_RESULT_UNKNOWN")
             await persist(svc.store, p.owner, job)
             raise AgentError("OPERATION_RESULT_UNKNOWN") from exc

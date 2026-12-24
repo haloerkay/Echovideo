@@ -1,6 +1,7 @@
 """Only run via check.py against its private fixture and synthetic 30-second video."""
 
 import asyncio
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -60,7 +61,44 @@ async def synthetic(*args, **kwargs):
     }
 
 
-async def check_kind(svc, client, principal, kind, initial):
+def service():
+    endpoint = "http://127.0.0.1:" + str(int(Path("http").read_text()))
+    return Service(
+        Settings(database="sqlite+aiosqlite:///agent.db", bridge_url=endpoint, allow_publish=True),
+        transport=PublicationTransport(trust_env=False),
+    )
+
+
+async def crash_after_ack(rid):
+    """Explicit replay in a fresh process. Exit after the Java ACK but before the local receipt."""
+    svc = service()
+    app = build_app()
+    app.state.service = svc
+    await svc.start()
+    try:
+        publish = svc.bridge.publish
+
+        async def interrupt(principal, batch):
+            await publish(principal, batch)
+            os._exit(71)
+
+        svc.bridge.publish = interrupt
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Bearer " + Path("owner").read_text()},
+        ) as client:
+            path = f"/api/agent/runs/{rid}/creator-draft"
+            frozen = (await client.get(path)).json()
+            assert frozen["state"] == "PUBLISHING"
+            response = await client.post(path + "/confirm", json={"items": frozen["items"]})
+            raise AssertionError(f"Expected interruption after ACK, got HTTP {response.status_code}")
+    finally:
+        await svc.close()
+
+
+async def check_kind(app, client, principal, kind, initial):
+    svc = app.state.service
     base = svc.bridge.base_url
     headers = {"Authorization": "Bearer " + principal.token}
     outsider = {"Authorization": "Bearer " + Path("other").read_text()}
@@ -129,8 +167,12 @@ async def check_kind(svc, client, principal, kind, initial):
     sql("UPDATE video SET is_delete=0 WHERE video_id=1001")
     counts(*written)
     Path("delay").touch()
-    timeout = await confirm()
-    assert timeout.status_code == 503 and timeout.json()["code"] == "BUSINESS_TIMEOUT", timeout.text
+    pending = await asyncio.gather(confirm(), confirm(), confirm())
+    assert sorted((r.status_code, r.json().get("code")) for r in pending) == [
+        (409, "DRAFT_CONFLICT"),
+        (409, "DRAFT_CONFLICT"),
+        (503, "BUSINESS_TIMEOUT"),
+    ], pending
     assert not Path("delay").exists(), "The Java transaction did not finish before timeout"
     final = (initial[0], 4) if bullet else (4, 0)
     counts(*final)
@@ -141,11 +183,24 @@ async def check_kind(svc, client, principal, kind, initial):
     assert (await confirm()).status_code == 403
     assert (await client.get(path)).json()["state"] == "PUBLISHING"
     sql("UPDATE video SET user_id=43 WHERE video_id=1001")
+    assert await calls() == before + 3
+    await svc.close()
+    app.state.service = None
+    child = subprocess.run([sys.executable, "-B", __file__, "--crash-after-ack", rid], timeout=30)
+    assert child.returncode == 71, child.returncode
+    svc = app.state.service = service()
+    await svc.start()
+    frozen = (await client.get(path)).json()
+    assert frozen["state"] == "PUBLISHING" and frozen["items"] == items
+    assert (await confirm(items[::-1])).status_code == 409
+    assert await calls() == before + 4
+    counts(*final)
     responses = await asyncio.gather(confirm(), confirm(), confirm())
     for response in responses:
         assert response.status_code == 200 and response.json()["state"] == "PUBLISHED", response.text
         assert response.json()["items"] == items
-    assert await calls() == before + 4
+    assert (await confirm()).json()["state"] == "PUBLISHED"
+    assert await calls() == before + 5
     counts(*final)
     table = "bullet" if bullet else "comment"
     for row in items:
@@ -161,17 +216,14 @@ async def check_kind(svc, client, principal, kind, initial):
             )
     print(
         kind,
-        "PASS deleted video, post-commit timeout, frozen batch, revoked retry, concurrent confirmation",
+        "PASS deletion, concurrent timeout, revoked retry, process exit after ACK, explicit frozen replay",
         flush=True,
     )
     return final
 
 
 async def main():
-    endpoint = "http://127.0.0.1:" + str(int(Path("http").read_text()))
-    svc = Service(
-        Settings(bridge_url=endpoint, allow_publish=True), transport=PublicationTransport(trust_env=False)
-    )
+    svc = service()
     video.analyze = synthetic
     app = build_app()
     app.state.service = svc
@@ -184,13 +236,14 @@ async def main():
             headers={"Authorization": "Bearer " + p.token},
         ) as client:
             counts(0, 0)
-            first = await check_kind(svc, client, p, "COMMENT", (0, 0))
-            await check_kind(svc, client, p, "DANMAKU", first)
+            first = await check_kind(app, client, p, "COMMENT", (0, 0))
+            await check_kind(app, client, p, "DANMAKU", first)
         counts(4, 4)
         print("PASS committed comment=4 bullet=4 comment_count=4 bullet_count=4 bullet_revision=4")
     finally:
-        await svc.close()
+        if app.state.service:
+            await app.state.service.close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(crash_after_ack(sys.argv[2]) if sys.argv[1] == "--crash-after-ack" else main())

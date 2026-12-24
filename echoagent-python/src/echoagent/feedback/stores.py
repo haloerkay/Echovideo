@@ -2,6 +2,7 @@
 
 import hashlib
 from dataclasses import asdict
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from ..contracts import AgentError
@@ -18,18 +19,62 @@ def _digest(data: bytes) -> dict:
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-async def _require_active(tx, owner: str, job_id: str) -> None:
-    snap = (await load(tx, owner, job_id))["snapshot"]
-    if snap["status"] != "WAITING_OPERATION" or (snap["operation"] or {}).get("id") != job_id:
+def check_deadline(record):
+    try:
+        if datetime.now(UTC) >= datetime.fromisoformat(record["deadline"]):
+            raise AgentError("DEADLINE_EXCEEDED")
+    except (KeyError, ValueError, TypeError) as exc:
+        raise AgentError("INVALID_OPERATION_STATE") from exc
+
+
+async def active(tx, owner: str, rid: str) -> dict:
+    row = await load(tx, owner, rid)
+    snap = row["snapshot"]
+    op = snap.get("operation") or {}
+    if (
+        snap["status"] != "WAITING_OPERATION"
+        or snap["runId"] != rid
+        or op.get("id") != rid
+        or op.get("kind") != "feedback-analysis"
+    ):
         raise AgentError("INVALID_OPERATION_STATE")
+    check_deadline(row)
+    return row
+
+
+async def checked_job(tx, owner, rid, row):
+    job = await tx.get(owner, JOBS, rid)
+    if job is not None and (not isinstance(job, dict) or job.get("job_id") != rid):
+        raise AgentError("INVALID_OPERATION_STATE")
+    # Older jobs have neither a sequence nor a digest. Once upgraded, losing
+    # either side must never be mistaken for an unstarted operation.
+    if "feedbackHash" in row or (job and "checkpoint" in job):
+        if not job or row.get("feedbackHash") != fingerprint([owner, rid, job]):
+            raise AgentError("INVALID_OPERATION_STATE")
+    return job
+
+
+async def save_job(tx, owner, rid, row, job):
+    job["checkpoint"] = job.get("checkpoint", 0) + 1
+    row["feedbackHash"] = fingerprint([owner, rid, job])
+    await tx.put(owner, JOBS, rid, job)
+    await tx.put(owner, "runs", rid, row)
 
 
 async def persist(store, owner: str, job: dict, *, result=None):
     # The session may have been deleted or this turn superseded during a remote call.
     async with store.transaction() as tx:
         rid = job["job_id"]
-        await _require_active(tx, owner, rid)
-        row = await load(tx, owner, rid)
+        row = await active(tx, owner, rid)
+        previous = await checked_job(tx, owner, rid, row)
+        check_deadline(job)
+        if (
+            row.get("deliveryHash")
+            or (previous or {}).get("checkpoint") != job.get("checkpoint")
+            or previous
+            and previous.get("evidence_id") != job["evidence_id"]
+        ):
+            raise AgentError("INVALID_OPERATION_STATE")
         phase = job.get("phase")
         # The client may act on WAITING_AUTH immediately. Emit it only in
         # Ledger.transition, after both halves of the handoff are durable.
@@ -39,8 +84,7 @@ async def persist(store, owner: str, job: dict, *, result=None):
             if info != row.get("analysisProgress"):
                 event(row, "PROGRESS", info)
                 row["analysisProgress"] = info
-                await tx.put(owner, "runs", rid, row)
-        if result is not None and phase == "READY":
+        if result is not None and phase in {"READY", "NEEDS_INPUT"}:
             # Separate the paid result from the user-visible artifact. A crash at
             # handoff must not require another provider request.
             meter = usage.get()
@@ -49,8 +93,7 @@ async def persist(store, owner: str, job: dict, *, result=None):
             )
             row["deliveryHash"] = fingerprint([owner, rid, delivery])
             await tx.put(owner, "pending_delivery", rid, delivery)
-            await tx.put(owner, "runs", rid, row)
-        await tx.put(owner, JOBS, rid, job)
+        await save_job(tx, owner, rid, row, job)
 
 
 async def save_chunks(store, owner: str, job: dict, rows: list[Unit], receipt: Receipt) -> dict:
@@ -85,7 +128,7 @@ async def _save(store, owner: str, job_id: str, rows: list[dict]) -> dict:
     value = {"job": job_id, "rows": rows}
     ref = {"key": key, **_digest(compact(value))}
     async with store.transaction() as tx:
-        await _require_active(tx, owner, job_id)
+        await active(tx, owner, job_id)
         await tx.put(owner, CHUNKS, key, value)
     return ref
 

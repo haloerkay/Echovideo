@@ -97,6 +97,7 @@ flowchart TB
 - **实时弹幕**　Netty 管理播放连接和广播，RocketMQ 将弹幕交给消费者写入 MySQL。Canal 订阅业务变更，更新缓存和搜索索引。详见[网站架构](EchoVideo/docs/ARCHITECTURE.md)。
 - **查询与生成**　Java 网站负责身份、资源权限和业务事实。Python 服务编排工具调用，保存任务事件与证据，前端通过 SSE 接收进度。模型可选，演示模式可在本地完成查数和规则分析。
 - **写入边界**　助手生成评论或弹幕草稿，用户可以编辑并确认选中的条目。实际写入前重新校验权限。开发启动器默认关闭 Python 的真实发布能力。
+- **任务恢复**　文件 SQLite 或 MySQL 可以保留只读查询和待交付回答的检查点。服务重启后复核权限、任务和用量，无法确认结果的模型调用会停止。默认内存演示不保留重启前的数据。
 - **双版本运行**　Python 和 Java Agent 共用前端接口，独立保存运行数据。开发时按启动参数选择一个服务。隔离联调可通过[分流与回退指南](docs/ROLLOUT.md)验证切换。
 
 ## 源码与文档
@@ -109,9 +110,10 @@ flowchart TB
 | 了解助手编排 | [Python 服务与开关](echoagent-python/) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
 | 追踪一份报告 | [视频分析与笔记](echoagent-python/src/echoagent/video/README.md) · [反馈分析与恢复](echoagent-python/src/echoagent/feedback/README.md) |
 | 对照两种实现 | [Java Agent](EchoVideo/agent/) · [Java 版指南](EchoVideo/README.md) · [迁移设计](docs/echoagent-python/README.md) |
-| 复核行为与差异 | [离线评测](docs/EVALUATION.md) · [第五轮验收](docs/ROUND5.md) · [功能差距](docs/PARITY.md) · [灰度与回退](docs/ROLLOUT.md) |
+| 验证中断后行为 | [进程强制退出实验](docs/CRASHCHECK.md) · [草稿确认与重试](docs/PUBLISH.md) |
+| 复核行为与差异 | [离线评测](docs/EVALUATION.md) · [第六轮验收](docs/ROUND6.md) · [功能差距](docs/PARITY.md) · [灰度与回退](docs/ROLLOUT.md) |
 
-Python 版已对齐 49 条公开路由的方法与路径。两种实现对相对日期、默认统计区间和缺少画面时的处理仍有差别。详见[实测对照与未验证项](docs/ROUND5.md)。
+Python 版已对齐 49 条公开路由的方法与路径。两种实现对相对日期、默认统计区间和缺少画面时的处理仍有差别。详见[实测对照与未验证项](docs/ROUND6.md)。
 
 ## 来源与授权
 

@@ -124,6 +124,7 @@ async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-
         raise AgentError("INVALID_CURSOR")
     if svc.streams.locked():
         raise AgentError("CAPACITY_EXCEEDED", 429)
+    svc.reconnect(p, first)
     await svc.streams.acquire()
 
     async def send():
@@ -241,7 +242,7 @@ def build_app(settings=None, transport=None):
         finally:
             await svc.close()
 
-    api = FastAPI(title="EchoVideo Agent", version="0.5.0", lifespan=lifespan)
+    api = FastAPI(title="EchoVideo Agent", version="0.6.0", lifespan=lifespan)
     for routes in (router, business.router, feedback.router, video.router, interaction.router, memory.router):
         api.include_router(routes, prefix="/api/agent")
 

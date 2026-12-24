@@ -107,7 +107,7 @@ def render(row):
             schemaVersion="1.1",
             eventId=str(uuid5(NAMESPACE_URL, tid + sid)),
             serviceName="echoagent-python",
-            serviceVersion="0.5.0",
+            serviceVersion="0.6.0",
             traceId=tid,
             spanId=sid,
             parentSpanId=root if index else "0" * 16,

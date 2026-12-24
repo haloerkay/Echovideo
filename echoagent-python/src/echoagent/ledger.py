@@ -115,13 +115,17 @@ async def finish(tx, owner, row, status, reason, code=None):
         return
     rid = s["runId"]
     record_usage(row)
-    if row.pop("deliveryHash", None):
+    row.pop("feedbackHash", None)
+    if row.pop("graphHash", None) is not None or s["status"] == "RUNNING":
+        await tx.delete(owner, "graph_checkpoints", rid)
+    delivery = row.pop("deliveryHash", None)
+    if delivery or s["status"] == "WAITING_OPERATION":
         await tx.delete(owner, "pending_delivery", rid)
-        if status == "SUCCEEDED":
+        if delivery and status in {"SUCCEEDED", "NEEDS_INPUT"}:
             job = await tx.get(owner, "feedback_jobs", rid)
             if not job or job["job_id"] != rid:
                 raise AgentError("INVALID_OPERATION_STATE")
-            job.update(phase="READY", error_code="")
+            job.update(phase="READY" if status == "SUCCEEDED" else "NEEDS_INPUT", error_code="")
             await tx.put(owner, "feedback_jobs", rid, job)
     s.update(status=status, stopReason=reason, operation=None, errorCode=code)
     if row.pop("streamOpen", False):
@@ -327,7 +331,7 @@ class Ledger:
         await self.update_active(owner, rid, apply)
         return call_id
 
-    async def transition(self, owner, rid, before, after, phase=None):
+    async def transition(self, owner, rid, before, after, phase=None, *, initial_job=None):
         async with self.store.transaction() as tx:
             row = await load(tx, owner, rid)
             s = row["snapshot"]
@@ -354,7 +358,20 @@ class Ledger:
                 )
             else:
                 event(row, "PROGRESS", dict(stage=phase or after.lower(), run_id=rid))
-            await tx.put(owner, "runs", rid, row)
+            if initial_job is None:
+                await tx.put(owner, "runs", rid, row)
+            else:
+                # A native plan has already frozen the feedback request. Commit
+                # it with the handoff, before waiting for an operation slot.
+                from .feedback.stores import checked_job, save_job
+
+                if (
+                    (before, after) != ("RUNNING", "WAITING_OPERATION")
+                    or initial_job["job_id"] != rid
+                    or await checked_job(tx, owner, rid, row) is not None
+                ):
+                    raise AgentError("INVALID_OPERATION_STATE")
+                await save_job(tx, owner, rid, row, initial_job)
             return row
 
     async def stop(self, owner, rid, cancel=False, code=None):
@@ -483,6 +500,8 @@ class Ledger:
                     "runs",
                     "artifacts",
                     "feedback_jobs",
+                    "pending_delivery",
+                    "graph_checkpoints",
                     "memory_jobs",
                     "continuations",
                 ):
