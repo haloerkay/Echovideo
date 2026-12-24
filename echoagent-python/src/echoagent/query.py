@@ -1,10 +1,11 @@
-"""Bind an authorized video to a day, a frozen seven-day range, or a prior receipt."""
+"""Bind an authorized video to a day, a frozen collection range, or a prior receipt."""
 
 import re
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
+from . import windows
 from .business import SHANGHAI, Business, count, instant, valid_id
 from .contracts import AgentError, Outcome, Task
 
@@ -216,29 +217,95 @@ async def _daily(bridge: Business, task: Task, vid: str, day: str, reuse: dict |
     )
 
 
-async def _overview(bridge: Business, task: Task, vid: str) -> Outcome:
-    anchor = task.requested_at or datetime.now(UTC)
-    end = anchor.astimezone(SHANGHAI).replace(microsecond=0, tzinfo=None)
-    start = end - timedelta(days=7)
+def overview_window(task, message):
+    now = windows.anchor(task)
+    message = windows.normalize(message, task.today)
+    if re.search(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}", message):
+        return windows.parse(message, now)
+    if re.search(r"\d{1,2}[:：]\d{1,2}|\d点|[早晚]上|凌晨|上午|下午", message):
+        raise AgentError("INVALID_ANALYSIS_RANGE")
+    return windows.parse(message, now)
+
+
+def dataset(raw, query, demo):
+    observed = raw.get("query")
+    source = "synthetic-danmaku-fixture" if demo else "mysql:bullet:danmaku-retained-v1"
+    if (
+        not isinstance(observed, dict)
+        or str(observed.get("videoId")) != str(query["videoId"])
+        or observed.get("start") != query["start"]
+        or observed.get("end") != query["end"]
+        or raw.get("source") != source
+        or raw.get("demo") is not demo
+    ):
+        raise AgentError("INVALID_EVIDENCE")
+    total, senders = count(raw.get("totalMessages")), count(raw.get("uniqueSenders"))
+    buckets = raw.get("buckets")
+    if senders > total or not isinstance(buckets, list) or len(buckets) != 12:
+        raise AgentError("INVALID_EVIDENCE")
+    start, end = (datetime.fromisoformat(query[key]) for key in ("start", "end"))
+    audience = raw.get("audience")
+    if isinstance(audience, dict) and audience.get("activityStart") is not None:
+        try:
+            effective = datetime.fromisoformat(audience["activityStart"])
+            if start != windows.ALL or effective.tzinfo or not start <= effective < end:
+                raise ValueError
+            start = effective
+        except (ValueError, TypeError) as exc:
+            raise AgentError("INVALID_EVIDENCE") from exc
+    seconds = int((end - start).total_seconds())
+    width = (seconds + 11) // 12
+    counts = []
+    for idx, bucket in enumerate(buckets):
+        if not isinstance(bucket, dict) or count(bucket.get("index")) != idx:
+            raise AgentError("INVALID_EVIDENCE")
+        value = count(bucket.get("count"))
+        if value and idx * width >= seconds:
+            raise AgentError("INVALID_EVIDENCE")
+        counts.append({"index": idx, "count": value})
+    if sum(b["count"] for b in counts) != total:
+        raise AgentError("INVALID_EVIDENCE")
+    # No nicknames, per-viewer statistics or comment samples belong in a count receipt.
+    return {
+        "query": query,
+        "totalMessages": total,
+        "uniqueSenders": senders,
+        "buckets": counts,
+        "bucketStart": start.isoformat(),
+        "dataAsOf": instant(raw.get("dataAsOf")),
+        "source": source,
+        "demo": demo,
+    }
+
+
+async def _overview(bridge: Business, task: Task, vid: str, window=None) -> Outcome:
+    now = windows.anchor(task)
+    start, end = window or (now - timedelta(days=7), now)
     query = {"videoId": int(vid), "start": start.isoformat(), "end": end.isoformat()}
     demo = bridge.base_url is None
     if demo:
-        total, as_of, source = 120, datetime.now(UTC).isoformat(), "synthetic-danmaku-fixture"
+        seconds = int((end - start).total_seconds())
+        width = (seconds + 11) // 12
+        values = [4, 5, 7, 10, 16, 22, 18, 13, 9, 7, 5, 4]
+        buckets = [{"index": i, "count": n if width * i < seconds else 0} for i, n in enumerate(values)]
+        total = sum(b["count"] for b in buckets)
+        raw = dict(
+            query=query,
+            totalMessages=total,
+            uniqueSenders=min(total, 35),
+            buckets=buckets,
+            dataAsOf=datetime.now(UTC).isoformat(),
+            source="synthetic-danmaku-fixture",
+            demo=True,
+        )
     else:
         raw = await bridge.request(task.principal, "/danmaku-analysis", params=query, max_bytes=4194304)
-        observed = raw.get("query")
-        if (
-            not isinstance(observed, dict)
-            or str(observed.get("videoId")) != vid
-            or observed.get("start") != query["start"]
-            or observed.get("end") != query["end"]
-            or raw.get("source") != "mysql:bullet:danmaku-retained-v1"
-            or raw.get("demo") is not False
-        ):
-            raise AgentError("INVALID_EVIDENCE")
-        total, as_of, source = count(raw.get("totalMessages")), instant(raw.get("dataAsOf")), raw["source"]
-    facts = {"query": query, "totalMessages": total, "dataAsOf": as_of, "source": source, "demo": demo}
-    text = f"视频 {vid} 从 {start} 到 {end}（上海时间，近七天）的弹幕共 {total} 条。"
+    facts = dataset(raw, query, demo)
+    scope = "全部留存" if start == windows.ALL else "指定区间" if window else "近七天"
+    text = (
+        f"视频 {vid} 从 {start} 到 {end}（上海时间，{scope}，不含终点）"
+        f"的弹幕共 {facts['totalMessages']} 条，参与用户 {facts['uniqueSenders']} 人。"
+    )
     return Outcome(
         text + ("（演示模拟数据）" if demo else ""),
         evidence=[{"analysis": facts}],
@@ -283,6 +350,7 @@ def comparison(results, vid):
 async def execute(svc, task: Task) -> Outcome:
     bridge, p, message = svc.bridge, task.principal, task.message.strip()
     demo = bridge.base_url is None
+    message = windows.normalize(message, task.today)
     faq = _CATALOG["demo" if demo else "business"].get(message)
     if faq:
         if demo and p.tenant != "demo":
@@ -355,7 +423,26 @@ async def execute(svc, task: Task) -> Outcome:
     )
     if not ("弹幕" in message or prior or reply or date_followup):
         return clarify("请说明要查哪个视频的弹幕数和日期。", metricPending=True, videoId=vid)
+    window = None
+    if not compare and not recall:
+        try:
+            window = overview_window(task, _VIDEO.sub("", message))
+        except AgentError:
+            return clarify(
+                "请提供最近 30 天内的有效时间范围，或明确选择全部留存弹幕。",
+                metricPending=True,
+                videoId=vid,
+                dateRequired=True,
+            )
+        if not window and reply and not dates and task.previous.get("pendingRange"):
+            window = windows.validate(
+                *(datetime.fromisoformat(v) for v in task.previous["pendingRange"]),
+                windows.anchor(task),
+                all_time=task.previous["pendingRange"][0] == windows.ALL.isoformat(),
+            )
     if not vid:
+        if window:
+            return clarify(_TARGET_HINT, metricPending=True, pendingRange=[v.isoformat() for v in window])
         days = [_day(item, task.today) for item in dates]
         pending = [str(d) for d in days] if days and None not in days else []
         other = _OTHER_TIME.search(re.sub("比较|对比", "", _DATE.sub("", message)))
@@ -372,6 +459,8 @@ async def execute(svc, task: Task) -> Outcome:
             or (task.requested_at.isoformat() if task.requested_at else None),
         )
     await bridge.require(p, vid)
+    if window:
+        return await _overview(bridge, task, vid, window)
     if compare and len(dates) == 2:
         remaining = _DATE.sub("", _VIDEO.sub("", message))
         remaining = re.sub(r"比较|对比", "", remaining)

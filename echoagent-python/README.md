@@ -2,7 +2,7 @@
 
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 
-[第四轮迁移验收](../docs/ROUND4.md) · [离线评测](../docs/EVALUATION.md) · [账号分流与回退](../docs/ROLLOUT.md)
+[第五轮迁移验收](../docs/ROUND5.md) · [功能差距](../docs/PARITY.md) · [Trace Studio](../docs/TRACE.md) · [离线评测](../docs/EVALUATION.md) · [账号分流与回退](../docs/ROLLOUT.md)
 
 ## 配置
 

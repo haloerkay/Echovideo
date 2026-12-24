@@ -4,6 +4,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from .. import windows
 from ..business import valid_id
 from ..contracts import AgentError, Outcome, Task
 from ..model import usage
@@ -13,12 +14,13 @@ from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
 from .reading import original, original_text, ranked, search_feedback
 from .reports import audience_sample, build_report, clip_answer, playback, playback_text, render
-from .snapshot import SHANGHAI, export
+from .snapshot import export
 from .stages import Calls, batch, policy, review
 from .stores import JOBS, load_chunks, persist, save_chunks
 from .vectors import select
 
 _REPORT = re.compile(r"报告|简报|报表")
+_VISION = re.compile(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)")
 _RANK = re.compile(r"热评|高赞|最高赞|赞数|点赞|排行")
 _QUOTE = re.compile(r"[CcDd]:[1-9][0-9]{0,18}(?![0-9])")
 _QUOTED = re.compile(r'[“「‘"]([^”」’"]*)[”」’"]')
@@ -42,8 +44,6 @@ _NUMERALS = dict(zip("一二三四五六七八九十", range(1, 11)))
 
 
 text_only = consent.text_only
-_DATETIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
-_WINDOW = re.compile(rf"(?<![0-9])({_DATETIME})\s*(?:至|到|~|～)\s*({_DATETIME})(?![:0-9.+-])")
 _FOCUS = re.compile(r'(?:聚焦|重点关注|重点看|特别关注)\s*[：:]?\s*[“「‘"]?([^”」’"，。？?]{1,80})')
 
 
@@ -66,13 +66,12 @@ def direct_read(message):
 
 
 def _clip_bounds(task, message):
-    from ..video.chat import INTERVAL, ms
+    from ..video.playback import InvalidRange, bounds
 
-    ranges = list(INTERVAL.finditer(message))
-    if ranges:
-        start, end = map(ms, ranges[0].groups())
-        return (start, end) if len(ranges) == 1 and 0 <= start < end <= start + 120000 else None
-    if re.search(r"[0-9]+\s*(?:秒|分)|\d:\d", message):
+    try:
+        if interval := bounds(_QUOTED.sub("", message), feedback=True):
+            return interval
+    except InvalidRange:
         return None
     if end := task.context.get("playbackMs"):
         return max(0, end - 30000), end
@@ -99,28 +98,12 @@ def matches(message: str) -> bool:
 
 
 def _range(task: Task, message: str, video_id: str) -> dict:
-    end = (task.requested_at or datetime.now(UTC)).astimezone(SHANGHAI).replace(microsecond=0, tzinfo=None)
+    end = windows.anchor(task)
     day = end.replace(hour=0, minute=0, second=0)
+    message = windows.normalize(message, task.today)
     when = re.search(r"昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2}", message)
-    recent = re.search(r"(?:近|过去)\s*(\d+|[一二三四五六七八九十])\s*天", message)
-    # Vue's buildReportMessage supplies both endpoints in Shanghai wall time.
-    # Never silently coerce a multi-day interval into the first calendar day.
-    dates = re.findall(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", message)
-    if span := _WINDOW.search(message):
-        try:
-            start, stop = (datetime.fromisoformat(part) for part in span.groups())
-        except ValueError as exc:
-            raise AgentError("INVALID_ANALYSIS_RANGE") from exc
-        if (
-            len(dates) != 2
-            or start < day - timedelta(days=30)
-            or not start < stop <= end
-            or stop - start > timedelta(days=30)
-        ):
-            raise AgentError("INVALID_ANALYSIS_RANGE")
-        end = stop
-    elif len(dates) > 1 or re.search(r"\d{4}-\d{1,2}-\d{1,2}[ T]\d+:", message):
-        raise AgentError("INVALID_ANALYSIS_RANGE")
+    if span := windows.parse(message, end):
+        start, end = span
     elif when:
         if when[0] in ("昨天", "前天", "今天"):
             start = day - timedelta(days={"昨天": 1, "前天": 2, "今天": 0}[when[0]])
@@ -140,13 +123,8 @@ def _range(task: Task, message: str, video_id: str) -> dict:
             end = min(start + timedelta(hours=1), end)
         else:
             end = min(start + timedelta(days=1), end)
-    elif re.search(r"全部|所有|全量|历史以来", message):
-        start = datetime(1970, 1, 1)
     else:
-        days = int(_NUMERALS.get(recent[1], recent[1])) if recent else 7
-        if not 1 <= days <= 30:
-            raise AgentError("INVALID_ANALYSIS_RANGE")
-        start = end - timedelta(days=days)
+        start = end - timedelta(days=7)
     comments = bool(re.search("评论|留言|热评", message))
     bullets = "弹幕" in message
     sources = ["COMMENT", "DANMAKU"] if comments == bullets else ["COMMENT"] if comments else ["DANMAKU"]
@@ -313,6 +291,11 @@ def finish_video(job, before):
 
 
 async def _observe(svc, task, job, start=None, end=None):
+    if job.get("video_interval"):
+        frozen = tuple(job["video_interval"])
+        if start is not None and (start, end) != frozen:
+            raise AgentError("INVALID_EVIDENCE")
+        start, end = frozen
     if job.get("video_reserved"):
         raise AgentError("OPERATION_RESULT_UNKNOWN")
     if saved := job.get("video"):
@@ -397,7 +380,7 @@ async def _analyze(svc, task, job, message, materials):
     if job.get("video_reserved") or job.get("pending_call"):
         raise AgentError("OPERATION_RESULT_UNKNOWN")
     if (
-        re.search(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)", message)
+        _VISION.search(message)
         and not job.get("feedback_only")
         and "video" not in job
         and "video_fallback_reason" not in job
@@ -688,6 +671,30 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
             if selected:
                 job["request"]["sources"] = selected
             job["require_visual"] = require_visual(svc, message) and not literal and not job["feedback_only"]
+            if not literal and not selected and (job["require_visual"] or _VISION.search(message)):
+                from ..video.playback import InvalidRange, bounds
+
+                correcting = task.reply_to and task.previous.get("feedbackRangePending")
+                playback = task.message if correcting else message
+                try:
+                    clean = _QUOTED.sub("", playback)
+                    interval = bounds(clean, feedback=True)
+                    if not interval and re.search(r"当前播放|当前片段|(?:当前|刚才|这段)(?:的)?画面", clean):
+                        anchor = task.context.get("playbackMs")
+                        if task.context.get("videoId") != video_id or not anchor:
+                            raise InvalidRange
+                        interval = max(0, anchor - 30_000), anchor
+                    if correcting and not interval:
+                        raise InvalidRange
+                    if interval:
+                        # The posting dates and the visual clip are independent constraints.
+                        job["video_interval"] = list(interval)
+                except InvalidRange:
+                    return Outcome(
+                        clarification="请指定一个完整的画面区间，例如00:02到00:06，最长120秒。",
+                        route="CLARIFY",
+                        meta={"feedbackPending": True, "feedbackRangePending": True, "videoId": video_id},
+                    )
         await persist(svc.store, p.owner, job)
     elif meter := usage.get():
         # Reauthorization starts a fresh worker. Preserve already incurred charges in the final trace.

@@ -4,8 +4,9 @@ import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from . import history, interaction, query
-from .business import SHANGHAI, valid_id
+from . import history, interaction, query, windows
+from .business import valid_id
+from .contracts import AgentError
 from .feedback import workflow as audience
 from .video import chat
 
@@ -69,7 +70,15 @@ async def freeze(svc, t, target):
     if target == "query":
         if "弹幕" not in message or query._recall(message) or "《" in message:
             return None
-        stripped = query._VIDEO.sub("", message)
+        stripped = windows.normalize(query._VIDEO.sub("", message), t.today)
+        if not re.search("对比|比较|分别", stripped):
+            try:
+                span = query.overview_window(t, stripped)
+            except AgentError:
+                return None
+            if span:
+                cond.update(start=span[0].isoformat(), end=span[1].isoformat())
+                return Plan("overview", "danmaku-analysis", {"query_danmaku"}, cond, vid)
         dates = query._DATE.findall(stripped)
         remaining = query._DATE.sub("", stripped)
         if len(dates) == 2:
@@ -77,7 +86,7 @@ async def freeze(svc, t, target):
         if query._OTHER_TIME.search(remaining):
             return None
         if not dates and t.requested_at:
-            end = t.requested_at.astimezone(SHANGHAI).replace(microsecond=0, tzinfo=None)
+            end = windows.anchor(t)
             cond.update(start=(end - timedelta(days=7)).isoformat(), end=end.isoformat())
             return Plan("overview", "danmaku-analysis", {"query_danmaku"}, cond, vid)
         days = [query._day(raw, t.today) for raw in dates]
@@ -97,9 +106,13 @@ async def freeze(svc, t, target):
             sources[0] if len(sources) == 1 else None, "audience-report"
         )
         report = bool(audience._REPORT.search(message))
-        vision = bool(re.search(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)", message))
-        if vision and (not report or re.search(r"秒|分钟|\d:\d|当前|这段", message)):
-            return None
+        vision = bool(audience._VISION.search(message))
+        if vision:
+            try:
+                if not report or chat.bounds(message, feedback=True) or chat.CURRENT.search(message):
+                    return None
+            except chat.InvalidRange:
+                return None
         cond.update(request=request, report=report, vision=vision)
         tools = {"analyze_feedback"}
         if "COMMENT" in sources:
@@ -117,14 +130,13 @@ async def freeze(svc, t, target):
     speech = target == "video" and bool(re.search(r"转写|读字幕|语音识别|逐字稿|对话字幕", message))
     if chat.SCREEN.search(message):
         return None
-    bounded = list(chat.INTERVAL.finditer(message))
-    if bounded:
-        start, end = map(chat.ms, bounded[0].groups())
-        if len(bounded) != 1 or not 0 <= start < end <= start + (300000 if speech else 120000):
-            return None
-        cond.update(start_ms=start, end_ms=end)
-    elif re.search(r"[0-9一二三四五六七八九十百半]+\s*(?:秒|分钟)|\d:\d", message):
+    try:
+        bounded = chat.bounds(message, transcript=speech)
+    except chat.InvalidRange:
         return None
+    if bounded:
+        start, end = bounded
+        cond.update(start_ms=start, end_ms=end)
     elif chat.CURRENT.search(message):
         end = t.context.get("playbackMs")
         if not end or page != vid:

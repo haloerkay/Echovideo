@@ -1,5 +1,6 @@
 """Observable memory API. Reads are version-checked, scoped and opt-in."""
 
+import html
 import os
 import re
 from datetime import UTC, datetime
@@ -10,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .business import java_length, valid_id
-from .contracts import AgentError
+from .contracts import AgentError, Outcome
 from .ledger import fingerprint, stamp
 
 
@@ -194,7 +195,10 @@ async def page(
         raise AgentError("INVALID_REQUEST") from None
     if scope["type"] == "VIDEO":
         await authorize(svc, p, scope)
-    terms = query.casefold().split()
+    terms = set(query.casefold().split())
+    # A contiguous Han pair also matches a longer query, without exposing
+    # unrelated one-character hits or treating SQL wildcards specially.
+    terms.update(re.findall(r"(?=([一-鿿]{2}))", query))
     entries = [
         entry
         for entry in (await svc.store.scan(p.owner, "memory")).values()
@@ -331,7 +335,10 @@ async def used(request: Request, runId: UUID):
             if entry and entry["version"] == ref["version"] and visible(entry) and conf["mode"] != "OFF":
                 item.update(available=True, content=entry["content"])
             items.append(item)
+        job = await tx.get(p.owner, "memory_jobs", str(runId))
     response = {"items": items}
+    if job:
+        response["jobs"] = [job_view(job)]
     if refs and "snapshotSequence" in refs[0]:
         response["snapshotSequence"] = refs[0]["snapshotSequence"]
     elif "memorySequence" in row:
@@ -339,12 +346,23 @@ async def used(request: Request, runId: UUID):
     return response
 
 
+def job_view(job):
+    # Keep the v2 fields for Python clients and expose the names used by Vue.
+    return {
+        **job,
+        "job_id": job["id"],
+        "run_id": job["runId"],
+        "job_type": "EXTRACT",
+        "state": "DEAD" if job["status"] == "FAILED" else job["status"],
+    }
+
+
 @router.get("/runs/{runId}/memory-jobs")
 async def jobs(request: Request, runId: UUID):
     svc, p = await actor(request)
     await svc.owned(p, runId)
     job = await svc.store.get(p.owner, "memory_jobs", str(runId))
-    return [job] if job else []
+    return [job_view(job)] if job else []
 
 
 @router.post("/runs/{runId}/memory-jobs/{jobId}/retry")
@@ -361,31 +379,167 @@ async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
         if seen := await tx.get(p.owner, "memory_retry", key):
             if seen["hash"] != key_hash:
                 raise AgentError("IDEMPOTENCY_CONFLICT", 409)
-            return seen["result"]
+            return job_view(seen["result"])
         if job["status"] != "FAILED" or job != await tx.get(p.owner, "memory_jobs", str(runId)):
             raise AgentError("INVALID_OPERATION_STATE")
         result = await extract(tx, p, str(runId), job["epoch"], job["eraseEpoch"], job)
         if not result:
             raise AgentError("INVALID_OPERATION_STATE")
         await tx.put(p.owner, "memory_retry", key, {"hash": key_hash, "result": result})
-        return result
+        return job_view(result)
+
+
+# Only complete, unquoted requests can take the private DIRECT path.
+_OVERVIEW = re.compile(
+    r"(?:请)?(?:你(?:还)?(?:了解我吗|对我了解多少|知道我是谁吗|记得我吗|记得我(?:的)?(?:什么|哪些)(?:信息|事情|偏好|目标)?|记住了我(?:的)?(?:什么|哪些)(?:信息|偏好|目标)?)"
+    r"|我的信息你知道多少|我是谁|(?:查看|看看|显示|列出)(?:一下)?我的(?:个人)?(?:记忆|信息|偏好|目标)|我的(?:偏好|目标)是什么)"
+)
+_MANAGE = re.compile(
+    r"(?:请|帮我)?(?:删除|清空|修改|忘记|忘掉|更改)(?:我(?:的)?)?(?:全部|所有|关于我的)?(?:个人)?(?:记忆|学校|名字|目标|偏好|姓名|个人信息)"
+)
+_CONTINUE = re.compile(r"继续(?:查看)?|下一页|查看更多")
+_SAVE = re.compile(r"(?:请|帮我)?记住[，,：: ]*(.*)", re.S)
+_LABELS = {"偏好": "PREFERENCE", "个人事实": "PROFILE", "目标": "GOAL"}
+_PAGE_SIZE = 3
+_PAGE_LIMIT = 4096
+
+
+def candidate(message, explicit):
+    if not explicit:
+        # Ordinary chat can only yield a tightly bounded, self-declared style
+        # preference. Never infer identity from context, quotes or the assistant.
+        if re.fullmatch(
+            r"我(?:的回答偏好是|喜欢(?:你)?(?:以后)?用)(?:简短|简洁|详细|分点|中文|英文|短句|表格|举例)(?:的方式)?(?:回答|解释)?[。！!]?",
+            message,
+        ):
+            return "PREFERENCE", message
+        return
+    match = _SAVE.fullmatch(message)
+    if not match:
+        return
+    fact = match[1].strip()
+    if re.search(r"顺便|然后帮|另外帮|[，,。；;]\s*(?:请|帮我|查询|分析|生成)|[\r\n]", fact):
+        return
+    if labeled := re.fullmatch(r"(?:我的)?(偏好|个人事实|目标)[：: ]+(.+)", fact):
+        return _LABELS[labeled[1]], labeled[2]
+    if re.fullmatch(r"我(?:喜欢|更喜欢|偏好|希望你).+", fact):
+        return "PREFERENCE", fact
+    if re.fullmatch(r"我(?:的(?:长期)?目标是|计划).+", fact):
+        return "GOAL", fact
+    if re.fullmatch(r"我(?:叫|来自|在|就读于|是|住在|的名字是|的学校是).+", fact):
+        return "PROFILE", fact
+
+
+def _literal(text):
+    # The management panel renders plain text. Answers pass through Markdown.
+    text = html.escape(" ".join(text.split()), quote=False)
+    return re.sub(r"([\\\[\]()!`*_~|#$])", r"\\\1", text)
+
+
+async def direct(svc, task):
+    message = task.message.strip()
+    q = message.rstrip("。？！!? ")
+    if _MANAGE.fullmatch(q):
+        return Outcome("请在「记忆」管理页核对后修改或删除条目，本轮未更改记忆。", route="DIRECT")
+    previous = task.previous
+    cursor = (
+        previous.get("memoryPage")
+        if previous.get("status") == "SUCCEEDED" and _CONTINUE.fullmatch(q)
+        else None
+    )
+    save = _SAVE.fullmatch(message)
+    if not (save or cursor or _OVERVIEW.fullmatch(q)):
+        return
+    owner = task.principal.owner
+    async with svc.store.transaction() as tx:
+        conf = await settings(tx, owner)
+        if conf["mode"] == "OFF":
+            return Outcome("个人记忆已关闭，本轮不会使用或保存记忆。", route="DIRECT")
+        row = await tx.get(owner, "runs", task.run_id)
+        if not row or row["snapshot"]["sessionId"] != task.session_id:
+            raise AgentError("RUN_NOT_FOUND", 404)
+        epochs = [conf["consentEpoch"], conf["eraseEpoch"]]
+        if row.get("memoryEpochs") != epochs:
+            return Outcome("记忆设置或内容已变化，请重新发起请求。", route="DIRECT")
+        if save:
+            if conf["mode"] != "ON":
+                return Outcome("当前为只读模式，本轮未保存记忆。", route="DIRECT")
+            if not candidate(message, True):
+                return Outcome(
+                    "请单独说明需要保存的内容，例如「请记住我的偏好：回答时先给例子」。本轮未保存。",
+                    route="DIRECT",
+                )
+            return Outcome(
+                "已受理保存请求，请在本轮记忆整理中查看结果。", route="DIRECT", meta={"extract": epochs}
+            )
+        snapshot = row["memorySequence"]
+        if snapshot != conf["sequence"]:
+            return Outcome("记忆已发生变化，请重新发送「查看我的记忆」。", route="DIRECT")
+        kind = "PREFERENCE" if "偏好" in q else "GOAL" if "目标" in q else None
+        before, prefix = snapshot + 1, ""
+        if cursor:
+            if row["previous"] != previous["runId"]:
+                raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+            kind = cursor["kind"]
+            if cursor["sequence"] == snapshot and cursor["epochs"] == epochs:
+                before = cursor["before"]
+            else:
+                prefix = "记忆已发生变化，已从第一页重新开始。\n"
+        entries = sorted(
+            (
+                item
+                for item in (await tx.scan(owner, "memory")).values()
+                if item["sequence"] < before
+                and visible(item)
+                and item["content"]["scope"] == {"type": "USER", "key": "self"}
+                and (not kind or item["content"]["kind"] == kind)
+            ),
+            key=lambda item: -item["sequence"],
+        )
+        if not entries:
+            return Outcome(prefix + "当前没有符合条件的个人记忆。", route="DIRECT")
+        text = prefix + "你保存过以下个人记忆：\n"
+        refs = []
+        meta = {"memoryRefs": refs}
+        for entry in entries:
+            line = "- " + _literal(entry["content"]["text"]) + "\n"
+            if len(refs) == _PAGE_SIZE or len((text + line).encode()) > _PAGE_LIMIT - 100:
+                if not refs:
+                    return Outcome("该条记忆较长，请在「记忆」管理页查看原文。", route="DIRECT")
+                meta["memoryPage"] = dict(sequence=snapshot, epochs=epochs, before=before, kind=kind)
+                text += "\n还有更多条目，回复「继续查看」可翻页。"
+                break
+            text += line
+            before = entry["sequence"]
+            refs.append(
+                dict(
+                    id=entry["id"],
+                    version=entry["version"],
+                    initial=True,
+                    consentEpoch=epochs[0],
+                    snapshotSequence=snapshot,
+                    overview=True,
+                )
+            )
+        return Outcome(text.strip(), route="DIRECT", meta=meta)
 
 
 async def extract(tx, p, rid, epoch, erase, prior=None):
-    """Only explicit opt-in preference messages. Commit the job and its result atomically."""
+    """Commit a local user-sourced fact and its job in the answer transaction."""
     row = await tx.get(p.owner, "runs", rid)
     if not row or row["snapshot"]["status"] != "SUCCEEDED":
         return
+    explicit = bool(row["meta"].get("extract"))
+    fact = candidate(row["request"]["message"], explicit)
+    if not fact:
+        return
     conf = await settings(tx, p.owner)
     if (
-        not conf["autoExtract"]
+        (not explicit and (not conf["autoExtract"] or not row.get("allowAutoMemory")))
         or conf["mode"] != "ON"
         or epoch != conf["consentEpoch"]
         or erase != conf["eraseEpoch"]
     ):
-        return
-    text = re.fullmatch(r"请?记住我的偏好[：: ]+(.+)", row["request"]["message"])
-    if not text:
         return
     old = await tx.get(p.owner, "memory_jobs", rid)
     if old != prior:
@@ -393,27 +547,24 @@ async def extract(tx, p, rid, epoch, erase, prior=None):
     job = prior or dict(id=str(uuid4()), runId=rid, epoch=epoch, eraseEpoch=erase, attempts=0)
     job["attempts"] += 1
     try:
-        value = Content(scope=Scope(type="USER", key="self"), kind="PREFERENCE", text=text[1])
+        value = Content(scope=Scope(type="USER", key="self"), kind=fact[0], text=fact[1])
     except ValueError:
         job.update(status="FAILED", errorCode="INVALID_REQUEST")
     else:
-        conf["sequence"] += 1
-        mid = str(uuid4())
-        await tx.put(
-            p.owner,
-            "memory",
-            mid,
-            dict(
-                id=mid,
-                sequence=conf["sequence"],
-                version=1,
-                content=value.model_dump(mode="json"),
-                createdAt=stamp(),
-            ),
-        )
-        await tx.put(p.owner, "prefs", "memory", conf)
+        content = value.model_dump(mode="json")
+        duplicate = any(item["content"] == content for item in (await tx.scan(p.owner, "memory")).values())
+        if not duplicate:
+            conf["sequence"] += 1
+            mid = str(uuid4())
+            await tx.put(
+                p.owner,
+                "memory",
+                mid,
+                dict(id=mid, sequence=conf["sequence"], version=1, content=content, createdAt=stamp()),
+            )
+            await tx.put(p.owner, "prefs", "memory", conf)
         job.pop("errorCode", None)
-        job.update(status="SUCCEEDED")
+        job.update(status="SUCCEEDED", decision_counts={"NOOP_DUPLICATE" if duplicate else "ADD": 1})
     await tx.put(p.owner, "memory_jobs", rid, job)
     return job
 
@@ -425,6 +576,7 @@ async def validate_refs(tx, owner, refs):
         if (
             conf["mode"] == "OFF"
             or conf["consentEpoch"] != ref["consentEpoch"]
+            or (ref.get("overview") and conf["sequence"] != ref["snapshotSequence"])
             or not item
             or item["version"] != ref["version"]
             or not visible(item)
@@ -449,6 +601,8 @@ async def for_chat(svc, task):
         conf = await settings(tx, p.owner)
         run = await tx.get(p.owner, "runs", task.run_id)
         if not run or conf["mode"] == "OFF":
+            return [], []
+        if "memoryEpochs" in run and run["memoryEpochs"] != [conf["consentEpoch"], conf["eraseEpoch"]]:
             return [], []
         snapshot = run.get("memorySequence", 0)
         topics = (

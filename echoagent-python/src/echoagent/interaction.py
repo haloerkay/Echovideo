@@ -144,13 +144,15 @@ async def _propose(svc, message: str, kind: str, facts: dict, feedback: dict | N
 
 async def execute(svc, task: Task) -> Outcome:
     from .video import analyze
-    from .video.chat import INTERVAL, ms
+    from .video.playback import CURRENT, InvalidRange, bounds
 
     p, message = task.principal, task.message
+    correction = None
     if task.reply_to and task.previous.get("draftPending"):
-        if valid_id(message.strip()):
+        correction = task.previous.get("draftRangePending")
+        if not correction and valid_id(message.strip()):
             message = "视频" + message.strip()
-        message = task.previous["message"] + " " + message
+        message = (correction or task.previous["message"]) + " " + message
     kinds = re.findall("评论|弹幕", message)
     targets = explicit_ids(message)
     page = task.context.get("videoId")
@@ -159,11 +161,24 @@ async def execute(svc, task: Task) -> Outcome:
         return clarify("请指定一个视频编号和草稿类型，例如“给视频1001写评论草稿”。", draftPending=True)
     await svc.bridge.require(p, vid)
     kind = _KINDS[kinds[-1]]
-    start = end = None
-    if bounded := INTERVAL.search(message):
-        start, end = map(ms, bounded.groups())
-    elif re.search(r"[0-9]+\s*秒|\d:\d", message):
-        return clarify("请提供起止时间，避免扩大取证范围。", draftPending=True)
+    try:
+        interval = bounds(message)
+        if not interval and CURRENT.search(message):
+            end = task.context.get("playbackMs")
+            if not end or page != vid:
+                raise InvalidRange
+            interval = max(0, end - 30_000), end
+        if correction and not interval:
+            raise InvalidRange
+    except InvalidRange:
+        source = "结合反馈" if re.search(r"反馈|吐槽|意见", message) else ""
+        return clarify(
+            "请提供一个完整的起止区间，例如第2秒到第6秒。",
+            videoId=vid,
+            draftPending=True,
+            draftRangePending=f"{source}为视频{vid}生成{kinds[-1]}草稿",
+        )
+    start, end = interval or (None, None)
     facts = await analyze(svc, p, vid, start, end, source_version=task.context.get("sourceVersion"))
     if facts.get("videoId") != int(vid):
         raise AgentError("INVALID_EVIDENCE")

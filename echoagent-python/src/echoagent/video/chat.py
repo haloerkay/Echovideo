@@ -1,26 +1,31 @@
 """Freeze the video and playback boundary before invoking the media adapter."""
 
 import re
-from decimal import Decimal
 from html import escape
 from uuid import uuid4
 
 from ..contracts import Outcome, Task
 from .analysis import analyze, analyze_current
 from .bridge import changed, check, now, video, video_id, window
+from .playback import CURRENT, InvalidRange, bounds
 from .transcripts import Query, read
 
-TIME = r"([0-9]{1,4}(?::[0-5]?[0-9]){0,2}(?:\.[0-9]{1,3})?)"
-INTERVAL = re.compile(r"第?" + TIME + r"\s*(?:秒|s)?\s*(?:至|到|–|—|-|~|～)\s*第?" + TIME + r"\s*(?:秒|s)?")
-CURRENT = re.compile(r"刚才|刚刚|此时|这一段|这段|这个片段|当前片段|播放到|这一刻|现在|当前画面")
 SCREEN = re.compile(r"读屏|屏幕.*(?:文字|显示|写|字样)|画面.*(?:文字|写着|字幕)|可见文字")
 
 
 def matches(message):
     if re.search(r"播放量|点赞|收藏|评论|弹幕|指标|我(?:的|发布)|反馈|数据报告|观看量", message):
         return False
+    if not re.search(r"视频|播放|片段|这段|这里|画面|剧情|对白|第.{0,5}[秒分]", message) and re.search(
+        r"什么是|是什么意思|科普|区别|如何|比较|差异|有什么不同", message
+    ):
+        return False
     return bool(
         SCREEN.search(message)
+        or re.search(
+            "解释(?:一下)?这里|当前播放|当前片段|剧情|对白|(?:分析|看看|描述|概括|复盘).{0,10}(?:镜头|片段)",
+            message,
+        )
         or re.search(
             r"视频.*(?:概览|内容|讲|发生|动作|画面|报告|分析|概括|总结|说了|字幕|转写|对白|声音|说的|片段|讲的)|"
             r"(?:概括|看|总结|概述|介绍|分析|解读|讲讲|看看).{0,10}视频|画面|转写|台词|读字幕|"
@@ -28,13 +33,6 @@ def matches(message):
             message,
         )
     )
-
-
-def ms(value):
-    amount = Decimal(0)
-    for number in value.split(":"):
-        amount = amount * 60 + Decimal(number)
-    return int(amount * 1000)
 
 
 def time_label(value):
@@ -53,6 +51,7 @@ def report(facts, eid):
         if facts["transcript"]
         else "<p>未获得可靠音频转写。</p>"
     )
+    coverage = "含整段音频转写，不代表逐句时刻。" if facts["transcript"] else "未获得音频转写。"
     return (
         f'<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" '
         f'content="width=device-width, initial-scale=1"><title>视频内容报告</title>'
@@ -60,9 +59,9 @@ def report(facts, eid):
         "font:16px/1.75 system-ui,sans-serif;overflow-wrap:anywhere}h2{font-size:1.15rem}"
         "li{padding:.5rem 0;border-bottom:1px solid #d6e4de}details{color:#48615c}</style>"
         f"<main><h1>视频内容报告</h1><p>{escape(facts['summary'])}</p><h2>采样画面</h2>"
-        f"<p>{period(facts)} 共 {len(facts['sampledAtMs'])} 帧。采样可能遗漏短暂事件，不能确认连续动作或因果。</p>"
+        f"<p>播放范围 {period(facts)}，共 {len(facts['sampledAtMs'])} 帧。{coverage}采样可能遗漏短暂事件，不能确认连续动作或因果。</p>"
         f"<ul>{rows}</ul>{audio}<details><summary>视频证据引用</summary>{escape(eid)} · "
-        f"{escape(facts['sourceVersion'])}</details></main></html>"
+        f"{escape(facts['sourceVersion'])}</details><p>本报告只分析视频内容，未读取评论和弹幕。</p></main></html>"
     )
 
 
@@ -107,10 +106,13 @@ async def transcript_answer(v, p, vid, q, meta):
 async def execute(svc, task: Task):
     message = task.message
     ctx = task.context
+    correcting = None
     if task.reply_to and task.previous.get("videoPending"):
-        if re.fullmatch(r"[1-9][0-9]{0,18}", message):
+        correcting = task.previous.get("videoRangePending")
+        if not correcting and re.fullmatch(r"[1-9][0-9]{0,18}", message):
             message = "视频" + message
-        message = message + " " + task.previous["message"]
+        if not correcting:
+            message = message + " " + task.previous["message"]
         ctx = ctx or task.previous.get("context", {})
     v = video(svc)
     explicit = re.findall(
@@ -125,7 +127,7 @@ async def execute(svc, task: Task):
         meta["videoPending"] = True
         return Outcome(clarification=prompt, meta=meta, tools=["ask_clarification"])
 
-    if len(set(explicit)) > 1:
+    if len(set(explicit)) > 1 or (correcting and task.previous.get("videoId") != vid):
         return clarify("请指定一条需要分析的视频。")
     if not vid:
         return clarify("请打开目标视频，或提供视频编号。")
@@ -135,17 +137,21 @@ async def execute(svc, task: Task):
     screen = bool(SCREEN.search(message))
     report_required = "报告" in message
     speech = bool(re.search(r"转写|读字幕|语音识别|逐字稿|对话字幕", message)) and not screen
-    bounded = INTERVAL.search(message)
+    if correcting:
+        screen, report_required, speech = (correcting[key] for key in ("screen", "report", "speech"))
+    try:
+        bounded = bounds(message, transcript=speech)
+        if correcting and not bounded and not CURRENT.search(message):
+            raise InvalidRange
+    except InvalidRange:
+        meta["videoRangePending"] = {"screen": screen, "report": report_required, "speech": speech}
+        return clarify(
+            "请提供一个完整播放区间，例如第2秒到第6秒或00:02至00:06。视频分析限120秒，转写检索限300秒。"
+        )
     start = end = None
     if bounded:
-        if INTERVAL.search(message, bounded.end()):
-            return clarify("请一次提供一个起止区间，避免拼接不同片段。")
-        start, end = map(ms, bounded.groups())
-        if not 0 <= start < end <= start + (300000 if speech else 120000):
-            return clarify("请提供有效的起止时间。视频分析限 120 秒，转写检索限 300 秒。")
+        start, end = bounded
         meta["windowSource"] = "explicit_range"
-    elif re.search(r"[0-9一二三四五六七八九十百半]+\s*(?:秒|分钟)|\d:\d", message):
-        return clarify("请明确希望查看的起止时间，避免扩大范围。")
     elif CURRENT.search(message) or screen:
         end = ctx.get("playbackMs")
         if ctx.get("videoId") != vid or not end:

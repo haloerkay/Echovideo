@@ -6,7 +6,7 @@
 
 从一句「昨天有多少条弹幕？」开始，沿着观众的原话找到值得修改的片段，写好回复，再决定是否发送。
 
-[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[验证结果](docs/ROUND4.md)　·　[开发指南](docs/START.md)
+[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[验证结果](docs/ROUND5.md)　·　[开发指南](docs/START.md)
 
 </div>
 
@@ -48,6 +48,9 @@ python3 scripts/run_site.py assistant
 | 试着问助手 | 可以核对什么 |
 | --- | --- |
 | 查询视频1001昨天的弹幕数 → 那前天呢？ | 是否沿用同一视频，是否按上海时间切换了业务日 |
+| 查询视频1001过去7天的弹幕数 | 对照完整自然日的起止边界、总条数和参与人数 |
+| 分析视频1001第0分02秒到第0分06秒的画面 | 核对播放区间、采样点和区间转写 |
+| 请记住我的偏好：先举例 → 你记得我的什么偏好？ | 查看本次保存作业与回答引用的记忆 |
 | 给视频1001做一份观众反馈报告 | 报告中的主题、留言样本与时间分布，哪些结论有原文支撑 |
 | 给视频1001生成评论草稿 | 逐条预览、修改和勾选，只有明确确认的内容才会进入发送流程 |
 
@@ -69,7 +72,7 @@ python3 scripts/run_site.py assistant
 
 ### Trace Studio
 
-从助手回复进入运行记录，沿时间线查看任务分支、工具调用和交付结果。下图来自静态预览的示例追踪。用它对照连续两次查数，能看出助手何时复用已有结果，何时需要重新查询。
+展开助手回复下方的「查看过程」，点击「查看运行追踪」即可沿时间线查看工具调用和交付结果。详见[本次查询的实测页面](docs/ROUND5.md#在页面复核)。下图来自静态预览的示例追踪。用它对照连续两次查数，能看出助手何时复用已有结果，何时需要重新查询。
 
 [![Trace Studio 任务执行图与调用详情](EchoVideo/images/readme/trace.png)](docs/START.md)
 
@@ -106,9 +109,9 @@ flowchart TB
 | 了解助手编排 | [Python 服务与开关](echoagent-python/) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
 | 追踪一份报告 | [视频分析与笔记](echoagent-python/src/echoagent/video/README.md) · [反馈分析与恢复](echoagent-python/src/echoagent/feedback/README.md) |
 | 对照两种实现 | [Java Agent](EchoVideo/agent/) · [Java 版指南](EchoVideo/README.md) · [迁移设计](docs/echoagent-python/README.md) |
-| 复核行为与差异 | [离线评测](docs/EVALUATION.md) · [第四轮验收](docs/ROUND4.md) · [灰度与回退](docs/ROLLOUT.md) |
+| 复核行为与差异 | [离线评测](docs/EVALUATION.md) · [第五轮验收](docs/ROUND5.md) · [功能差距](docs/PARITY.md) · [灰度与回退](docs/ROLLOUT.md) |
 
-Python 版已对齐 49 条公开路由的方法与路径。两种实现对相对日期、默认统计区间和缺少画面时的处理仍有差别。详见[实测对照与未验证项](docs/ROUND4.md)。
+Python 版已对齐 49 条公开路由的方法与路径。两种实现对相对日期、默认统计区间和缺少画面时的处理仍有差别。详见[实测对照与未验证项](docs/ROUND5.md)。
 
 ## 来源与授权
 

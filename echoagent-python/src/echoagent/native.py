@@ -232,7 +232,10 @@ class Session:
                 return ReadFailure(exc.code)
             raise
         if event:
-            await event(self.task, name, "success", call_id)
+            if name == "read_skill":
+                await event(self.task, name, "success", call_id, skill=args["name"])
+            else:
+                await event(self.task, name, "success", call_id)
         return result
 
     async def execute(self, batch):
@@ -291,7 +294,7 @@ class Session:
                 meta["pendingDates"] = self.scope["dates"]
                 meta["pendingCompare"] = len(self.scope["dates"]) == 2
             if self.plan.kind == "overview":
-                meta["pendingOverview"] = self.scope["end"]
+                meta["pendingRange"] = [self.scope["start"], self.scope["end"]]
             return Outcome(clarification=args["question"], route="CLARIFY", meta=meta)
         if name == "read_skill":
             result = catalog.read_skill(args, self.active, self.plan.tools)
@@ -320,7 +323,9 @@ class Session:
             fact = result.evidence[0]
             return {"evidence_id": fact["id"], **fact["data"]}
         if name == "query_danmaku":
-            return await query._overview(svc.bridge, t, self.vid)
+            # Preflight matched this exact admitted scope. Never resolve a relative date again here.
+            span = tuple(datetime.fromisoformat(self.scope[k]) for k in ("start", "end"))
+            return await query._overview(svc.bridge, t, self.vid, span)
         if name == "read_history":
             data = await history.read_history(svc, t, **args, grants=self.grants)
             if not data["messages"]:

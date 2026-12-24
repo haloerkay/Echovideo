@@ -8,12 +8,84 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+from .catalog import SKILLS, TOOLS
+from .contracts import AgentError
 from .ledger import ACTIVE
+from .trace_metrics import model_attributes, usage_summary
 
 
 def ns(iso):
     dt = datetime.fromisoformat(iso)
     return int(dt.timestamp()) * 10**9 + dt.microsecond * 1000
+
+
+def _encode(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _envelope(value):
+    return _encode(
+        {
+            "schemaVersion": "1.0",
+            "kind": "METADATA_ONLY",
+            "state": "COMPLETE",
+            "requiresSourceGuard": False,
+            "redacted": False,
+            "originalBytes": len(_encode(value)),
+            "value": value,
+        }
+    )
+
+
+def _metadata(span):
+    """Expose a bounded execution receipt. Never serialize a request, message, tool payload or exception."""
+    attrs = span["attributes"]
+    result = {"capture": "METADATA_ONLY", "status": attrs["node.status"]}
+    for key in (
+        "model.name",
+        "model.usage_state",
+        "model.input_tokens",
+        "model.output_tokens",
+        "model.total_tokens",
+        "model.response_ms",
+        "model.first_token_ms",
+        "model.decision",
+        "tool.name",
+        "tool.success",
+        "skill.name",
+        "timing.kind",
+        "faq.id",
+    ):
+        if attrs.get(key) is not None:
+            result[key] = attrs[key]
+    return _envelope(result)
+
+
+def _link(span, body):
+    digest = hashlib.sha256(body).hexdigest()
+    span["payload"] = dict(direction="output", bytes=len(body), sha=digest)
+    span["attributes"].update(
+        {
+            "detail.output_ref": f"{span['spanId']}/output/{len(body)}/{digest}",
+            "detail.output_state": "COMPLETE",
+            "detail.output_kind": "METADATA_ONLY",
+        }
+    )
+
+
+def detail(row, span_id, direction, size, digest):
+    spans, root_body = render(row)
+    for span in spans:
+        if span["spanId"] == span_id and span.get("payload") == dict(
+            direction=direction, bytes=size, sha=digest
+        ):
+            return root_body if span is spans[0] else _metadata(span)
+    # The v4 root receipt used the same public metadata without an envelope.
+    if span_id == spans[0]["spanId"] and direction == "output":
+        legacy = _encode(json.loads(root_body)["value"])
+        if size == len(legacy) and digest == hashlib.sha256(legacy).hexdigest():
+            return legacy
+    raise AgentError("TRACE_NOT_FOUND", 404)
 
 
 def render(row):
@@ -28,13 +100,14 @@ def render(row):
             "run.turn_seq": s["turnSeq"],
             "run.status": s["status"],
             "task.id": rid,
+            "task.scope": "REQUEST",
             "turn.id": rid,
         }
         return dict(
             schemaVersion="1.1",
             eventId=str(uuid5(NAMESPACE_URL, tid + sid)),
             serviceName="echoagent-python",
-            serviceVersion="0.4.0",
+            serviceVersion="0.5.0",
             traceId=tid,
             spanId=sid,
             parentSpanId=root if index else "0" * 16,
@@ -47,52 +120,107 @@ def render(row):
             attributes={**base, **attrs},
         )
 
+    live = row.get("liveMeter") or {}
+    calls = max(s["totalModelCalls"], live.get("calls", 0))
+    items = row.get("observations", []) + live.get("observations", [])
+    tools = row.get("toolSpans", [])
+    # Non-native workflows emit only completion receipts, not measured intervals.
+    # Native dispatch emits paired events with call_id and has its own measured span.
+    receipts = [
+        ev
+        for ev in row["events"]
+        if ev["type"] == "PROGRESS"
+        and ev["data"].get("stage") == "tool_completed"
+        and "call_id" not in ev["data"]
+        and ev["data"].get("tool") in TOOLS
+    ]
+    faq = next((ev for ev in row["events"] if ev["type"] == "ANSWER" and s.get("faqId")), None)
+    if 1 + len(items) + len(tools) + len(receipts) + bool(faq) > 2000:
+        raise AgentError("TRACE_TOO_LARGE", 413)
     public = dict(
         status=s["status"],
         chatPairs=row["meta"].get("chatPairs", 0),
         steps=s["steps"],
         tools=row["tools"],
-        modelCalls=s["totalModelCalls"],
-        budgetTokens=row.get("usage", 0),
+        modelCalls=calls,
+        budgetTokens=live.get("tokens", row.get("usage", 0)),
         errorCode=s["errorCode"],
     )
-    body = json.dumps(public, sort_keys=True, separators=(",", ":")).encode()
+    body = _envelope(public)
     status = "UNSET" if s["status"] in ACTIVE else "ERROR" if s["errorCode"] else "OK"
+    start = ns(s["createdAt"])
+    stop = max(ns(row["events"][-1]["at"]), *(obj.get("end", obj["start"]) for obj in items + tools), start)
     attrs = {
         **public,
+        **usage_summary(items, calls),
         "error.code": s["errorCode"],
         "node.status": s["status"],
+        "node.type": "STAGE",
+        "span.type": "agent_start",
         "model.name": row.get("model"),
+        "request.route": s.get("route"),
+        "run.model_calls": max(s.get("modelCalls", 0), live.get("calls", 0)),
+        "run.preparation_calls": s.get("preparationCalls"),
+        "run.background_model_calls": s.get("backgroundModelCalls"),
+        "run.e2e_ms": (stop - start) / 1e6,
     }
-    main = span("agent.run", 0, ns(s["createdAt"]), ns(row["events"][-1]["at"]), attrs, status)
-    main.update(
-        runId=rid,
-        startedAt=s["createdAt"],
-        payload=dict(direction="output", bytes=len(body), sha=hashlib.sha256(body).hexdigest()),
-    )
+    main = span("agent.run", 0, start, stop, attrs, status)
+    main.update(runId=rid, startedAt=s["createdAt"])
+    _link(main, body)
     spans = [main]
-    for i, item in enumerate(row.get("observations", [])[:1999], 1):
+    for i, item in enumerate(items, 1):
+        fields, result = model_attributes(item)
+        spans.append(span("agent.model", i, item["start"], item.get("end", stop), fields, result))
+    for index, tool in enumerate(tools, 1):
+        result = tool.get("result", "UNSET")
         fields = {
-            "model.name": item["model"],
-            "model.dispatched": True,
-            "model.usage_state": item["state"],
-            "model.input_tokens": item.get("prompt_tokens"),
-            "model.output_tokens": item.get("completion_tokens"),
-            "model.total_tokens": item.get("total"),
-            "model.response_ms": (item["end"] - item["start"]) / 1e6,
+            "tool.name": tool["tool"],
+            "tool.call_id": tool.get("call_id"),
+            "span.type": "tool_call",
+            "node.type": "TOOL",
+            "node.status": {"OK": "SUCCEEDED", "ERROR": "FAILED", "UNSET": "RUNNING"}[result],
+            "timing.kind": "MEASURED",
         }
-        spans.append(span("agent.model", i, item["start"], item["end"], fields, item["result"]))
-    for tool in row.get("toolSpans", []):
+        if result != "UNSET":
+            fields["tool.success"] = result == "OK"
+        if tool["tool"] == "read_skill" and tool.get("skill") in SKILLS:
+            fields["skill.name"] = tool["skill"]
+        # Tool IDs must not change as more model calls settle.
         spans.append(
             span(
                 "agent.tool",
-                len(spans),
+                "tool/" + (tool.get("call_id") or f"legacy/{index}"),
                 tool["start"],
-                tool.get("end", tool["start"]),
-                {"tool.name": tool["tool"]},
-                tool.get("result", "UNSET"),
+                tool.get("end", stop),
+                fields,
+                result,
             )
         )
+    for ev in receipts:
+        at = ns(ev["at"])
+        fields = {
+            "span.type": "tool_call",
+            "node.type": "TOOL",
+            "node.status": "SUCCEEDED",
+            "tool.name": ev["data"]["tool"],
+            "tool.success": True,
+            "timing.kind": "COMPLETION_ONLY",
+        }
+        spans.append(span("agent.tool", f"event/{ev['sequence']}", at, at, fields, "OK"))
+    if faq:
+        at = ns(faq["at"])
+        fields = {
+            "span.type": "faq_lookup",
+            "node.type": "STAGE",
+            "node.status": "SUCCEEDED",
+            "faq.id": s["faqId"],
+            "faq.hit": True,
+            "timing.kind": "COMPLETION_ONLY",
+        }
+        spans.append(span("agent.prepare.faq", "faq", at, at, fields, "OK"))
+    for child in spans[1:]:
+        if child["status"] != "UNSET":
+            _link(child, _metadata(child))
     return spans, body
 
 
@@ -107,7 +235,7 @@ def record(span):
         parent_span_id=span["parentSpanId"],
         timestamp=moment.isoformat().replace("+00:00", "Z"),
         task_id=a["task.id"],
-        task_scope=None,
+        task_scope=a.get("task.scope"),
         run_id=a["run.id"],
         turn_id=a["turn.id"],
         turn_seq=a["run.turn_seq"],
@@ -151,7 +279,12 @@ def record(span):
         "execution_result",
     ):
         rec[field] = rec[field + "_ref"] = None
-        rec[field + "_state"] = "NOT_APPLICABLE" if field.startswith("tool_") else "NOT_CAPTURED"
+        if field in {"content", "tool_output"} and (field == "content" or "tool.name" in a):
+            rec[field + "_ref"] = a.get("detail.output_ref")
+            rec[field + "_state"] = a.get("detail.output_state", "NOT_CAPTURED")
+        else:
+            unsupported = field.startswith("tool_") and "tool.name" not in a
+            rec[field + "_state"] = "NOT_APPLICABLE" if unsupported else "NOT_CAPTURED"
     return rec
 
 

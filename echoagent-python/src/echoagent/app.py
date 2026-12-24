@@ -209,10 +209,15 @@ async def metadata(request: Request):
 @router.get("/traces/{traceId}/records")
 async def traces(request: Request, traceId: str):
     svc, p = await actor(request)
+    if not re.fullmatch("[0-9a-f]{32}", traceId):
+        raise AgentError("INVALID_REQUEST")
     index = await svc.store.get(p.owner, "traces", traceId)
     if not index:
         raise AgentError("TRACE_NOT_FOUND", 404)
-    spans, _ = telemetry.render(await svc.record(p, index["id"]))
+    row = await svc.record(p, index["id"])
+    if row["snapshot"]["traceId"] != traceId:
+        raise AgentError("TRACE_NOT_FOUND", 404)
+    spans, _ = telemetry.render(row)
     if request.url.path.endswith("/records"):
         return [telemetry.record(span) for span in spans]
     return spans
@@ -221,10 +226,7 @@ async def traces(request: Request, traceId: str):
 @router.get("/runs/{runId}/trace-payloads/{spanId}/{direction}/{bytes}/{sha}")
 async def details(request: Request, runId: UUID, spanId: str, direction: str, bytes: int, sha: str):
     svc, p = await actor(request)
-    spans, data = telemetry.render(await svc.record(p, runId))
-    obj = spans[0]
-    if spanId != obj["spanId"] or obj["payload"] != dict(bytes=bytes, direction=direction, sha=sha):
-        raise AgentError("TRACE_NOT_FOUND", 404)
+    data = telemetry.detail(await svc.record(p, runId), spanId, direction, bytes, sha)
     return Response(data, media_type="application/json")
 
 
@@ -239,7 +241,7 @@ def build_app(settings=None, transport=None):
         finally:
             await svc.close()
 
-    api = FastAPI(title="EchoVideo Agent", version="0.4.0", lifespan=lifespan)
+    api = FastAPI(title="EchoVideo Agent", version="0.5.0", lifespan=lifespan)
     for routes in (router, business.router, feedback.router, video.router, interaction.router, memory.router):
         api.include_router(routes, prefix="/api/agent")
 

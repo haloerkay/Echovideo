@@ -170,6 +170,13 @@
                 </div>
                 <details v-else-if="turn.events.length" class="execution-details">
                   <summary>查看过程 <span>{{ turn.events.length }} 条记录</span></summary>
+                  <router-link
+                    v-if="!pages && isTerminal(turn.snapshot?.status) && logReply(turn.snapshot).href"
+                    :to="logReply(turn.snapshot).href"
+                    target="_blank"
+                    rel="noopener"
+                    class="text-button"
+                  >查看运行追踪 ↗</router-link>
                 <div v-if="turn.snapshot" class="execution-summary">
                   <span v-if="!isTerminal(turn.snapshot.status)"
                     >已等待 {{ elapsed(turn.waitClock) }}</span

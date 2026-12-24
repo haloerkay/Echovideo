@@ -1,6 +1,5 @@
 """LangGraph controls branching. Authorization and final commit live outside the graph."""
 
-import re
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
@@ -48,21 +47,8 @@ class State(TypedDict, total=False):
 
 async def prepare(state: State, runtime: Runtime[Context]):
     svc, t = runtime.context.svc, runtime.context.task
-    if re.fullmatch(r"请?记住我的偏好[：: ]+(.+)", t.message):
-        conf = await memory.settings(svc.store, t.principal.owner)
-        if conf["autoExtract"] and conf["mode"] == "ON":
-            return {
-                "branch": "direct",
-                "outcome": Outcome(
-                    "已受理偏好请求，保存结果请查看本轮记忆作业。",
-                    route="DIRECT",
-                    meta={"extract": [conf["consentEpoch"], conf["eraseEpoch"]]},
-                ),
-            }
-        return {
-            "branch": "direct",
-            "outcome": Outcome("尚未开启自动记忆，可以通过记忆设置管理偏好。", route="DIRECT"),
-        }
+    if outcome := await memory.direct(svc, t):
+        return {"branch": "direct", "outcome": outcome}
     if exact := dialogue.repeat(t):
         return {"branch": "direct", "outcome": exact}
     resolved = await native_dialog.resolve(svc, t)

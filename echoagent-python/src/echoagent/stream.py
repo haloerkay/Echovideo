@@ -30,7 +30,7 @@ async def bounded_lines(response):
         yield data.decode("utf-8")
 
 
-async def assemble(response, publish=None):
+async def assemble(response, publish=None, *, first_token=None):
     pending = ""
     emitted = 0
     last = None
@@ -61,6 +61,9 @@ async def assemble(response, publish=None):
         delta = item.get("delta") or {}
         if publish and (delta.get("tool_calls") or delta.get("function_call")):
             raise AgentError("INVALID_TOOL_CALL")
+        if first_token and (delta.get("content") or delta.get("reasoning_content")):
+            first_token()
+            first_token = None
         if piece := delta.get("content"):
             if not isinstance(piece, str):
                 raise AgentError("INVALID_MODEL_RESPONSE")
@@ -87,7 +90,11 @@ async def assemble(response, publish=None):
                     raise AgentError("INVALID_TOOL_CALL")
                 call["id"] = fragment["id"]
             for key in ("name", "arguments"):
-                call["function"][key] += (fragment.get("function") or {}).get(key) or ""
+                piece = (fragment.get("function") or {}).get(key) or ""
+                if first_token and piece:
+                    first_token()
+                    first_token = None
+                call["function"][key] += piece
         finish = item.get("finish_reason")
     if not ended or finish not in ("stop", "tool_calls") or bool(calls) != (finish == "tool_calls"):
         raise AgentError("INCOMPLETE_MODEL_RESPONSE")

@@ -3,12 +3,13 @@
 import json
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from time import time_ns
+from time import monotonic_ns, time_ns
 
 import httpx
 
 from .contracts import AgentError
 from .stream import assemble
+from .trace_metrics import response_metrics
 
 MAX_CALLS = 16
 TOKEN_LIMIT = 64000
@@ -61,6 +62,13 @@ class Model:
         count.tokens += cost
         if count.audit:
             await count.audit(count)
+        # The durable reservation can include a database wait. Measure the
+        # transport separately so response time and TTFT share one origin.
+        started = monotonic_ns()
+
+        def first_token():
+            span["first_ms"] = (monotonic_ns() - started) / 1e6
+
         try:
             async with self.client.stream(
                 "POST",
@@ -69,11 +77,13 @@ class Model:
                 timeout=MODEL_TIMEOUT,
                 headers={"Authorization": "Bearer " + self.key},
             ) as response:
+                span["http_status"] = response.status_code
                 response.raise_for_status()
-                if self.stream and response.headers.get("content-type", "").lower().startswith(
-                    "text/event-stream"
-                ):
-                    raw = await assemble(response, count.publish if live else None)
+                span["streaming"] = self.stream and response.headers.get(
+                    "content-type", ""
+                ).lower().startswith("text/event-stream")
+                if span["streaming"]:
+                    raw = await assemble(response, count.publish if live else None, first_token=first_token)
                 else:
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
@@ -81,6 +91,7 @@ class Model:
                         if len(data) > 1024 * 1024:
                             raise AgentError("INVALID_MODEL_RESPONSE")
                     raw = json.loads(data)
+            span["response_ms"] = (monotonic_ns() - started) / 1e6
             if raw["choices"][0].get("finish_reason") not in (None, "stop", "tool_calls"):
                 raise AgentError("INCOMPLETE_MODEL_RESPONSE")
             msg = raw["choices"][0]["message"]
@@ -100,6 +111,7 @@ class Model:
                 raise AgentError("INVALID_TOOL_CALL")
             if self.stream and tools and not msg.get("tool_calls") and isinstance(msg.get("content"), str):
                 count.final_stream = msg["content"].strip()
+            response_metrics(span, msg, raw.get("usage"), tools)
             span["result"] = "OK"
             return msg
         except httpx.TimeoutException:

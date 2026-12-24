@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from time import time_ns
 from uuid import uuid4
 
-from .catalog import BASELINE, TOOLS
+from .catalog import BASELINE, SKILLS, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
 from .task_view import task_view
@@ -228,9 +228,16 @@ class Ledger:
                 operation=None,
                 backgroundModelCalls=0,
             )
+            from .memory import settings as memory_settings
+
+            memory = await memory_settings(tx, o)
             row = dict(
                 snapshot=snap,
-                memorySequence=(await tx.get(o, "prefs", "memory") or {}).get("sequence", 0),
+                memorySequence=memory["sequence"],
+                memoryEpochs=[memory["consentEpoch"], memory["eraseEpoch"]]
+                if memory["mode"] != "OFF"
+                else None,
+                allowAutoMemory=memory["autoExtract"] and memory["mode"] == "ON",
                 request=body,
                 previous=seq["runs"][-1] if prev else None,
                 key=key,
@@ -287,7 +294,7 @@ class Ledger:
 
         await self.update_active(owner, rid, apply)
 
-    async def tool(self, owner, rid, name, phase, call_id=None):
+    async def tool(self, owner, rid, name, phase, call_id=None, *, skill=None):
         if phase == "start":
             call_id = uuid4().hex
         if name not in TOOLS or phase not in ("start", "success", "error"):
@@ -312,6 +319,8 @@ class Ledger:
                 if pending is None:
                     raise AgentError("INVALID_TOOL_CALL")
                 pending.update(end=time_ns(), result="OK" if phase == "success" else "ERROR")
+                if name == "read_skill" and phase == "success" and skill in SKILLS:
+                    pending["skill"] = skill
                 stage = "tool_completed" if phase == "success" else "tool_failed"
             event(row, "PROGRESS", dict(stage=stage, tool=name, call_id=call_id))
 
@@ -442,7 +451,14 @@ class Ledger:
             if consent := out.meta.get("extract"):
                 from .memory import extract
 
-                await extract(tx, p, rid, *consent)
+                if not await extract(tx, p, rid, *consent):
+                    raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+            elif (
+                row.get("allowAutoMemory") and out.meta.get("plainChat") and not row["request"].get("context")
+            ):
+                from .memory import extract
+
+                await extract(tx, p, rid, *row["memoryEpochs"])
 
     async def delete_session(self, o, sid):
         async with self.store.transaction() as tx:

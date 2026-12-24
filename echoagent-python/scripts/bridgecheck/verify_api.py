@@ -3,6 +3,7 @@
 import json
 import subprocess
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -67,6 +68,23 @@ def verify(mysql, variant):
             for field in ("metric", "metricVersion", "date", "timezone", "complete", "source"):
                 assert data[field] == row[field]
         day = metrics[0]["date"]
+        next_day = date.fromisoformat(day) + timedelta(days=1)
+        window = f"{day} 00:00 到 {next_day} 00:00"
+        overview_files = []
+        for vid, total, users in ((1001, 4, 2), (1004, 0, 0)):
+            result, ev, evidence, _ = submit(client, f"统计视频{vid}从{window}的弹幕数", f"range.{vid}")
+            analysis = evidence["analysis"]
+            assert not analysis["demo"]
+            assert analysis["totalMessages"] == total and analysis["uniqueSenders"] == users
+            assert len(analysis["buckets"]) == 12 and sum(x["count"] for x in analysis["buckets"]) == total
+            assert "audience" not in analysis and "samples" not in analysis
+            assert analysis["query"] == {
+                "videoId": vid,
+                "start": f"{day}T00:00:00",
+                "end": f"{next_day}T00:00:00",
+            }
+            if vid == 1001:
+                overview_files += [result, ev]
         prompt = f"给视频1001生成{day}的观众反馈报告"
         url, evidence, fact, events = submit(client, prompt, "report")
         feedback = fact["feedback"]
@@ -74,7 +92,15 @@ def verify(mysql, variant):
         assert (feedback["counts"]["comments"], feedback["counts"]["danmaku"]) == (5, 4)
         [report] = [e["data"]["url"] for e in events if e["type"] == "ARTIFACT_READY"]
         assert report.startswith(url + "/reports/")
-        files = [url, url + "/events", url + "/artifacts", evidence, report, report + "/json"]
+        files = [
+            *overview_files,
+            url,
+            url + "/events",
+            url + "/artifacts",
+            evidence,
+            report,
+            report + "/json",
+        ]
         saved = {path: client.get(path).raise_for_status().content for path in files}
         [artifact] = json.loads(saved[url + "/artifacts"])
         assert artifact["evidenceId"] == fact["id"] and report.endswith("/" + artifact["id"])
@@ -99,7 +125,8 @@ def verify(mysql, variant):
             visibility(mysql, False)
         assert client.get(report + "/json").raise_for_status().content == saved[report + "/json"]
     print(
-        variant, "PASS Agent HTTP / Java JDBC. 3 metrics, 1 report, SSE, restart, isolation, SQL revocation."
+        variant,
+        "PASS Agent HTTP / Java JDBC. 3 metrics, 2 ranges, 1 report, SSE, restart, isolation, SQL revocation.",
     )
 
 

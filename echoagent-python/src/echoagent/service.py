@@ -315,8 +315,8 @@ class Service:
             created,
         )
 
-    async def tool_event(self, task, name, phase, call_id=None):
-        return await self.ledger.tool(task.principal.owner, task.run_id, name, phase, call_id)
+    async def tool_event(self, task, name, phase, call_id=None, *, skill=None):
+        return await self.ledger.tool(task.principal.owner, task.run_id, name, phase, call_id, skill=skill)
 
     async def work(self, p, rid, resume=False):
         async def checkpoint():

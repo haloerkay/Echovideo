@@ -8,6 +8,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 
 /** Loopback transport only. Use the website's actual authorization and data queries. */
@@ -29,15 +30,20 @@ final class ReadHttp {
                             var input = mapper.readValue(exchange.getRequestBody(), AgentBridgeController.Resources.class);
                             json(exchange, mapper, 200, controller.authorize(header, input));
                         }
-                        case "GET /api/internal/agent/metrics" -> {
+                        case "GET /api/internal/agent/metrics", "GET /api/internal/agent/danmaku-analysis" -> {
                             var query = new HashMap<String,String>();
                             for (var part : exchange.getRequestURI().getRawQuery().split("&")) {
                                 var pair = part.split("=", 2);
                                 query.put(pair[0], URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
                             }
-                            var data = controller.query(header, Long.parseLong(query.get("videoId")),
-                                    LocalDate.parse(query.get("date")), query.get("metric"));
-                            json(exchange, mapper, 200, data);
+                            long videoId = Long.parseLong(query.get("videoId"));
+                            if (route.endsWith("/metrics")) {
+                                json(exchange, mapper, 200, controller.query(header, videoId,
+                                        LocalDate.parse(query.get("date")), query.get("metric")));
+                            } else {
+                                json(exchange, mapper, 200, controller.analyze(header, videoId,
+                                        LocalDateTime.parse(query.get("start")), LocalDateTime.parse(query.get("end"))));
+                            }
                         }
                         case "POST /api/internal/agent/feedback-snapshot" -> {
                             var principal = controller.principal(header);

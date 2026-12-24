@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "echovideo-agent"
-version = "0.4.0"
+version = "0.5.0"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.118,<1", "uvicorn>=0.32,<1", "pydantic>=2.10,<3",

@@ -41,6 +41,56 @@ CASES = [
 ]
 
 
+def more_cases():
+    day = datetime.now(SHANGHAI).date() - timedelta(days=2)
+    return [
+        ("recent", "查询视频1001过去7天的弹幕数", None),
+        ("all", "查询视频1001全部留存弹幕", None),
+        ("time-range", f"统计视频1001从{day} 08:00到{day} 18:00的弹幕数", None),
+        ("date-range", f"统计视频1001从{day}到{day + timedelta(days=1)}的弹幕数", None),
+        ("bad-date", "查询视频1001在2025-02-30的弹幕数", None),
+        ("two-days", "比较视频1001昨天和前天的弹幕数", None),
+        ("video-clip", "分析视频1001第2秒到第6秒的画面", None),
+        ("comment-draft", "给视频1001生成评论草稿", None),
+        ("catalog", "查看我发布的视频", None),
+        ("memory", "你记得我什么？", None),
+    ]
+
+
+def summary(evidence):
+    analysis = evidence.get("analysis") or {}
+    if not (q := analysis.get("query")):
+        return None
+    # Only the all-retained end is anchored to two separate admission clocks.
+    start, end = (datetime.fromisoformat(q[k]) for k in ("start", "end"))
+    return {
+        "video": str(q["videoId"]),
+        "total": str(analysis.get("totalMessages")),
+        "users": str(analysis.get("uniqueSenders")),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "buckets": [(str(i["index"]), str(i["count"])) for i in analysis.get("buckets", [])],
+    }
+
+
+def same_window(label, a, b):
+    if not a or not b:
+        return False
+    if len(a["buckets"]) != 12 or any(a[k] != b[k] for k in ("video", "total", "users", "buckets")):
+        return False
+    if label == "recent":
+        return (
+            a == b
+            and a["end"].endswith("T00:00:00")
+            and datetime.fromisoformat(a["end"]) - datetime.fromisoformat(a["start"]) == timedelta(days=7)
+        )
+    if label == "all":
+        return a["start"] == b["start"] == "1970-01-01T00:00:00" and abs(
+            datetime.fromisoformat(a["end"]) - datetime.fromisoformat(b["end"])
+        ) <= timedelta(minutes=1)
+    return a == b
+
+
 def run(c, case, previous):
     label, msg, vid = case
     body = {"message": msg}
@@ -63,6 +113,8 @@ def run(c, case, previous):
     data = evidence.get("data") or {}
     return snap["sessionId"], {
         "snapshot": sorted(snap),
+        "overview": summary(evidence),
+        "task_type": ((snap.get("task") or {}).get("specification") or {}).get("type"),
         "answer": sorted(snap["answer"] or {}),
         "evidence": sorted(evidence),
         "result": [snap["status"], snap["errorCode"], snap["stopReason"]],
@@ -72,11 +124,13 @@ def run(c, case, previous):
     }
 
 
-def compare(port, verbose, require_visual=False):
+def compare(port, verbose, require_visual=False, extended=False):
     for key in list(os.environ):
         if key.startswith("ECHO_"):
             del os.environ[key]
     required = []
+    ranges = {}
+    cases = CASES + (more_cases() if extended else [])
     with (
         httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=AUTH, trust_env=False, timeout=90) as java,
         TestClient(build_app(Settings(feedback_require_visual=require_visual)), headers=AUTH) as py,
@@ -89,7 +143,7 @@ def compare(port, verbose, require_visual=False):
                 print(" ", a.text[:300], b.text[:300])
         prior = [None, None]
         matches = 0
-        for case in CASES:
+        for case in cases:
             output = []
             for i, c in enumerate((java, py)):
                 prior[i], result = run(c, case, prior[i])
@@ -104,6 +158,10 @@ def compare(port, verbose, require_visual=False):
                         print(" keys", set(a[k]) ^ set(b[k]))
                     else:
                         print(" ", k, str(a[k])[:135], str(b[k])[:135])
+            if case[0] in ("recent", "all", "time-range", "date-range"):
+                ranges[case[0]] = a["result"][0] == b["result"][0] == "SUCCEEDED" and same_window(
+                    case[0], a["overview"], b["overview"]
+                )
             if case[0] in ("metric", "page", "explicit-day"):
                 required.append(
                     a["result"][0] == b["result"][0] == "SUCCEEDED"
@@ -111,8 +169,10 @@ def compare(port, verbose, require_visual=False):
                     and a["metric"][3] != "None"
                 )
     print(
-        f"Terminal status/code/reason matches {matches}/{len(CASES)}. Three explicit metric checks:", required
+        f"Terminal status/code/reason matches {matches}/{len(cases)}. Three explicit metric checks:", required
     )
+    if extended:
+        print("Explicit ranges (video, scope, total, unique senders, 12 buckets):", ranges)
     assert all(required), "daily metric disagreement"
 
 
@@ -130,5 +190,8 @@ if __name__ == "__main__":
         action="store_true",
         help="Ask for consent to deliver text-only feedback when visuals are unavailable",
     )
+    cli.add_argument(
+        "--extended", action="store_true", help="Also compare ten cross-feature cases and aggregate receipts"
+    )
     args = cli.parse_args()
-    compare(args.demo_port, args.verbose, args.require_visual)
+    compare(args.demo_port, args.verbose, args.require_visual, args.extended)

@@ -38,6 +38,32 @@ async def task_view(store, p, row):
             return None
         conditions.update(date=data["date"], metric="bullet_count")
         kind = "video.metric"
+    elif len(evidence) == 1 and "query_danmaku" in row["tools"] and (analysis := evidence[0].get("analysis")):
+        scope = analysis.get("query") or {}
+        if str(scope.get("videoId")) != str(video) or not scope.get("start") or not scope.get("end"):
+            return None
+        kind = "danmaku.overview"
+        conditions.update(start=scope["start"], end=scope["end"])
+    elif "analyze_video_content" in row["tools"] and all(item.get("videoContent") for item in evidence):
+        parts = [item["videoContent"] for item in evidence]
+        reference = row["meta"].get("videoEvidence") or {}
+        if not reference.get("sourceVersion") or any(
+            str(part.get("videoId")) != str(video)
+            or part.get("sourceVersion") != reference["sourceVersion"]
+            or type(part.get("startMs")) is not int
+            or type(part.get("endMs")) is not int
+            or not 0 <= part["startMs"] < part["endMs"] <= 3600000
+            for part in parts
+        ):
+            return None
+        kind = "video.content"
+        first, *later = sorted(parts, key=lambda part: part["startMs"])
+        end = first["endMs"]
+        for part in later:
+            if part["startMs"] > end:
+                return None
+            end = max(end, part["endMs"])
+        conditions.update(start_ms=first["startMs"], end_ms=end)
     elif row["meta"].get("feedbackRunId") == rid and any(item.get("feedback") for item in evidence):
         job = await store.get(p.owner, "feedback_jobs", rid)
         request = (job or {}).get("request") or {}

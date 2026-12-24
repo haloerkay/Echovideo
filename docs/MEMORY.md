@@ -1,6 +1,24 @@
 # 个人记忆接口的兼容性与验证
 
-2026-12-24 复核。上游为 EchoVideo `a9fefd4956`。范围限于 [PersonalMemoryController 的 HTTP 边界](../EchoVideo/agent/src/main/java/com/tianmu/agent/api/PersonalMemoryController.java)和本机演示账号的接口响应。Python 对应 [memory.py](../echoagent-python/src/echoagent/memory.py)。
+2026-12-24 复核。上游为 EchoVideo `a9fefd4956`。基线来自 [PersonalMemoryController 的 HTTP 边界](../EchoVideo/agent/src/main/java/com/tianmu/agent/api/PersonalMemoryController.java)和本机演示账号的接口响应。Python 对应 [memory.py](../echoagent-python/src/echoagent/memory.py)。
+
+## 第五轮增量
+
+对照 [Java 总览意图测试](../EchoVideo/agent/src/test/java/com/tianmu/agent/memory/MemoryHostTest.java#L13-L36)、[分页与撤权用例](../EchoVideo/agent/src/test/java/com/tianmu/agent/memory/MemoryHostIntegrationTest.java#L38-L59) 和 [Vue 记忆管理界面](../EchoVideo/front/src/components/agent/MemoryManager.vue#L11)，增加了以下可在本机助手复核的行为。Java 测试在这里作为行为依据，本轮验证使用 Python、Vue 和受控模型响应。
+
+| 试用步骤 | 预期结果 |
+| --- | --- |
+| 保持「使用并保存」，关闭「自动整理对话」。依次发送“请记住我来自天津大学”“请记住我的目标是学好后端”“记住我的偏好：先举例” | 每条请求仅保存本人明确提交的单项事实、目标或偏好。展开“记忆整理”查看新增数量。相同类型和正文的永久个人记忆重复提交时标为重复，不覆盖手工编辑 |
+| 发送“你了解我吗”，再问“你记得我的什么偏好？” | 第一次逐条显示本人通用范围内的有效原文，第二次只返回偏好。总览独立于模型授权开关，不调用模型，不拼接推测的身份关系 |
+| 添加第四条后发送“查看我的记忆”，再发“继续查看”或“下一页” | 每页至多 3 条，转义后按 4096 字节预算限制。仅同会话紧邻、确有下一页时可以接续。期间内容或授权变动时重启分页或停止读取 |
+| 发送“请忘记我的学校” | 引导到管理页自行核对，聊天文字不会直接删除。切换为只读时仍可总览，暂停时不在聊天中读取或保存 |
+| 查询“测试未知” | 管理页支持相邻两个汉字匹配，可找到“测试标题使用短句”。非中文保留不区分大小写的字面包含匹配 |
+
+[workflow.prepare](../echoagent-python/src/echoagent/workflow.py#L48) 在普通模型规划之前处理完整独立的记忆请求。[memory.direct](../echoagent-python/src/echoagent/memory.py#L439) 只使用服务端同一账号的受理快照与续页位置。交付时 [Ledger.deliver](../echoagent-python/src/echoagent/ledger.py) 在同一事务内复核引用、保存整理结果和终态。受理后清空、撤销或修改授权不会让旧请求重新写入已遗忘内容。对话里已经显示的正文仍属于历史消息，清空记忆不会删除对话。
+
+[MemoryUsage.vue](../EchoVideo/front/src/components/agent/MemoryUsage.vue) 支持只有保存作业、没有读取引用的回答。Python 仅在该轮有作业时给 `GET /runs/{id}/memory` 增加 `jobs`，并保留独立的作业清单与幂等重试。Vue 读取 `job_id`、`run_id`、`state`、`decision_counts`，旧版 Python 字段继续提供。失败作业的重试不会放宽内容检查。收到只有引用的旧版响应时仍在展开后加载作业。
+
+验证入口为 [Python 回归测试](../echoagent-python/tests/test_memory_v5.py) 和 [Vue 组件测试](../EchoVideo/front/tests/memory-usage.test.mjs)。
 
 ## 第三轮增量
 
@@ -19,7 +37,7 @@ Python 保留首轮部署默认值，开放本人管理接口，自动提取默�
 | 部署项 | 生效范围 |
 |---|---|
 | `ECHO_MEMORY_ENABLED=0` | 关闭全部记忆管理与作业接口，返回 404。停止偏好读取与提取，保留已有数据。 |
-| `ECHO_MEMORY_AUTO_EXTRACT=1` | 为尚未保存设置的账号提供与 Java 持久化模式相同的初始开关。账号保存过设置后使用自己的值。仅本地识别“记住我的偏好：…”这类明确请求。 |
+| `ECHO_MEMORY_AUTO_EXTRACT=1` | 为尚未保存设置的账号提供与 Java 持久化模式相同的初始开关。账号保存过设置后使用自己的值。仅在用户开启时，从无页面上下文、成功完成的普通模型对话中本地识别极少数完整的第一人称格式偏好，例如“我喜欢用中文回答”。显式保存指令独立于此开关。 |
 | `ECHO_MODEL_PREFERENCES=1` | 允许在已配置模型的通用对话中发送至多四条可见的用户偏好。默认关闭，自动提取开关不会自动打开此权限。 |
 
 下表均省略 `/api/agent`。请求带当前账号的 Bearer 凭证。写入、更新、删除、重置和作业重试需带 `Idempotency-Key`。设置以 `expectedVersion` 检查并发，旧版本返回 409。
@@ -35,7 +53,7 @@ Python 保留首轮部署默认值，开放本人管理接口，自动提取默�
 | `DELETE /memories/{id}` | 查询参数 expectedVersion 为正。返回 DELETED，保留删除前的条目版本，sequence 和 eraseEpoch 各递增一次。 |
 | `POST /memories/reset` | 返回 RESET、全零 UUID 和版本 0。清空条目并递增 sequence 与 eraseEpoch，保留设置、主题和幂等回执。重放原创建请求只返回回执，已忘记的内容不会再次出现。会话里的用户原话需另按会话删除。 |
 | `GET /runs/{id}/memory` | 返回 items 和本轮 snapshotSequence。相同 ID 与版本只出现一次。Python 仅在版本仍匹配、没有失效且账户允许读取时展示内容，否则标记 available=false。 |
-| `GET /runs/{id}/memory-jobs`、`POST /runs/{id}/memory-jobs/{jobId}/retry` | 已对照成功 FAQ 和失败任务的空列表。原版演示环境的未知任务重试返回 400 MEMORY_SOURCE_UNAVAILABLE。Python 对明确的偏好保存请求另有本地作业，重试前核对失败状态、用户同意与删除代次。 |
+| `GET /runs/{id}/memory-jobs`、`POST /runs/{id}/memory-jobs/{jobId}/retry` | 已对照成功 FAQ 和失败任务的空列表。原版演示环境的未知任务重试返回 400 MEMORY_SOURCE_UNAVAILABLE。Python 对受理的保存请求另有本地作业，重试前核对失败状态、用户同意与删除代次。 |
 
 ## 复核范围
 
@@ -46,5 +64,5 @@ Python 在 `echoagent-python/` 运行 `.venv/bin/python -m pytest -q tests/test_
 已知差异还包括以下几点。
 
 - 原版更新请求 expectedVersion=0 返回 400。Python 沿用首轮客户端的 409 MEMORY_VERSION_CONFLICT。错误说明与 Spring 缺参返回结构仍有差异。
-- Python 使用本地文本匹配。原版演示的“测试未知”可以命中“测试标题使用短句”，该类模糊召回尚未复现。主题编号的生成方式也不保证跨实现相同。
-- 原版 demo 中没有成功产生可对照的提取作业或非空引用。因此未验证任务详情字段、自动提取质量、历史版本保留与完整授权恢复。此次未检查上游内部记忆和提示实现。
+- Python 使用本地文本匹配与账户内扫描，未实现独立语义索引、向量召回或原版的排序策略。主题编号不保证跨实现相同。
+- 原版 demo 中没有成功产生可对照的提取作业或非空引用。因此未验证任务详情字段、自动提取质量、历史版本保留与完整授权恢复。Python 尚未移植多消息窗口合并、依赖前文的单字确认、复合请求并行保存、后台模型抽取、带租约的异步作业及 Dream 整理。自动整理只识别少数格式偏好。语义相同但表述不同的事实不会合并，新旧相冲突的偏好请在管理页人工修改。
