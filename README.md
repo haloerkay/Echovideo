@@ -1,12 +1,31 @@
 # Echovideo
 
-面向视频创作者的 Python 助手。作者可以查询视频指标、追问上轮数据、定位视频片段、分析评论和弹幕、打开带原文的反馈报告，并在预览草稿后单独确认发布。
+视频社区与创作者助手。Vue 提供首页、视频播放、个人助手和运行追踪，Java 网站负责账号、视频与互动，Python 助手支持多轮查数、分析片段、生成反馈报告和预览互动草稿。
 
 **当前为可独立运行的迁移预览版。** 仓库已完整收录 [Vue 前端](EchoFrame/front/)、[Java 业务后端](EchoFrame/src/)、[原 Java Agent](EchoFrame/agent/)、[部署配置](EchoFrame/deploy/) 和 [演示素材](EchoFrame/materials/)。普通克隆和下载 ZIP 都能取得这些文件。Python 侧提供同名 HTTP 路由和一组隔离演示数据。网站仍负责授权、业务统计和实际写入。真实网站、模型计费、历史数据迁移与线上切流尚未验收。
 
 [Python 服务](echoagent-python/) · [实施状态与兼容差异](docs/STATUS.md) · [原架构与迁移设计](docs/echoagent-python/README.md) · [反馈报告](echoagent-python/src/echoagent/feedback/README.md) · [视频和笔记](echoagent-python/src/echoagent/video/README.md)
 
-## 网站与前端
+## 快速启动
+
+准备 Python 3.11 和 Node.js 22.13+ 或 24。完成普通克隆后，在仓库根目录选择一个命令。首次运行需要联网安装依赖。等待终端提示端口就绪后再打开页面。
+
+```bash
+git clone https://github.com/haloerkay/Echovideo.git
+cd Echovideo
+python3 scripts/run_site.py assistant
+```
+
+| 用途 | 命令 | 打开页面 |
+|---|---|---|
+| 直接提问，Vue 连接 Python，使用本地合成数据 | `python3 scripts/run_site.py assistant` | [个人助手](http://127.0.0.1:8210/agent) |
+| 浏览原版首页、视频和 14 段预录问答 | `python3 scripts/run_site.py preview` | [静态体验版](http://127.0.0.1:4173/EchoFrame/) |
+| 完整 Java 业务站点、Vue 和 Python 助手 | `python3 scripts/run_site.py dev` | [开发站点](http://127.0.0.1:8080/) |
+| 完整站点使用原版 Java Agent | `python3 scripts/run_site.py dev --agent java` | [开发站点](http://127.0.0.1:8080/) |
+
+前两种模式不需要业务中间件。完整站点请先按[启动指南](docs/START.md)准备 JDK 17、MySQL、Redis、MinIO、Elasticsearch、RocketMQ、Canal 和环境变量。可以先加 `--check` 检查本地配置。停止使用 Ctrl+C，已有构建可加 `--skip-build`。
+
+## 手动启动原版前端
 
 在仓库根目录运行以下命令，使用 Node.js 22 或 24 打开本地静态体验版。访问 [http://127.0.0.1:4173/EchoFrame/](http://127.0.0.1:4173/EchoFrame/)。此模式展示原版视频和问答回放。
 
@@ -24,8 +43,7 @@ npm run preview:pages
 在 Python 3.11 环境运行以下命令。网站、原版 Agent 和评测样本均在仓库内。单独运行 Python 演示时不需要 Java 或中间件。
 
 ```bash
-git clone https://github.com/haloerkay/Echovideo.git
-cd Echovideo/echoagent-python
+cd echoagent-python
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.lock

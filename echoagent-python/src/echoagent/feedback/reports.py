@@ -37,19 +37,81 @@ def playback_text(trend: dict) -> str:
     missing = trend["omitted"]
     if not counts:
         return f"缺少可靠的播放位置，无法定位弹幕高峰。位置未知 {missing} 条。"
-    i = counts.index(max(counts))
-    start, end = i * step, min((i + 1) * step, trend["endMs"])
+    peak = max(counts)
+    leaders = [i for i, count in enumerate(counts) if count == peak]
+    intervals = "、".join(f"{i * step / 1000:g}～{(i + 1) * step / 1000:g}" for i in leaders)
     return (
         f"共 {sum(counts) + missing} 条弹幕，位置未知 {missing} 条。"
-        f"播放位置 {start / 1000:g}～{end / 1000:g} 秒有 {counts[i]} 条，位列最密集区间。"
+        f"按 {step / 1000:g} 秒分段，已知位置的 {sum(counts)} 条全部计入。"
+        f"最密集的播放区间为 {intervals} 秒，每段 {peak} 条，区间不含终点。"
         "观众反应可能有延迟，不能仅凭弹幕密度判断片段内容。"
     )
+
+
+def audience_sample(rows):
+    eligible = list(Materials(rows).eligible.values())
+    examples = [{"id": row.id, "text": row.text[:120]} for row in eligible[:3]]
+    text = (
+        "仅凭这些留言，无法判断全体观众对视频的喜好。主动留言的观众并非随机样本，"
+        "同一人也可能多次发言。未发言观众的态度未知。"
+        f"本次快照有 {len(eligible)} 条可分析的观众留言，只能说明这些留言表达了什么。"
+    )
+    for item in examples:
+        text += f"\n{item['id']}「{item['text']}」"
+    return text, {"eligible": len(eligible), "examples": examples, "populationInference": False}
+
+
+def clip_answer(rows, start, end, video, suggestions):
+    """Cite only in-window danmaku and observed frames. Temporal proximity does not prove intent."""
+    bullets = [u for u in rows if u.source == "DANMAKU" and not u.author]
+    located = [u for u in bullets if u.playbackMs is not None and start <= u.playbackMs < end]
+    missing = sum(u.playbackMs is None for u in bullets)
+    data = {
+        "startMs": start,
+        "endMs": end,
+        "located": len(located),
+        "unknownPosition": missing,
+        "videoDetails": video,
+        "references": [],
+    }
+    text = (
+        f"播放区间 {start / 1000:g}～{end / 1000:g} 秒（不含终点），有 {len(located)} 条观众弹幕。"
+        f"另有 {missing} 条位置未知，无法归入该片段。"
+    )
+    if not located:
+        return text + "没有可定位的弹幕，无法核实观众在回应什么。", data
+    if not video or not video["moments"]:
+        text += "未获得可靠的邻近画面，无法核实弹幕与画面的关系。"
+    text += "观众反应可能有延迟，邻近画面无法证实留言的原因。"
+    if suggestions:
+        materials = Materials(located)
+        choices = [
+            (materials.eligible[topic.members[0]], topic.recommendation)
+            for topic in materials.rule_topics()[:2]
+        ]
+        if len(choices) < 2:
+            text += "有依据的改进方向不足两条。"
+    else:
+        text += "没有唯一指定的弹幕，只列距离区间终点最近的候选，不能确定这条弹幕在吐槽哪一帧。"
+        choices = [(u, None) for u in sorted(located, key=lambda u: -u.playbackMs)[:3]]
+    for row, recommendation in choices:
+        ref = {"id": row.id, "text": row.text[:120], "playbackMs": row.playbackMs}
+        text += f"\n{row.id} · {row.playbackMs / 1000:g} 秒「{ref['text']}」"
+        if video and video["moments"]:
+            frame = min(video["moments"], key=lambda item: abs(item["atMs"] - row.playbackMs))
+            ref["frameMs"] = frame["atMs"]
+            text += f"。邻近采样画面（{frame['atMs'] / 1000:g} 秒）{frame['observation']}"
+        if recommendation:
+            ref["recommendation"] = recommendation
+            text += f"\n建议（待验证）{recommendation}"
+        data["references"].append(ref)
+    return text, data
 
 
 def build_report(
     job: dict, rows: list[Unit], receipt: Receipt, materials: Materials, proposals: list[Proposal]
 ) -> dict:
-    topics, confirmed = materials.confirm(proposals)
+    topics, confirmed = materials.confirm(proposals, job.get("confirmed"))
     eligible = list(materials.eligible.values())
     counts, request = receipt.counts, job["request"]
     total = len(rows)
@@ -57,6 +119,14 @@ def build_report(
     comments = sum(u.source == "COMMENT" for u in eligible)
     method = {
         "analysis_mode": job["mode"],
+        "protocol": job.get("analysis", "single"),
+        "statistics_available": True,
+        "likes_available": sum(u.likeCount is not None for u in eligible),
+        "quality_excluded_records": 0,
+        "rerank_degraded": (job.get("selection") or {}).get("rerank_degraded", False),
+        "reused_steps": sum(step["reused"] for step in job.get("steps", {}).values()),
+        "verified_steps": len(job.get("steps", {})),
+        "corrections": len(job.get("corrections", [])),
         "selection": job.get("selection"),
         "degraded_reason": job.get("degraded_reason"),
         "raw_comments": counts.comments,
@@ -79,6 +149,8 @@ def build_report(
         f"其中有效反馈 {len(eligible)} 条，归入主题的原文 {len(confirmed)} 条。"
         + (f"主要涉及{titles}。" if titles else "样本较少，暂未形成明确主题。")
     )
+    if not eligible:
+        summary += "没有可归纳的观众反馈，不能推断观众喜好。画面观察不能代表观众意见。"
     daily = Counter(u.createdAt.astimezone(SHANGHAI).date().isoformat() for u in rows)
     words = Counter()
     for unit in eligible:
@@ -96,6 +168,8 @@ def build_report(
         "end": request["end"],
         "grounding": "VIDEO_GROUNDED" if video else "FEEDBACK_ONLY",
     }
+    if job.get("focus"):
+        scope["report_focus"] = job["focus"]
     if job.get("video_fallback_reason"):
         scope["video_fallback_reason"] = job["video_fallback_reason"]
     return {
@@ -149,7 +223,9 @@ def render(report: dict) -> str:
     title = ("【模拟数据】" if report["demo"] else "") + report["title"]
     mode = {
         "DIRECT_LLM": "模型归纳",
+        "NO_FEEDBACK": "无可分析的观众留言，未调用主题模型",
         "KEYWORDS": "关键词规则归类",
+        "BATCH_LLM": "模型分批归纳与分层合并",
         "REPRESENTATIVE_LLM": "向量筛选与模型归纳，仅反映所选样本",
     }[method["analysis_mode"]]
     if method["degraded_reason"]:
@@ -177,7 +253,9 @@ def render(report: dict) -> str:
                 f"<small>{topic['commentCount']} 条评论 · {topic['danmakuCount']} 条弹幕</small>",
                 f"<p>{escape(topic['observation'])}</p>",
                 _quotes(topic["representatives"]),
-                f"<p>{escape(topic['recommendation'])}</p></article>",
+                f"<p>{escape(topic['recommendation'])}</p>",
+                f"<p>回复草稿 · {escape(topic['replyDraft'])}</p>" if topic.get("replyDraft") else "",
+                "</article>",
             ]
         )
     if examples := report["unclassifiedExamples"]:

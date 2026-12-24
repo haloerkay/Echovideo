@@ -72,6 +72,8 @@ async def provider(v, path, **kwargs):
     max_calls, max_tokens = (120, 250000) if isinstance(meter, IndexUsage) else (16, 64000)
     reserved = 8192
     if meter is not None:
+        if meter.checkpoint:
+            await meter.checkpoint()
         check(meter.calls < max_calls, "MODEL_CALL_BUDGET_EXCEEDED")
         check(meter.tokens + reserved <= max_tokens, "MODEL_TOKEN_BUDGET_EXCEEDED")
         meter.calls += 1
@@ -105,6 +107,14 @@ async def provider(v, path, **kwargs):
         raise AgentError("VIDEO_MODEL_TIMEOUT", 503) from None
     except (httpx.HTTPError, ValueError):
         raise AgentError("VIDEO_MODEL_UNAVAILABLE", 503) from None
+
+
+async def processing_transcript(v, media):
+    if v.asr_region:
+        from .bailian import transcribe_bailian
+
+        return await transcribe_bailian(v, media)
+    return await transcribe(v, media)
 
 
 async def transcribe(v, media):
@@ -217,6 +227,35 @@ async def visual(v, media, *, screen=False, transcript=""):
     return {**observations(data, samples, media["startMs"], screen), "sampledAtMs": samples}
 
 
+async def understand(v, media, screen):
+    start, end = media["startMs"], media["endMs"]
+
+    async def audio():
+        if not screen and v.asr and media["audioBase64"] and end - start <= 120000:
+            return await transcribe(v, media)
+        return timed({}, start, end)
+
+    def speech(clip):
+        return clip["rawText"] or "".join(item["text"] for item in clip["segments"])
+
+    if not v.parallel:
+        clip = await audio()
+        text = speech(clip)
+        return clip, text, await visual(v, media, screen=screen, transcript=text)
+
+    # Both adapters share one bounded pair. Never cache one half of a failed pair.
+    check(not v.av_pairs.locked(), "VIDEO_ANALYSIS_CAPACITY_EXCEEDED", 429)
+    async with v.av_pairs:
+        tasks = [asyncio.create_task(audio()), asyncio.create_task(visual(v, media, screen=screen))]
+        try:
+            clip, facts = await asyncio.gather(*tasks)
+            return clip, speech(clip), facts
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def analyze(
     svc, p, video_id, start_ms=None, end_ms=None, source_version=None, *, screen=False, refresh=False
 ):
@@ -240,16 +279,14 @@ async def analyze(
     policy = {"revision": "duration-bands-v1", "shortFrames": 6, "mediumFrames": 8}
     maximum = 6 if duration <= 90000 else 8 if duration <= 240000 else 12
     key = digest([p.owner, source, policy, v.demo, v.endpoint, v.model, v.asr, start, end, screen])
+    if v.parallel:
+        key = digest(["independent-av-v1", key])
     cache_key = p.owner, "video_cache", key
     cached = None if refresh else await svc.store.get(*cache_key)
 
     async def compute():
         media = await v.sample(p, source, start, end, maximum)
-        transcript = timed({}, start, end)
-        if not screen and v.asr and media["audioBase64"] and end - start <= 120000:
-            transcript = await transcribe(v, media)
-        text = transcript["rawText"] or "".join(item["text"] for item in transcript["segments"])
-        facts = await visual(v, media, screen=screen, transcript=text)
+        transcript, text, facts = await understand(v, media, screen)
         changed(await v.source(p, vid) == source)
         result = {
             **facts,
@@ -283,7 +320,17 @@ async def analyze(
             task = svc.spawn(compute())
             v.flights[key] = task
             task.add_done_callback(lambda _: v.flights.pop(key, None))
-        result = await asyncio.shield(v.flights[key])
+        shared = v.flights[key]
+        v.flight_readers[shared] = v.flight_readers.get(shared, 0) + 1
+        try:
+            result = await asyncio.shield(shared)
+        finally:
+            v.flight_readers[shared] -= 1
+            if not v.flight_readers[shared]:
+                v.flight_readers.pop(shared)
+                if isinstance(usage.get(), IndexUsage) and not shared.done():
+                    shared.cancel()
+                    await asyncio.gather(shared, return_exceptions=True)
     # Joining an existing flight must not borrow the first caller's live authorization.
     changed(await v.source(p, vid) == source)
     return deepcopy(result)

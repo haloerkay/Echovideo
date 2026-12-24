@@ -3,6 +3,18 @@
 from .analysis import analyze
 from .api import router
 from .chat import execute, matches, recheck
+from .production import admit_transcript
 from .transcripts import prepare_transcript
+from .workers import start_workers, stop_workers
 
-__all__ = ["analyze", "execute", "matches", "prepare_transcript", "recheck", "router"]
+__all__ = [
+    "admit_transcript",
+    "analyze",
+    "execute",
+    "matches",
+    "prepare_transcript",
+    "recheck",
+    "router",
+    "start_workers",
+    "stop_workers",
+]

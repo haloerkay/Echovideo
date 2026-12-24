@@ -1,37 +1,58 @@
-# Python 迁移进展
+# 第二轮迁移验收
 
-2026-12-24 · 版本 0.1.0 · 本地预览。本文记录实际代码状态。[设计基线](echoagent-python/README.md)用于追溯原版行为和规划。若设计稿与实现有出入，以当前代码和下表为准。
+2026-12-24 · 0.2.0 · [本机启动](START.md) · [第一轮设计](echoagent-python/README.md)
 
-## 分阶段结果
+[EchoFrame/](../EchoFrame/) 包含完整 Java 业务、原版 Agent、Vue 前端、部署与素材。导入时的 Git 树为 `1d996d2c7c1f63a1eb0ec78cbc9eccfa1c08dcc1`，与上游 `a9fefd49560f81ecfe11364281d4678161daa8b5` 的 1,673 个文件逐项一致。普通克隆即可获取。Python 服务与原实现分目录，按启动方式选择，互不自动转发请求。
 
-| 批次 | 当前有证据的结果 | 未验收范围 |
+**判断**　可以从 Vue 页面使用 Python 服务做本地演示，也可以开始隔离站点联调。当前证据不足以认定完整生产等价或下线原版。
+
+## 各阶段交付
+
+| 阶段 | 已实现和验证 | 仍有限制 |
 |---|---|---|
-| M0 基线 | 固定上游 a9fefd4956。生成 [工具和技能清单](../echoagent-python/src/echoagent/baseline.json)。核对 49 个 HTTP 方法和路径结构，21 个工具描述、8 个技能、24 个原始场景。22 个网站桥端点保留在仓库内的 EchoFrame 目录 | 路径参数名归一化。尚无 Java 与 Python 双环境的逐字段、状态码、异常、事件和部署开关差异报告 |
-| M1 业务查询 | 受理、幂等、同会话取代、SSE 续读、作者鉴权、FAQ、查询与追问、澄清、取消、历史和证据。上游 7 个工程用例以原始定义绑定到 Python HTTP 测试 | 真实 JWT、Redis 登录态与 MySQL 统计口径尚待联调。自然语言规则只覆盖已知表达 |
-| M2 运行时 | LangGraph 路由和循环，HTTPX 模型接入，受限工具批次，单写者 SQL 事务，恢复状态分流，基础 Trace 与用量校验 | 通用模型只允许 read_skill、ask_clarification 和启用 resource-discovery 后的 search_my_videos。其他能力主要由领域分支执行。无完整旧策略动态加载、逐 token 交付、多供应商恢复与远程 Trace 归档 |
-| M3 反馈 | 视频片段和报告、评论弹幕快照、热评、播放位置、原文与来源、受限材料选取和模型分析、向量与重排适配、HTML 与 JSON、历史回看 | 模型、向量和重排均使用模拟提供方验证。未完成旧版历史报告导入、Milvus、预热、多轮主题复核。详见[反馈说明](../echoagent-python/src/echoagent/feedback/README.md) |
-| M4 其他能力 | 视频索引、转写查询与引用、笔记任务与重试、模型选择、授权历史回看、偏好 CRUD、版本与设置、限定格式的偏好提取、脱敏 Trace 摘要 | 真实媒体、真实视觉与 ASR、旧版长期记忆算法、笔记独立仲裁和完整富文本输出未验收。未接独立转写常驻进程。详见[视频说明](../echoagent-python/src/echoagent/video/README.md) |
-| M5 发布 | 预览、确认、条目冻结、并发冲突、丢回包和授权拒绝处理。演示与模拟 Java HTTP 验证 | 真实写入默认关闭。没有向线上网站发评论或弹幕。还需隔离环境验证网站事务、丢回包后对账与重试 |
-| M6 切换 | [离线演练](../echoagent-python/scripts/rehearse_cutover.py)用合成状态检查冻结、排空、对账、数据验证和回退的先后条件 | 无流量代理、旧数据回迁工具或在线切换。演练不连接生产系统，不能据此下线 Java Agent |
+| M0 合同与界面 | [路由检查](../echoagent-python/scripts/inspect_routes.py)核对 49 组 HTTP 方法与路径。原版 Vue 正式构建与 Pages 构建成功。Chrome 分别渲染首页、个人助手和 Trace 页 | 路径参数名按结构归一化。所有开关组合、返回字段和错误文案尚未逐项验证 |
+| M1 查询与历史 | [查数](../echoagent-python/src/echoagent/query.py)支持明确的两天对比、改查日期、页面视频、前轮证据复述和零值。缺少两个明确日期时先澄清。回读会复验身份和视频版本 | 业务意图依赖规则。上海时区七天窗口与原 demo 全量窗口不同 |
+| M2 模型与运行时 | [LangGraph 原生工具](NATIVE.md)支持 21 个工具、8 个技能按任务限权。模型目录原子切换、任务版本固定、可选发现与流式提供方、预算、Trace 记录和可重试导出 | 模型优先默认关闭。仅在最终内容验证通过后分段交付。工具规划不跨进程重播。策略快照只记录 Python 实际支持的子集 |
+| M3 观众反馈 | [反馈工作流](../echoagent-python/src/echoagent/feedback/README.md)支持 NDJSON 校验、原文反查、播放位置分布、样本偏差提示、按片段给出有引用的建议、主题复核、分批归纳、向量复用与预热、空快照简报和 HTML/JSON 回读 | 语义质量和真实提供商计费未测。Milvus 适配限向量读写，未提供 ANN 在线检索或删除 |
+| M4 视频和个人设置 | [视频](../echoagent-python/src/echoagent/video/README.md)支持后台转写、分阶段权限复验、可选音画并行、笔记复核与修订、同模型单独仲裁。[记忆](MEMORY.md)对照原版持久化接口，涵盖主题、分页、版本、设置、重置和作业 | 无真实 ASR、视觉或百炼验收。未实现跨区间复用、缩略图及原版长期记忆全部行为。聊天偏好外发与自动提取默认关闭 |
+| M5 发布 | [真实 Java 服务与临时 MySQL 写入验证](../echoagent-python/scripts/writecheck/README.md)覆盖评论、弹幕、重复请求、冲突回滚、超时和撤权。预览与确认分离，模型没有发布工具 | 真实发布默认关闭。未连接正式网站，未验证 JWT、Redis 或真实消息队列。回包未知后又遭拒绝仍冻结原稿 |
+| M6 切换 | [离线演练](../echoagent-python/scripts/rehearse_cutover.py)检查冻结、排空、对账和回退顺序 | 未导入旧版历史和在途任务，未实际切换流量。未完成生产压测和真实故障演练 |
 
-## 复核记录
+## 双跑记录
 
-本次在 Python 3.11 中使用隔离环境，执行 [tests](../echoagent-python/tests/) 下 108 项测试，均通过。覆盖 SQLite 内存和临时文件、HTTPX 模拟网站和模型、合成媒体与反馈。检查脚本还核对了锁定的源描述及路由清单。通过 Ruff、依赖检查和本机 HTTP 演示。未运行原 Java 项目、真实 MySQL 或线上压测。
+原版 Agent 使用 JDK 17 和 `demo` profile，Python 使用 `Settings()`，均为 `demo-alice`。运行[对照脚本](../echoagent-python/scripts/compare_demo.py)时使用全新的本机演示实例，不要提供业务服务地址。
 
-- [工程样本](../echoagent-python/tests/test_engineering_cases.py)直接读取上游 engineering-cases.json。前天为空时以 0 为有效数据，默认演示另设为相邻两日均有 128 条。两种样本分别检查零值和错误复用。
-- [运行时](../echoagent-python/tests/test_runtime.py)覆盖并发重传、终态竞争、重启、跨人隔离、数据库绑定、查询取消和补授权事务窗口。真实 HTTP 演示还覆盖报告 JSON 和 HTML、同会话回读、指定区间取材和只预览草稿。
-- [模型与记忆](../echoagent-python/tests/test_model_memory.py)检查技能开启、批量调用配对、预算、用户级偏好和版本冲突。模拟的返回值不能用作模型质量结论。
-- [业务与写入](../echoagent-python/tests/test_business.py)包含首次确认失败、结果未知和再次拒绝等案例。其他测试见[历史](../echoagent-python/tests/test_history.py)、[快照](../echoagent-python/tests/test_feedback_snapshot.py)、[反馈工作流](../echoagent-python/tests/test_feedback_workflow.py)与[视频](../echoagent-python/tests/test_video.py)。
+```sh
+# 终端一，在仓库根目录
+cd EchoFrame
+sh mvnw -B -Dmaven.test.skip=true -f agent/pom.xml package
+java -jar agent/target/operations-agent-0.7.0-SNAPSHOT.jar --server.address=127.0.0.1 --server.port=18121 --spring.profiles.active=demo
+# 终端二，在仓库根目录，使用已安装 Python 服务的环境
+cd echoagent-python
+python scripts/compare_demo.py --demo-port 18121 --verbose
+```
 
-108 是 Python 工程测试数。上游 24 个场景中有 7 个原有工程定义用例，上游演示的 31 个会话与 47 轮不属于本次测试。其余场景不能因存在相近测试而视作已通过。
+7 个 GET 请求中有 5 个状态码与 JSON 完全一致。视频列表的 1001 时长为原版 31 秒、Python 75 秒，后者用于跨区间演示。非本人视频的访问检查均为 403，错误文案不同。
 
-## 已知差异和故障边界
+| 创建任务的输入 | Java 演示 | Python 演示 |
+|---|---|---|
+| FAQ、昨天查数、明确日历日期查数、页面上下文查数 | 成功 | 成功。后三项视频编号、日期、指标、值、时区、完整性逐项相同 |
+| 视频编号缺失、非本人视频 | 澄清、拒绝 | 澄清、拒绝。失败任务不交付答案 |
+| 当前视频未指定日期 | 成功，起点显示 1970 年 | 成功，采用[场景草案](../EchoFrame/agent/eval/scenarios.json)要求的受理时刻前七天 |
+| 同会话追问“那前天呢？”与独立提问“查询视频1001前天的弹幕数” | 均要求澄清 | 均重新查询前天。前者仅在上轮授权与回执绑定通过时接续 |
+| 给视频1001做一份观众反馈报告 | 缺少画面时要求澄清 | 交付带来源标识的模拟评论与弹幕报告 |
 
-1. **存储**。使用 SQLAlchemy 单连接文档表，在同一事务维护任务、事件和终态。SQLite 无环境依赖。MySQL 方言提供连接锁与写入复验，尚未联调。原 36 个 Flyway 迁移脚本不会应用到新库。尚无外部对象存储、数据清理时限和完整的表级索引。大量历史或大对象会增加数据库体积和写锁等待。
-2. **恢复**。中断的 RUNNING 收为 RUNNER_LOST。演示账号可以恢复队列及可重复计算的等待任务。业务凭证不落库，重启后无法复原的排队任务按授权失效处理。已登记 WAITING_AUTH 的反馈允许用户续权。无法核实是否已经计费的等待操作以 OPERATION_RESULT_UNKNOWN 停止，保留必要记录。
-3. **发布**。原版 [CreatorPublicationService.confirm](../EchoFrame/agent/src/main/java/com/tianmu/agent/interaction/CreatorPublicationService.java#L24-L55) 在特定明确拒绝时尝试回到 DRAFT。Python 在首次请求明确拒绝时保留此行为。若前次发送结果未知，随后重试被拒，仍保持 PUBLISHING，阻止换稿或删会话。第二次请求被拒无法证明第一次没有写入。此处有意采取更保守的处理。
-4. **授权与成本**。网站和模型均需显式配置。切换业务地址时使用独立库，禁止自动回落到演示数据。模型预算只保护接入对应适配器的请求。已开始的供应商调用可能在本地取消后仍然计费。模型调用、发布和历史数据都不自动转发旧版。
+每组分别检查事件序号连续、唯一 DONE 和最终状态一致。10 组中有 7 组的终态、错误码和结束原因三项相同。没有把这项比例外推为功能完成率。比较脚本显示字段集合、事件类型集合和答案文案的差异，不比较每个嵌套值，也不要求 SSE 帧数相同。
 
-## 下一轮验收
+## 可复验记录
 
-先在隔离网站与独立 MySQL 上复核两天同值查数、授权变化和 NDJSON 反馈快照。再选择小规模脱敏模型样本，逐条记录引用正确性、原文支持率和计费。补齐旧数据迁移、对象校验与回退验证后，才能评估分账号切换。
+- Python 3.11 全量回归通过 206 项，含[上游七个工程用例](../echoagent-python/tests/test_engineering_cases.py)、[场景输入和状态竞争](../echoagent-python/tests/test_scenario_runtime.py)、[播放位置与反馈场景](../echoagent-python/tests/test_scenario_feedback.py)、[模型与存储故障](../echoagent-python/tests/test_runtime_v2.py)。原版 24 个场景仍是草案，未开展完整模型评分。原版 Vue 在 Node 24 上通过 195 项测试，两个 Java 工程均打包成功，构建时跳过 Java 单测。
+- 静态预览核对了 24 个视频文件的字节数与 SHA-256，12 个展示文件的 Range 请求返回 206。交互演示使用标准 Vue 构建，实测浏览器连续完成昨天查数、追问前天、生成报告。输入由 Python 实际处理，账号和数据为演示样本。
+- [MySQL 检查](../echoagent-python/scripts/check_mysql.py)在 8.4.2 仅开放本地 socket 的全新临时库中跑通。包含第二写者拒绝、12 路同键请求收敛、重启后事件和报告一致、跨用户拒绝和删除。脚本须显式设置 `ECHO_CHECK_DATABASE`，只接受名称以 `echo_test_` 开头的空测试库。
+- [读侧探针](../echoagent-python/scripts/bridgecheck/README.md)用原版 Java JDBC 和序列化代码生成 24 份 NDJSON 与 12 份日指标，通过 Python 校验。[写侧探针](../echoagent-python/scripts/writecheck/README.md)使用原版 Spring 事务、MyBatis 和临时回环 HTTP 夹具。均未启动完整社区的中间件链路。
+- 原版 Agent 在独立 MySQL 8.4.2 使用默认排序规则时实测 V7 外键失败。新建独立 `utf8mb4_bin` 库后 36 个迁移全部完成，边界见[记忆复核记录](MEMORY.md)。这些迁移只用于原版 Java Agent。
+- 报告对象测试覆盖本机私有文件、minio-py 7.2.20 与 Moto 5.2.7 模拟 S3 的上传、回读、篡改拒绝和回收。没有连接真实 MinIO。OTLP、模型和向量接口均为模拟服务。
+
+## 恢复和部署边界
+
+仅一个服务进程写入同一个 Python 库，内部使用 SQL 文档表，未验证大量历史下的性能。业务令牌不落库。运行中失联的普通任务以 RUNNER_LOST 停止。可核实的反馈步骤允许使用新授权继续。存在未确认派发记录的转写进入 UNKNOWN，保留现场，禁止自动重复收费。原始请求超时后，即使后续重试遭拒绝也不足以证明首次没有写入，需保留同一发布 ID 核对 Java 网站回执。旧报告和历史费用缺失的字段无法靠重启补齐。

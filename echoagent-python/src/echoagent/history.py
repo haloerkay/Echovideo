@@ -380,9 +380,12 @@ async def execute(svc, task: Task) -> Outcome:
         }
     else:
         fact = {"feedback": page}
+    meta = {"videoId": str(vid), "feedbackRunId": rid, "sourceEvidenceId": job["evidence_id"]}
+    if version := (job.get("video") or {}).get("sourceVersion"):
+        meta["videoEvidence"] = {"videoId": str(vid), "sourceVersion": version}
     return Outcome(
         _render(page),
         tools=tools,
         evidence=[{**fact, "id": "ev_" + uuid4().hex}],
-        meta={"videoId": str(vid), "feedbackRunId": rid, "sourceEvidenceId": job["evidence_id"]},
+        meta=meta,
     )

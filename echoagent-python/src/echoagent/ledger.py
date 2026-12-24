@@ -5,7 +5,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from .catalog import BASELINE
 from .contracts import AgentError, Outcome
+from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
 
 ACTIVE = {"QUEUED", "RUNNING", "WAITING_OPERATION"}
 
@@ -20,8 +22,44 @@ def fingerprint(value):
     ).hexdigest()
 
 
+def policy(settings, choice, now, deadline):
+    # Publish the limits actually enforced by the Python adapter. The hash
+    # deliberately excludes credentials, per-request timestamps and user input.
+    limits = {
+        "schemaVersion": "1",
+        "semanticsVersion": "echovideo-python-v2",
+        "foreground": {
+            "maxCalls": MAX_CALLS,
+            "tokenLimit": TOKEN_LIMIT,
+            "configuredTurns": MAX_TURNS,
+            "effectiveTurns": MAX_TURNS,
+        },
+        "timeouts": {
+            "modelMillis": MODEL_TIMEOUT * 1000,
+            "runMillis": settings.timeout * 1000,
+            "deterministicRouting": not settings.model_first,
+        },
+        "context": {"projectionVersion": "echovideo-v2", "recentMessages": 2},
+        "business": {
+            "resources": {"contracts": fingerprint(BASELINE), "model": (choice or {}).get("revision")},
+            "publishEnabled": settings.allow_publish,
+            "preferencesEnabled": settings.share_preferences,
+        },
+    }
+    return {
+        **limits,
+        "acceptedAt": now,
+        "contentHash": fingerprint(limits),
+        "windowReason": "RUN",
+        "initialDeadline": deadline,
+        "effectiveDeadline": deadline,
+    }
+
+
 def event(run, kind, data):
     events = run["events"]
+    if len(events) >= 510 and kind not in {"ANSWER", "CLARIFICATION", "ERROR", "ABORT", "DONE"}:
+        return
     events.append(dict(sequence=len(events) + 1, type=kind, data=data, at=stamp()))
 
 
@@ -44,13 +82,34 @@ async def load(tx, owner, rid):
     return row
 
 
+def record_usage(row):
+    meter = usage.get()
+    if meter is not None and meter.calls:
+        row["observations"] = row.get("observations", []) + meter.observations
+        row["usage"] = meter.tokens
+        row["snapshot"].update(modelCalls=meter.calls, totalModelCalls=meter.calls)
+
+
 async def finish(tx, owner, row, status, reason, code=None):
     s = row["snapshot"]
     if s["status"] not in ACTIVE:
         return
     rid = s["runId"]
+    record_usage(row)
     s.update(status=status, stopReason=reason, operation=None, errorCode=code)
     if status == "SUCCEEDED":
+        # Only publish accepted final text. A streamed draft may later become a tool call.
+        meter = usage.get()
+        text = s["answer"]["text"]
+        if meter and meter.final_stream == text:
+            # Keep the frame complete even with large answers.
+            step = {"step": s["steps"]}
+            event(row, "TEXT_START", step)
+            capacity = max(1, 509 - len(row["events"]))
+            width = max(80, (len(text) + capacity - 1) // capacity)
+            for offset in range(0, len(text), width):
+                event(row, "TEXT_DELTA", {**step, "text": text[offset : offset + width]})
+            event(row, "TEXT_END", step)
         event(row, "ANSWER", s["answer"])
         row["messages"].append(message(row, "ASSISTANT", s["answer"]["text"]))
     elif status == "NEEDS_INPUT":
@@ -63,13 +122,15 @@ async def finish(tx, owner, row, status, reason, code=None):
     event(row, "DONE", {"run_id": rid, "status": status, "stop_reason": reason})
     await tx.put(owner, "runs", rid, row)
     await tx.delete("_", "active", rid)
+    if row.get("exportTrace"):
+        await tx.put("_", "trace_outbox", rid, {"owner": owner, "attempts": 0, "next": stamp()})
 
 
 class Ledger:
     def __init__(self, store, settings):
         self.store, self.settings = store, settings
 
-    async def admit(self, p, body, key):
+    async def admit(self, p, body, key, choice=None):
         o = p.owner
         digest = fingerprint(body)
         async with self.store.transaction() as tx:
@@ -77,6 +138,8 @@ class Ledger:
                 if old["hash"] != digest:
                     raise AgentError("IDEMPOTENCY_CONFLICT", 409)
                 return await load(tx, o, old["id"]), False
+            if callable(choice):
+                choice = choice()
             prev = None
             sid = body.get("sessionId")
             reply = body.get("replyToRunId")
@@ -108,7 +171,9 @@ class Ledger:
                 raise AgentError("CAPACITY_EXCEEDED", 429)
             rid = str(uuid4())
             now = stamp()
+            deadline = (datetime.fromisoformat(now) + timedelta(seconds=self.settings.timeout)).isoformat()
             snap = dict(
+                executionPolicy=policy(self.settings, choice, now, deadline),
                 runId=rid,
                 sessionId=sid,
                 turnSeq=len(seq["runs"]) + 1,
@@ -133,6 +198,7 @@ class Ledger:
             )
             row = dict(
                 snapshot=snap,
+                memorySequence=(await tx.get(o, "prefs", "memory") or {}).get("sequence", 0),
                 request=body,
                 previous=seq["runs"][-1] if prev else None,
                 key=key,
@@ -140,8 +206,10 @@ class Ledger:
                 meta={},
                 evidence=[],
                 tools=[],
-                model=self.settings.model_name,
-                deadline=(datetime.fromisoformat(now) + timedelta(seconds=self.settings.timeout)).isoformat(),
+                choice=choice,
+                exportTrace=bool(self.settings.trace_dir or self.settings.otlp_url),
+                model=choice["model"] if choice else self.settings.model_name,
+                deadline=deadline,
             )
             row["messages"] = [message(row, "USER", body["message"])]
             event(row, "PROGRESS", {"stage": "queued", "run_id": rid})
@@ -162,6 +230,8 @@ class Ledger:
                 return None
             s["status"] = after
             row["phase"] = phase
+            if phase == "waiting_auth":
+                record_usage(row)
             if after == "WAITING_OPERATION":
                 s["operation"] = dict(id=rid, kind="feedback-analysis", deadline=row["deadline"])
             else:
@@ -234,6 +304,9 @@ class Ledger:
                 eids.append(eid)
                 row["evidence"].append(dict(fact, id=eid, runId=rid, owner=scope))
             s["answer"] = dict(text=out.text, evidenceIds=eids, dataNotes=out.meta.get("dataNotes", []))
+            for item in out.artifacts:
+                if ref := item.get("_private"):
+                    await tx.delete("_", "object_gc", ref["key"])
             await tx.put(p.owner, "artifacts", rid, {"items": out.artifacts})
             reason = "FAQ_ANSWER" if out.route == "FAQ" else "TOOL_DELIVERY" if out.artifacts else "ANSWER"
             await finish(tx, p.owner, row, "SUCCEEDED", reason)
@@ -250,9 +323,13 @@ class Ledger:
             for rid in seq["runs"]:
                 row = await load(tx, o, rid)
                 await tx.delete("_", "active", rid)
+                await tx.delete("_", "trace_outbox", rid)
                 await tx.delete(o, "traces", row["snapshot"]["traceId"])
                 if row["key"]:
                     await tx.delete(o, "keys", row["key"])
+                from .objects import enqueue_delete
+
+                await enqueue_delete(tx, o, rid)
                 draft = await tx.get(o, "creator_drafts", rid)
                 if draft and draft.get("state") == "PUBLISHING":
                     raise AgentError("DRAFT_CONFLICT", 409)

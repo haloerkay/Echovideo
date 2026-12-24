@@ -1,13 +1,206 @@
-"""Guard supported operations against the pinned upstream tool/skill inventory."""
+"""Pinned definitions. The skill directory is local data, never a model-selected path."""
 
 import json
+import re
+from copy import deepcopy
+from datetime import date
 from importlib.resources import files
+
+from .business import MAX_LONG, java_length
+from .contracts import AgentError
 
 BASELINE = json.loads(files("echoagent").joinpath("baseline.json").read_text())
 TOOLS = frozenset(BASELINE["tools"])
 GENERAL = {"read_skill", "ask_clarification"}
 SKILLS = {k: frozenset(v["tools"]) for k, v in BASELINE["skills"].items()}
 
+# Short local instructions, independent of upstream prompts. Names and grants are pinned.
+GUIDES = {
+    "resource-discovery": "目录只能给出候选。历史报告先读 read_report，再按返回的本轮证据编号回读原文。",
+    "video-metrics": "按已确认的日期逐日调用 query_video_metrics，可以并行。零条是有效结果。",
+    "video-content": "转写只用 read_video_transcript。画面先分析再按需用证据生成报告。",
+    "audience-report": "按指定来源准备材料，再用 materials_id 生成报告。也可先分别分析所选来源，再凭来源证据创建报告。",
+    "comment-analysis": "只分析已选评论。需要报告先准备材料，否则调用 analyze_feedback 或 analyze_comments。",
+    "danmaku-analysis": "汇总用 query_danmaku。分析用 analyze_feedback 或 analyze_danmaku。采集日期与播放位置分开。",
+    "smart-comment": "先分析指定视频，按需分析反馈，再用本轮视频证据准备评论草稿。禁止发送。",
+    "smart-danmaku": "先分析视频，按需分析反馈，再在已取证的时间范围内准备弹幕草稿。禁止发送。",
+}
+_DRAFT = "逐项引用本轮反馈中的 feedback_topic_id，同时提交反馈和视频证据编号。无可引用主题时请澄清。"
+REFERENCES = {
+    "smart-comment": {"feedback-driven": _DRAFT},
+    "smart-danmaku": {"feedback-driven": _DRAFT},
+    "resource-discovery": {
+        "feedback-quotes": "只搜索用户明确给出的字面词。历史原文基于当次快照。按主题和原文编号回读，不能从片段推断整体分布。"
+    },
+    "video-metrics": {
+        "metric-semantics": "bullet_count 统计上海时区指定自然日留存的弹幕条数。只查已结束日期。缺少回执不能当作零条。"
+    },
+}
+DESCRIPTIONS = {
+    "read_skill": "启用本轮技能，或分页读取该技能已声明的参考资料。",
+    "ask_clarification": "向用户澄清条件。单独调用。",
+    "read_history": "按游标读取本会话历史。",
+    "read_report": "回看已指定的反馈报告。",
+    "read_result": "分页读取本轮证据。复制当前工具返回的 evidence_id。",
+    "search_feedback": "按用户字面词搜索已授权的快照原文。",
+    "search_my_videos": "按标题或发布日期查询本人的视频候选。",
+    "query_video_metrics": "查询指定日期的弹幕数。",
+    "query_danmaku": "按冻结的上海时间范围查询弹幕总数。",
+    "analyze_video_content": "按已确认的视频与区间采样画面。",
+    "read_video_transcript": "检索指定播放区间的已发布音频转写。",
+    "create_video_report": "为本轮视频证据创建报告。",
+    "analyze_comments": "准备已指定的评论来源。",
+    "analyze_danmaku": "准备已指定的弹幕来源。",
+    "analyze_feedback": "分析已确认的反馈来源。",
+    "prepare_feedback_materials": "准备报告所需的所有已确认反馈材料。",
+    "generate_feedback_report": "用本轮材料生成反馈报告。",
+    "create_feedback_report": "按本轮完成的分析或全部所选来源的证据创建报告。",
+    "prepare_creator_interactions": "按指定类型准备草稿预览。",
+    "prepare_comment_draft": "仅生成评论草稿供预览。",
+    "prepare_danmaku_draft": "仅生成弹幕草稿供预览。",
+}
+
 
 def allowed(*skills):
     return (GENERAL.union(*(SKILLS[k] for k in skills))) & TOOLS
+
+
+def definitions(names, skills):
+    result = []
+    for name in sorted(names):
+        params = deepcopy(BASELINE["tools"][name]["inputSchema"])
+        if name == "read_skill":
+            params["properties"]["name"]["enum"] = sorted(skills)
+        result.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "description": DESCRIPTIONS[name],
+                    "parameters": params,
+                },
+            }
+        )
+    return result
+
+
+def read_skill(args, active, grants):
+    name = args["name"]
+    refs = REFERENCES.get(name, {})
+    if "resource" in args:
+        key = args["resource"]
+        if name not in active or key not in refs:
+            raise AgentError("INVALID_TOOL_CALL")
+        text = refs[key]
+        start = args.get("offset", 0)
+        end = min(start + args.get("limit", 2048), len(text))
+        return {
+            "skill_name": name,
+            "resource": key,
+            "page": {"text": text[start:end], "next_offset": end, "complete": end == len(text)},
+        }
+    if {"offset", "limit"} & args.keys():
+        raise AgentError("INVALID_TOOL_CALL")
+    return {
+        "skill": {"name": name, "version": BASELINE["skills"][name]["version"], "instructions": GUIDES[name]},
+        "tools": sorted(SKILLS[name] & grants),
+        "resources": [{"name": key, "length": len(value)} for key, value in refs.items()],
+    }
+
+
+def _check(rule, value):
+    """Validate the closed subset of JSON Schema used by every pinned definition."""
+    match rule["type"]:
+        case "object":
+            props = rule["properties"]
+            if (
+                not isinstance(value, dict)
+                or value.keys() - props.keys()
+                or set(rule["required"]) - value.keys()
+            ):
+                raise ValueError
+            for key, item in value.items():
+                _check(props[key], item)
+        case "array":
+            if not isinstance(value, list) or not rule["minItems"] <= len(value) <= rule["maxItems"]:
+                raise ValueError
+            for item in value:
+                _check(rule["items"], item)
+        case "integer":
+            if type(value) is not int or not rule["minimum"] <= value <= rule.get("maximum", MAX_LONG):
+                raise ValueError
+        case "string":
+            if (
+                not isinstance(value, str)
+                or re.search(r"[\x00\ud800-\udfff]", value)
+                or len(value.strip()) < rule.get("minLength", 0)
+                or java_length(value) > rule.get("maxLength", 4096)
+                or "enum" in rule
+                and value not in rule["enum"]
+            ):
+                raise ValueError
+            if rule.get("format") == "date" and date.fromisoformat(value).isoformat() != value:
+                raise ValueError
+        case _:
+            raise ValueError
+
+
+def _unique(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError
+    return data
+
+
+def validate(batch, active, *, skills=None, permitted=None):
+    """Admit an entire batch against its initial grants. Never activate mid-batch."""
+    if isinstance(active, bool):  # Initial Python API represented discovery by a boolean.
+        active = {"resource-discovery"} if active else set()
+    skills = SKILLS.keys() if skills is None else skills
+    grants = allowed(*active)
+    if permitted is not None:
+        grants &= permitted | GENERAL
+    prepared, ids = [], set()
+    if not isinstance(batch, list) or not 1 <= len(batch) <= 4:
+        raise AgentError("INVALID_TOOL_CALL")
+    try:
+        for proposal in batch:
+            cid, call = proposal["id"], proposal["function"]
+            name, raw = call["name"], call["arguments"]
+            if (
+                proposal["type"] != "function"
+                or not isinstance(cid, str)
+                or not cid.strip()
+                or len(cid) > 256
+                or cid in ids
+                or re.search(r"[\x00-\x1f\ud800-\udfff]", cid)
+                or not isinstance(raw, str)
+                or len(raw) > 65536
+            ):
+                raise ValueError
+            ids.add(cid)
+            if name not in grants:
+                raise AgentError("TOOL_NOT_AVAILABLE")
+            args = json.loads(raw, object_pairs_hook=_unique)
+            _check(BASELINE["tools"][name]["inputSchema"], args)
+            if name == "read_skill":
+                if args["name"] not in skills:
+                    raise AgentError("TOOL_NOT_AVAILABLE")
+                read_skill(args, active, TOOLS)
+            if name == "search_my_videos" and (
+                ("start_date" in args) != ("end_date" in args)
+                or "start_date" in args
+                and args["start_date"] >= args["end_date"]
+            ):
+                raise ValueError
+            prepared.append((cid, name, args))
+        names = {item[1] for item in prepared}
+        if len(batch) > 1 and not (
+            names in ({"search_my_videos"}, {"query_video_metrics"}, {"read_result"})
+            or names == {"analyze_comments", "analyze_danmaku"}
+            and len(batch) == 2
+        ):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+        raise AgentError("INVALID_TOOL_CALL") from None
+    return prepared

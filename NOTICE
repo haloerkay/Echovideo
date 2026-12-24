@@ -1,4 +1,5 @@
 Echovideo includes a Python implementation based on the public contracts of Tianmu / EchoFrame (MIT).
-Upstream source https://github.com/blackirlsama/EchoFrame
+The complete EchoFrame/ source snapshot was imported from https://github.com/blackirlsama/EchoFrame
+Revision a9fefd49560f81ecfe11364281d4678161daa8b5. No Git submodule is required.
 Copyright (c) 2026 Tianmu contributors
 For third-party attribution and the original website and Java agent, see EchoFrame/NOTICE and EchoFrame/docs/THIRD_PARTY.md.

@@ -9,12 +9,13 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from .materials import DIRECT_BYTES, Materials
-from .snapshot import Unit, compact
+from ..contracts import AgentError
+from .index import configured_index, encode, validate
+from .materials import DIRECT_BYTES, Materials, normalized
+from .snapshot import Unit, _unique, compact
 from .stores import persist
 
 SCREEN_LIMIT = 100
-BATCH = 20
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ class Provider:
                 raw.extend(part)
                 if len(raw) > (4194304 if self.dimensions else 65536):
                     raise ValueError("response exceeds budget")
-        result = json.loads(raw)
+        result = json.loads(raw, object_pairs_hook=_unique)
         if (
             not isinstance(result, dict)
             or result.get("model", self.model if not self.dimensions else None) != self.model
@@ -86,20 +87,7 @@ class Provider:
             client, {"input": texts, "dimensions": self.dimensions, "encoding_format": "float"}
         )
         rows = _ordered(response.get("data"), len(texts))
-        vectors = []
-        for row in rows:
-            vector = row.get("embedding")
-            if (
-                not isinstance(vector, list)
-                or len(vector) != self.dimensions
-                or not all(map(_finite, vector))
-            ):
-                raise ValueError("invalid embedding")
-            norm = math.hypot(*vector)
-            if norm == 0 or not math.isfinite(norm):
-                raise ValueError("invalid vector length")
-            vectors.append([v / norm for v in vector])
-        return vectors
+        return [validate(row.get("embedding"), self.dimensions) for row in rows]
 
     async def rerank(self, client, center, documents):
         response = await self.post(
@@ -128,18 +116,18 @@ def _ordered(rows, size):
     return result
 
 
-def screen(materials: Materials) -> list[Unit]:
+def screen(materials: Materials, limit=SCREEN_LIMIT) -> list[Unit]:
     groups = materials.members
     entries = [group[0] for group in groups.values()]
-    if len(entries) <= SCREEN_LIMIT:
+    if len(entries) <= limit:
         return entries
     comments = [u for u in entries if u.source == "COMMENT"]
     bullets = [u for u in entries if u.source == "DANMAKU"]
-    liked = sorted(comments, key=lambda u: -(u.likeCount or 0))[:40]
-    repeated = sorted(bullets, key=lambda u: -len(groups[u.id]))[:30]
-    long = sorted((u for u in comments if not u.likeCount), key=lambda u: -len(u.text))[:20]
+    liked = sorted(comments, key=lambda u: -(u.likeCount or 0))[: limit * 4 // 10]
+    repeated = sorted(bullets, key=lambda u: -len(groups[u.id]))[: limit * 3 // 10]
+    long = sorted((u for u in comments if not u.likeCount), key=lambda u: -len(u.text))[: limit * 2 // 10]
     recent = sorted(entries, key=lambda u: u.createdAt, reverse=True)
-    return list({u.id: u for u in liked + repeated + long + recent}.values())[:SCREEN_LIMIT]
+    return list({u.id: u for u in liked + repeated + long + recent}.values())[:limit]
 
 
 def buckets(vectors):
@@ -185,12 +173,18 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
     if "selected" in job:
         units = [materials.members[key][0] for key in job["selected"]]
         return _bounded_items(units, materials)
-    if job.get("vector_reserved"):
-        job["degraded_reason"] = "VECTOR_RESULT_UNKNOWN"
+    if job.get("degraded_reason"):
         return 0, []
+    if job.get("vector_reserved"):
+        raise AgentError("OPERATION_RESULT_UNKNOWN")
     try:
         embedding = Provider.configured("EMBEDDING")
         reranker = Provider.configured("RERANK")
+        index = configured_index(svc, principal.owner)
+        max_calls = int(os.getenv("ECHO_FEEDBACK_MAX_EMBEDDING_CALLS", "125"))
+        screen_limit = int(os.getenv("ECHO_FEEDBACK_SCREEN_LIMIT", "100"))
+        if not 1 <= max_calls <= 125 or not 1 <= screen_limit <= 2000:
+            raise ValueError("invalid embedding budget")
     except (ValueError, httpx.InvalidURL):
         job["degraded_reason"] = "VECTOR_CONFIGURATION_INVALID"
         return 0, []
@@ -198,8 +192,11 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         job["degraded_reason"] = "DIRECT_BUDGET_EXCEEDED"
         return 0, []
     await svc.bridge.require(principal, str(job["request"]["videoId"]))
-    units = screen(materials)
-    texts = [u.text[:300] for u in units]
+    # Bound Python float storage too. A list entry plus float costs more than Java float[].
+    units = screen(
+        materials, min(screen_limit, max_calls * 16, (32 * 1024 * 1024) // (32 * embedding.dimensions))
+    )
+    texts = [normalized(u.text)[:300] for u in units]
     stats = {
         "revision": embedding.revision,
         "model": embedding.model,
@@ -211,14 +208,23 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
     }
     job.update(vector_reserved=True, selection=stats)
     await persist(svc.store, principal.owner, job)
-    vectors = []
+
+    async def checkpoint(charge):
+        await svc.bridge.require(principal, str(job["request"]["videoId"]))
+        if charge:
+            if stats["embedding_calls"] >= max_calls:
+                raise ValueError("embedding budget exhausted")
+            stats["embedding_calls"] += 1
+        await persist(svc.store, principal.owner, job)
+
     try:
         async with asyncio.timeout(30):
-            for i in range(0, len(texts), BATCH):
-                stats["embedding_calls"] += 1
-                vectors.extend(await embedding.embed(svc.client, texts[i : i + BATCH]))
+            vectors = await encode(
+                svc, embedding, index, principal, job["request"]["videoId"], units, stats, checkpoint
+            )
     except _FAILURES:
         job["degraded_reason"] = "EMBEDDING_UNAVAILABLE"
+        await persist(svc.store, principal.owner, job)
         return 0, []
     groups = buckets(vectors)
     stats["buckets"] = len(groups)
@@ -232,6 +238,7 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
             try:
                 async with asyncio.timeout_at(deadline), limit:
                     stats["rerank_calls"] += 1
+                    await checkpoint(False)
                     order = await reranker.rerank(svc.client, texts[center], [texts[i] for i in candidates])
                     candidates = [candidates[i] for i in order]
             except _FAILURES:
@@ -240,8 +247,40 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
 
     await svc.bridge.require(principal, str(job["request"]["videoId"]))
     await persist(svc.store, principal.owner, job)
-    indices = await asyncio.gather(*(choose(group) for group in groups))
-    size, payload = _bounded_items([units[i] for group in indices for i in group], materials)
+    pending = [asyncio.create_task(choose(group)) for group in groups]
+    try:
+        indices = await asyncio.gather(*pending)
+    finally:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+    selected = [units[i] for group in indices for i in group]
+    if job.get("analysis") == "review":
+        singles = [units[group[0]] for group in groups if len(group) == 1]
+        unique = {u.id: u for u in selected}
+        for u in sorted(
+            (
+                row
+                for row in units
+                if row.source == "COMMENT" and len(row.text) >= 80 and row.id not in unique
+            ),
+            key=lambda row: -len(row.text),
+        )[:5]:
+            unique[u.id] = u
+            singles.append(u)
+        if focus := job.get("focus"):
+            terms = [term.casefold() for term in re.split("[、,，和与 ]+", focus) if term]
+            matches = [
+                group[0]
+                for group in materials.members.values()
+                if group[0].id not in unique and any(term in group[0].text.casefold() for term in terms)
+            ]
+            for u in sorted(matches, key=lambda row: -(row.likeCount or 0))[:14]:
+                unique[u.id] = u
+                singles.append(u)
+        selected = list(unique.values())
+        job["independent"] = [u.id for u in singles]
+    size, payload = _bounded_items(selected, materials)
     job["selected"] = [item["id"] for item in payload]
     stats["representatives"] = len(payload)
     await persist(svc.store, principal.owner, job)

@@ -1,7 +1,6 @@
 """Public Java-compatible HTTP surface. Start one Uvicorn worker per database."""
 
 import asyncio
-import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
@@ -13,7 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import business, feedback, interaction, memory, video
+from . import business, feedback, interaction, memory, telemetry, video
 from .config import Settings
 from .contracts import AgentError
 from .ledger import ACTIVE
@@ -77,6 +76,7 @@ async def create(
 ):
     svc, p = await actor(request)
     snap = await svc.create(p, body.model_dump(mode="json", exclude_none=True), key)
+    response.headers["X-Trace-ID"] = snap["traceId"]
     response.headers["Location"] = "/api/agent/runs/" + snap["runId"]
     return snap
 
@@ -100,16 +100,28 @@ async def evidence(request: Request, id: UUID, evidenceId: str):
     row = await svc.record(p, id)
     for fact in row["evidence"]:
         if fact["id"] == evidenceId:
-            return fact
+            empty = dict.fromkeys(
+                (
+                    "analysis",
+                    "comments",
+                    "data",
+                    "feedback",
+                    "lookup",
+                    "reportCheckpoint",
+                    "transcript",
+                    "videoContent",
+                )
+            )
+            return {**empty, **fact}
     raise AgentError("RESULT_NOT_FOUND", 404)
 
 
 @router.get("/runs/{id}/events")
-async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-Event-ID", ge=0)):
+async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-Event-ID")):
     svc, p = await actor(request)
     first = await svc.record(p, id)
-    if after > len(first["events"]):
-        raise AgentError("INVALID_REQUEST")
+    if after < 0 or after > len(first["events"]):
+        raise AgentError("INVALID_CURSOR")
     if svc.streams.locked():
         raise AgentError("CAPACITY_EXCEEDED", 429)
     await svc.streams.acquire()
@@ -163,7 +175,7 @@ async def artifacts(request: Request, id: UUID):
     svc, p = await actor(request)
     await svc.owned(p, id)
     items = (await svc.store.get(p.owner, "artifacts", str(id)) or {}).get("items", [])
-    return [{k: v for k, v in item.items() if k != "content"} for item in items]
+    return [{k: v for k, v in item.items() if k not in {"content", "_private"}} for item in items]
 
 
 @router.get("/runs/{id}/artifacts/{artifact}")
@@ -180,36 +192,13 @@ async def artifact(request: Request, id: UUID, artifact: str):
 @router.get("/models")
 async def models(request: Request):
     svc, _ = await actor(request)
-    name = svc.settings.model_name
-    return [dict(id=name, label=name, model=name, revision=name)] if name else []
+    return svc.registry.choices()
 
 
 @router.get("/models/metadata")
 async def metadata(request: Request):
-    await actor(request)
-    return []  # No discovery endpoint configured. Do not invent context window sizes.
-
-
-def trace(row):
-    s = row["snapshot"]
-    public = {
-        "status": s["status"],
-        "steps": s["steps"],
-        "tools": row["tools"],
-        "modelCalls": s["totalModelCalls"],
-        "budgetTokens": row.get("usage", 0),
-        "errorCode": s["errorCode"],
-    }
-    data = json.dumps(public, sort_keys=True, separators=(",", ":")).encode()
-    span = s["traceId"][:16]
-    return dict(
-        runId=s["runId"],
-        traceId=s["traceId"],
-        spanId=span,
-        startedAt=s["createdAt"],
-        attributes=public,
-        payload=dict(direction="output", bytes=len(data), sha=hashlib.sha256(data).hexdigest()),
-    ), data
+    svc, _ = await actor(request)
+    return await svc.registry.discovery.list(svc.registry)
 
 
 @router.get("/traces/{traceId}")
@@ -219,14 +208,17 @@ async def traces(request: Request, traceId: str):
     index = await svc.store.get(p.owner, "traces", traceId)
     if not index:
         raise AgentError("TRACE_NOT_FOUND", 404)
-    obj, _ = trace(await svc.record(p, index["id"]))
-    return [obj]
+    spans, _ = telemetry.render(await svc.record(p, index["id"]))
+    if request.url.path.endswith("/records"):
+        return [telemetry.record(span) for span in spans]
+    return spans
 
 
 @router.get("/runs/{runId}/trace-payloads/{spanId}/{direction}/{bytes}/{sha}")
 async def details(request: Request, runId: UUID, spanId: str, direction: str, bytes: int, sha: str):
     svc, p = await actor(request)
-    obj, data = trace(await svc.record(p, runId))
+    spans, data = telemetry.render(await svc.record(p, runId))
+    obj = spans[0]
     if spanId != obj["spanId"] or obj["payload"] != dict(bytes=bytes, direction=direction, sha=sha):
         raise AgentError("TRACE_NOT_FOUND", 404)
     return Response(data, media_type="application/json")
@@ -243,7 +235,7 @@ def build_app(settings=None, transport=None):
         finally:
             await svc.close()
 
-    api = FastAPI(title="Echovideo Agent", version="0.1.0", lifespan=lifespan)
+    api = FastAPI(title="Echovideo Agent", version="0.2.0", lifespan=lifespan)
     for routes in (router, business.router, feedback.router, video.router, interaction.router, memory.router):
         api.include_router(routes, prefix="/api/agent")
 

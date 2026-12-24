@@ -6,12 +6,15 @@ from datetime import UTC, datetime
 
 import httpx
 
-from . import feedback, workflow
+from . import feedback, telemetry, workflow
 from .business import SHANGHAI, Business
 from .contracts import AgentError, Task
 from .ledger import ACTIVE, Ledger, fingerprint
-from .model import Model, Usage, usage
+from .model import Usage, usage
+from .objects import Vault
+from .registry import Registry
 from .store import Store
+from .video import start_workers, stop_workers
 
 log = logging.getLogger(__name__)
 
@@ -20,12 +23,13 @@ class Service:
     def __init__(self, settings, transport=None):
         self.settings = settings
         self.store = Store(settings.database)
+        self.vault = Vault(self.store, settings)
         self.ledger = Ledger(self.store, settings)
         self.client = httpx.AsyncClient(
             transport=transport, follow_redirects=False, trust_env=False, timeout=15
         )
         self.bridge = Business(settings.bridge_url, self.client)
-        self.model = Model(self.client, settings) if settings.model_name else None
+        self.registry = Registry(self.client, settings)
         self.allow_publish = settings.allow_publish
         self.graph = workflow.build()
         self.background = set()
@@ -34,6 +38,10 @@ class Service:
         self.streams = asyncio.Semaphore(64)
         self.inflight = {}
         self.watch = None
+
+    @property
+    def model(self):
+        return self.registry.model
 
     def spawn(self, coro):
         task = asyncio.create_task(coro)
@@ -54,25 +62,45 @@ class Service:
         if not await self.store.replace("_", "schema", "site", None, binding):
             if await self.store.get("_", "schema", "site") != binding:
                 raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
+        await self.vault.bind()
         await self.recover()
+        self.feedback_warmer = feedback.start_warmer(self)
+        await start_workers(self)
         self.watch = self.spawn(self.expire())
+        if self.settings.trace_dir or self.settings.otlp_url:
+            self.exporter = self.spawn(telemetry.dispatch(self))
 
     async def close(self):
         # Finish outstanding database statements before closing the single connection.
         if self.watch:
             self.watch.cancel()
+        if exporter := getattr(self, "exporter", None):
+            exporter.cancel()
+        if warmer := getattr(self, "feedback_warmer", None):
+            warmer.cancel()
+        await stop_workers(self)
         pending = list(self.background)
         if pending:
             _, unfinished = await asyncio.wait(pending, timeout=2)
             for worker in unfinished:
                 worker.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
+        if getattr(self, "exporter", None):
+            try:
+                async with asyncio.timeout(2):
+                    await telemetry.flush(self)
+            except (TimeoutError, AgentError):
+                pass
         await self.client.aclose()
         await self.store.close()
 
     async def expire(self):
+        sweep_at = 0
         while True:
             await asyncio.sleep(1)
+            if self.vault.backend and asyncio.get_running_loop().time() >= sweep_at:
+                await self.vault.sweep()
+                sweep_at = asyncio.get_running_loop().time() + 60
             for rid, info in (await self.store.scan("_", "active")).items():
                 if datetime.fromisoformat(info["deadline"]) <= datetime.now(UTC):
                     try:
@@ -93,14 +121,36 @@ class Service:
             status = row["snapshot"]["status"]
             if status == "RUNNING":
                 await self.ledger.stop(owner, rid, code="RUNNER_LOST")
-            elif row["model"] != self.settings.model_name:
-                await self.ledger.stop(owner, rid, code="MODEL_REVISION_UNAVAILABLE")
-            elif datetime.fromisoformat(row["deadline"]) <= datetime.now(UTC):
+                continue
+            try:
+                self.registry.restore(row)
+            except AgentError as exc:
+                await self.ledger.stop(owner, rid, code=exc.code)
+                continue
+            if datetime.fromisoformat(row["deadline"]) <= datetime.now(UTC):
                 await self.ledger.stop(owner, rid, code="DEADLINE_EXCEEDED")
             elif status == "WAITING_OPERATION":
                 # A crash can separate durable job pause and foreground handoff.
                 job = await self.store.get(owner, "feedback_jobs", rid)
                 op = row["snapshot"].get("operation") or {}
+                if (
+                    op.get("id") != rid
+                    or op.get("kind") != "feedback-analysis"
+                    or (job and job.get("job_id") != rid)
+                ):
+                    await self.ledger.stop(owner, rid, code="INVALID_OPERATION_STATE")
+                    continue
+                if (
+                    job
+                    and job.get("job_id") == rid == op.get("id")
+                    and feedback.recoverable(job)
+                    and owner not in demo
+                ):
+                    job["phase"] = "WAITING_AUTH"
+                    await self.store.put(owner, "feedback_jobs", rid, job)
+                if job and job.get("workflow") == "feedback-v2" and not feedback.recoverable(job):
+                    await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
+                    continue
                 if job and job.get("job_id") == rid == op.get("id") and job.get("phase") == "WAITING_AUTH":
                     if datetime.fromisoformat(job["deadline"]) <= datetime.now(UTC):
                         await self.ledger.stop(owner, rid, code="DEADLINE_EXCEEDED")
@@ -109,7 +159,7 @@ class Service:
                             owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "waiting_auth"
                         )
                     continue
-                if self.model or owner not in demo:
+                if owner not in demo or (self.model and not feedback.recoverable(job)):
                     # No raw business credential is persisted. Never guess a paid call's outcome.
                     await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
                 else:
@@ -152,13 +202,14 @@ class Service:
             doc = await self.store.get(p.owner, "artifacts", str(run_id))
             for artifact in (doc or {}).get("items", []):
                 if str(artifact["id"]) == str(artifact_id):
-                    return artifact
+                    item = await self.vault.read(p.owner, str(run_id), artifact)
+                    await self.owned(p, run_id)
+                    return item
         raise AgentError("RESULT_NOT_FOUND", 404)
 
     async def create(self, p, body, key):
-        if body.get("modelId") and body["modelId"] != self.settings.model_name:
-            raise AgentError("MODEL_NOT_AVAILABLE")
-        row, fresh = await self.ledger.admit(p, body, key)
+        # Resolve only after idempotency lookup. A catalog change must not orphan a retried run.
+        row, fresh = await self.ledger.admit(p, body, key, lambda: self.registry.select(body.get("modelId")))
         if fresh:
             self.schedule(p, row["snapshot"]["runId"])
         else:
@@ -214,12 +265,25 @@ class Service:
         )
 
     async def work(self, p, rid, resume=False):
-        counter = Usage()
+        async def checkpoint():
+            row = await self.store.get(p.owner, "runs", rid)
+            if not row or row["snapshot"]["status"] not in ACTIVE:
+                raise AgentError("RUN_INACTIVE")
+
+        counter = Usage(checkpoint=checkpoint)
         token = usage.set(counter)
+        try:
+            await self.run_metered(p, rid, counter, resume)
+        finally:
+            usage.reset(token)
+
+    async def run_metered(self, p, rid, counter, resume):
+        pin = None
         try:
             row = await self.store.get(p.owner, "runs", rid)
             if not row or row["snapshot"]["status"] not in ACTIVE:
                 return
+            pin = self.registry.pinned.set(self.registry.restore(row))
             remain = (datetime.fromisoformat(row["deadline"]) - datetime.now(UTC)).total_seconds()
             if remain <= 0:
                 raise AgentError("DEADLINE_EXCEEDED")
@@ -234,7 +298,8 @@ class Service:
             log.error("Run %s failed [%s]", rid, type(exc).__name__)
             code = "INTERNAL_ERROR"
         finally:
-            usage.reset(token)
+            if pin is not None:
+                self.registry.pinned.reset(pin)
         if code == "WAITING_AUTH":
             if await self.ledger.transition(
                 p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "waiting_auth"
@@ -265,11 +330,14 @@ class Service:
                     p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "processing"
                 ):
                     return
-                result = await feedback.execute(self, task)
+                result = await workflow.operation(ctx, state if not resume else None)
             async with self.slots:
                 if not await self.ledger.transition(p.owner, rid, "WAITING_OPERATION", "RUNNING", "resuming"):
                     return
                 state = await self.graph.ainvoke({"outcome": result}, context=ctx)
         out = state["outcome"]
         await self.check_meta(p, out.meta)
+        if out.artifacts and self.vault.backend:
+            out.artifacts = await self.vault.stage(p.owner, rid, out.artifacts)
+            await self.check_meta(p, out.meta)
         await self.ledger.deliver(p, rid, out, counter.calls, counter.tokens)

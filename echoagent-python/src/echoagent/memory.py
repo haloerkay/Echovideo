@@ -1,18 +1,30 @@
 """Observable memory API. Reads are version-checked, scoped and opt-in."""
 
+import os
 import re
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Depends, Header, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from .business import valid_id
+from .business import java_length, valid_id
 from .contracts import AgentError
 from .ledger import fingerprint, stamp
 
-router = APIRouter()
+
+def enabled():
+    # Existing Python installations expose this API unless disabled explicitly.
+    return os.getenv("ECHO_MEMORY_ENABLED", "1") == "1"
+
+
+async def deployed():
+    if not enabled():
+        raise AgentError("NOT_FOUND", 404)
+
+
+router = APIRouter(dependencies=[Depends(deployed)])
 DEFAULT = {
     "sequence": 0,
     "consentEpoch": 0,
@@ -100,7 +112,12 @@ async def authorize(svc, p, scope):
 
 
 async def settings(store, owner):
-    return await store.get(owner, "prefs", "memory") or DEFAULT.copy()
+    if not enabled():
+        return {**DEFAULT, "mode": "OFF"}
+    return await store.get(owner, "prefs", "memory") or {
+        **DEFAULT,
+        "autoExtract": os.getenv("ECHO_MEMORY_AUTO_EXTRACT") == "1",
+    }
 
 
 @router.get("/memory-settings")
@@ -125,6 +142,8 @@ async def configure(request, version, **changes):
         conf = await settings(tx, p.owner)
         if conf["version"] != version:
             raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        if changes.get("mode") == conf["mode"]:
+            return conf
         conf.update(changes, version=version + 1, consentEpoch=conf["consentEpoch"] + 1)
         await tx.put(p.owner, "prefs", "memory", conf)
         return conf
@@ -133,17 +152,23 @@ async def configure(request, version, **changes):
 @router.get("/memory-topics")
 async def topics(request: Request):
     svc, p = await actor(request)
-    return list((await svc.store.scan(p.owner, "topics")).values())
+    return sorted((await svc.store.scan(p.owner, "topics")).values(), key=lambda t: t["name"].casefold())
 
 
 @router.post("/memory-topics")
 async def topic(request: Request, body: Topic):
     svc, p = await actor(request)
-    if not body.name.strip():
+    name = body.name.strip()
+    if not name or java_length(name) > 40 or re.search(r"[\x00-\x1f\x7f-\x9f]", name):
         raise AgentError("INVALID_REQUEST")
-    tid = str(uuid4())
-    await svc.store.put(p.owner, "topics", tid, {"id": tid, "name": body.name.strip()})
-    return {"id": tid}
+    # Reuse the first spelling and ID across concurrent retries.
+    async with svc.store.transaction() as tx:
+        for item in (await tx.scan(p.owner, "topics")).values():
+            if item["name"].casefold() == name.casefold():
+                return {"id": item["id"]}
+        tid = str(uuid4())
+        await tx.put(p.owner, "topics", tid, {"id": tid, "name": name})
+        return {"id": tid}
 
 
 def visible(item):
@@ -161,19 +186,21 @@ async def page(
     query: str = "",
 ):
     svc, p = await actor(request)
-    if not 1 <= limit <= 100:
+    if not 1 <= limit <= 50 or not 0 < beforeSequence < 2**63 or len(query.encode()) > 256:
         raise AgentError("INVALID_REQUEST")
     try:
         scope = Scope(type=scopeType, key=scopeKey).model_dump()
     except ValueError:
         raise AgentError("INVALID_REQUEST") from None
-    await authorize(svc, p, scope)
+    if scope["type"] == "VIDEO":
+        await authorize(svc, p, scope)
+    terms = query.casefold().split()
     entries = [
         entry
         for entry in (await svc.store.scan(p.owner, "memory")).values()
         if entry["content"]["scope"] == scope
         and entry["sequence"] < beforeSequence
-        and query.casefold() in entry["content"]["text"].casefold()
+        and (not terms or any(term in entry["content"]["text"].casefold() for term in terms))
         and visible(entry)
     ]
     entries.sort(key=lambda e: e["sequence"], reverse=True)
@@ -181,7 +208,7 @@ async def page(
     return dict(
         items=items,
         moreAvailable=len(entries) > limit,
-        nextBeforeSequence=items[-1]["sequence"] if items else 0,
+        nextBeforeSequence=items[-1]["sequence"] if len(entries) > limit else 0,
     )
 
 
@@ -209,6 +236,9 @@ async def write(request, action, key, mid=None, version=0, content=None):
             if prior["digest"] != digest:
                 raise AgentError("IDEMPOTENCY_CONFLICT", 409)
             return prior["receipt"]
+        if content and content["scope"]["type"] == "TOPIC":
+            if not await tx.get(o, "topics", content["scope"]["key"]):
+                raise AgentError("MEMORY_NOT_FOUND", 404)
         if mid:
             if not old:
                 raise AgentError("MEMORY_NOT_FOUND", 404)
@@ -217,17 +247,23 @@ async def write(request, action, key, mid=None, version=0, content=None):
         conf = await settings(tx, o)
         conf["sequence"] += 1
         if action == "RESET":
-            for name in ("memory", "topics", "memory_keys", "memory_jobs", "memory_retry"):
+            # Preserve receipts and topic names. A delayed CREATE must not resurrect forgotten content.
+            for name in ("memory", "memory_jobs", "memory_retry"):
                 for k in await tx.scan(o, name):
                     await tx.delete(o, name, k)
             conf["eraseEpoch"] += 1
+            mid = str(UUID(int=0))
         elif action == "DELETE":
             await tx.delete(o, "memory", mid)
+            conf["eraseEpoch"] += 1
         else:
             if not mid and version != 0:
                 raise AgentError("INVALID_REQUEST")
             if conf["mode"] != "ON":
-                raise AgentError("MEMORY_UNAVAILABLE", 503)
+                raise AgentError("MEMORY_DISABLED")
+            if content["expiresAt"] and datetime.fromisoformat(content["expiresAt"]) <= datetime.now(UTC):
+                raise AgentError("INVALID_REQUEST")
+            version += 1
             mid = mid or str(uuid4())
             await tx.put(
                 o,
@@ -235,13 +271,14 @@ async def write(request, action, key, mid=None, version=0, content=None):
                 mid,
                 dict(
                     id=mid,
-                    version=version + 1,
+                    version=version,
                     sequence=conf["sequence"],
                     content=content,
-                    createdAt=old["createdAt"] if old else stamp(),
+                    createdAt=stamp(),
                 ),
             )
-        receipt = dict(id=mid, version=version + 1, sequence=conf["sequence"], action=action)
+        label = {"CREATE": "CREATED", "UPDATE": "UPDATED", "DELETE": "DELETED", "RESET": "RESET"}[action]
+        receipt = dict(id=mid, version=version, sequence=conf["sequence"], action=label)
         await tx.put(o, "prefs", "memory", conf)
         await tx.put(o, "memory_keys", key, {"receipt": receipt, "digest": digest})
         return receipt
@@ -263,6 +300,8 @@ async def update(request: Request, id: UUID, body: Change, key: str = Key):
 
 @router.delete("/memories/{id}")
 async def delete(request: Request, id: UUID, expectedVersion: int, key: str = Key):
+    if not 0 < expectedVersion < 2**63:
+        raise AgentError("INVALID_REQUEST")
     return await write(request, "DELETE", key, str(id), expectedVersion)
 
 
@@ -276,13 +315,28 @@ async def used(request: Request, runId: UUID):
     svc, p = await actor(request)
     row = await svc.record(p, runId)
     refs = row["meta"].get("memoryRefs", [])
-    conf = await settings(svc.store, p.owner)
+    # Historical references are stored with the run. Only show the precise version
+    # that was actually consumed, never the current replacement or an erased copy.
     items = []
-    for ref in refs:
-        entry = await svc.store.get(p.owner, "memory", ref["id"])
-        ok = bool(entry and entry["version"] == ref["version"] and visible(entry) and conf["mode"] != "OFF")
-        items.append(dict(ref, available=ok, **({"content": entry["content"]} if ok else {})))
-    return {"items": items}
+    seen = set()
+    async with svc.store.transaction() as tx:
+        conf = await settings(tx, p.owner)
+        for ref in refs:
+            identity = ref["id"], ref["version"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            entry = await tx.get(p.owner, "memory", ref["id"])
+            item = dict(id=ref["id"], version=ref["version"], initial=ref["initial"], available=False)
+            if entry and entry["version"] == ref["version"] and visible(entry) and conf["mode"] != "OFF":
+                item.update(available=True, content=entry["content"])
+            items.append(item)
+    response = {"items": items}
+    if refs and "snapshotSequence" in refs[0]:
+        response["snapshotSequence"] = refs[0]["snapshotSequence"]
+    elif "memorySequence" in row:
+        response["snapshotSequence"] = row["memorySequence"]
+    return response
 
 
 @router.get("/runs/{runId}/memory-jobs")
@@ -299,15 +353,17 @@ async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
     await svc.owned(p, runId)
     job = await svc.store.get(p.owner, "memory_jobs", str(runId))
     if not job or job["id"] != str(jobId):
+        if svc.bridge.base_url is None:
+            raise AgentError("MEMORY_SOURCE_UNAVAILABLE")
         raise AgentError("MEMORY_NOT_FOUND", 404)
-    if job["status"] != "FAILED":
-        raise AgentError("INVALID_OPERATION_STATE")
     async with svc.store.transaction() as tx:
         key_hash = fingerprint([str(runId), str(jobId)])
         if seen := await tx.get(p.owner, "memory_retry", key):
             if seen["hash"] != key_hash:
                 raise AgentError("IDEMPOTENCY_CONFLICT", 409)
             return seen["result"]
+        if job["status"] != "FAILED" or job != await tx.get(p.owner, "memory_jobs", str(runId)):
+            raise AgentError("INVALID_OPERATION_STATE")
         result = await extract(tx, p, str(runId), job["epoch"], job["eraseEpoch"], job)
         if not result:
             raise AgentError("INVALID_OPERATION_STATE")
@@ -356,6 +412,7 @@ async def extract(tx, p, rid, epoch, erase, prior=None):
             ),
         )
         await tx.put(p.owner, "prefs", "memory", conf)
+        job.pop("errorCode", None)
         job.update(status="SUCCEEDED")
     await tx.put(p.owner, "memory_jobs", rid, job)
     return job
@@ -363,10 +420,11 @@ async def extract(tx, p, rid, epoch, erase, prior=None):
 
 async def for_chat(svc, p):
     # Sending preferences to a model requires explicit deployment opt-in.
-    if not svc.settings.share_preferences:
+    if not enabled() or not svc.settings.share_preferences:
         return [], []
     async with svc.store.transaction() as tx:
-        if (await settings(tx, p.owner))["mode"] == "OFF":
+        conf = await settings(tx, p.owner)
+        if conf["mode"] == "OFF":
             return [], []
         rows = (await tx.scan(p.owner, "memory")).values()
         safe = [
@@ -378,5 +436,6 @@ async def for_chat(svc, p):
         ]
     selected = sorted(safe, key=lambda item: -item["sequence"])[:4]
     return [x["content"]["text"] for x in selected], [
-        dict(id=x["id"], version=x["version"], initial=True) for x in selected
+        dict(id=x["id"], version=x["version"], initial=True, snapshotSequence=conf["sequence"])
+        for x in selected
     ]

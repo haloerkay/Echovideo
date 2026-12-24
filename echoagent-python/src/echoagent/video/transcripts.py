@@ -3,16 +3,15 @@
 import asyncio
 import re
 import unicodedata
-from datetime import datetime, timedelta
 from typing import Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, uuid5
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from ..business import java_length
 from ..contracts import AgentError
-from .analysis import demo_caption, timed, transcribe
-from .bridge import changed, check, digest, encode, now, video, window
+from .analysis import demo_caption, timed
+from .bridge import changed, check, digest, encode, window
 
 
 class Query(BaseModel):
@@ -44,7 +43,7 @@ class Query(BaseModel):
 class Citation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     context: Query
-    citationId: str
+    citationId: str | None = None
 
 
 def scope(identity, q):
@@ -133,6 +132,36 @@ def demo_fixtures(v, identity):
     return result
 
 
+def checked_clip(v, identity, row):
+    """Treat malformed durable results like a missing object, never partial proof."""
+    try:
+        body = row["body"]
+        clip = body["transcript"]
+        check(row["digest"] == digest(body) and body == receipt(v, identity, clip))
+        a, b = clip["clipStartMs"], clip["clipEndMs"]
+        check(type(a) is int and type(b) is int and 0 <= a < b <= identity["durationMs"])
+        segments = clip["segments"]
+        check(isinstance(segments, list) and len(segments) <= 2048)
+        check(clip["state"] == ("AVAILABLE" if segments else "NO_TRANSCRIPT"))
+        check(isinstance(clip["rawText"], str) and java_length(clip["rawText"]) <= 12000)
+        check(segments or not clip["rawText"].strip())
+        check(clip["precision"] in ("CLIP", "SEGMENT"))
+        previous = a
+        total = 0
+        for segment in segments:
+            start, end = segment["startMs"], segment["endMs"]
+            check(type(start) is int and type(end) is int and previous <= start < end <= b)
+            check(isinstance(segment["text"], str) and segment["text"].strip())
+            if clip["precision"] == "CLIP":
+                check(len(segments) == 1 and (start, end) == (a, b))
+            previous = start
+            total += java_length(segment["text"])
+        check(total <= 12000)
+        return clip
+    except (AgentError, KeyError, ValueError, TypeError, RecursionError):
+        raise AgentError("CONTENT_RESULT_UNAVAILABLE", 503) from None
+
+
 async def read(v, p, vid, q, citation=None):
     if v.queries.locked():
         raise AgentError("CONTENT_QUERY_BUSY", 429)
@@ -163,29 +192,37 @@ async def _read(v, p, vid, q, citation):
     flags = set()
     items = []
     budget = 4_194_304
-    count = 0
+    candidates = []
     for job, row in jobs.items():
-        body = row["body"]
-        clip = body["transcript"]
-        a, b = clip["clipStartMs"], clip["clipEndMs"]
-        if a >= end or b <= start:
-            continue
-        count += 1
-        if count > 128:
-            flags.add("CANDIDATE_LIMIT")
-            break
-        if a < allowed or b > end:
-            flags.add("DEPENDENCY_OUTSIDE_WINDOW")
-            continue
-        size = len(encode(body))
-        if size > min(budget, 2_000_000):
-            flags.add("READ_LIMIT")
-            break
-        budget -= size
-        if row["digest"] != digest(body) or body != receipt(v, identity, clip):
+        try:
+            clip = row["body"]["transcript"]
+            a, b = clip["clipStartMs"], clip["clipEndMs"]
+            if type(a) is not int or type(b) is not int:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
             check(citation is None, "CONTENT_RESULT_UNAVAILABLE", 503)
             flags.add("RESULT_UNAVAILABLE")
             continue
+        if a < end and b > start:
+            candidates.append((a, job, b, row))
+    if len(candidates) > 128:
+        flags.add("CANDIDATE_LIMIT")
+    for a, job, b, row in sorted(candidates)[:128]:
+        if a < allowed or b > end:
+            flags.add("DEPENDENCY_OUTSIDE_WINDOW")
+            continue
+        size = len(encode(row["body"]))
+        if size > min(budget, 2_000_000):
+            flags.add("READ_LIMIT")
+            break
+        try:
+            clip = checked_clip(v, identity, row)
+        except AgentError:
+            budget -= min(budget, 2_000_000)
+            check(citation is None, "CONTENT_RESULT_UNAVAILABLE", 503)
+            flags.add("RESULT_UNAVAILABLE")
+            continue
+        budget -= size
         ranges.append((max(a, start), min(b, end)))
         if clip["state"] == "NO_TRANSCRIPT":
             flags.add("NO_TRANSCRIPT")
@@ -194,7 +231,14 @@ async def _read(v, p, vid, q, citation):
                 continue
             ref = f"ts:{job}:{i}:{row['digest']}"
             if citation is None or ref == citation:
-                items.append({"citationId": ref, "precision": clip["precision"], **s})
+                items.append(
+                    {
+                        "citationId": ref,
+                        "precision": clip["precision"],
+                        "text": s["text"],
+                        **window(s["startMs"], s["endMs"]),
+                    }
+                )
     changed(await v.identity(p, vid) == identity)
     if citation is not None:
         check(len(items) == 1, "CONTENT_CITATION_NOT_FOUND", 404)
@@ -219,68 +263,18 @@ async def _read(v, p, vid, q, citation):
     }
 
 
-async def prepare_transcript(svc, p, vid, *, request_id: UUID, source_version, start, end, anchor):
-    """Explicit worker entry point. No query, chat or notes endpoint invokes it."""
-    v = video(svc)
-    identity = await v.identity(p, vid)
-    changed(identity["asset"]["sourceVersion"] == source_version)
-    check(
-        isinstance(request_id, UUID)
-        and all(type(n) is int for n in (start, end, anchor))
-        and 0 <= start < end <= anchor <= identity["durationMs"]
-        and end - start <= 30000,
-        "INVALID_REQUEST",
+async def prepare_transcript(svc, p, vid, *, request_id, source_version, start, end, anchor):
+    """Compatibility entry point that waits for publication. No viewer query submits work."""
+    from .production import submit
+
+    return await submit(
+        svc,
+        p,
+        vid,
+        request_id=request_id,
+        source_version=source_version,
+        start=start,
+        end=end,
+        anchor=anchor,
+        wait=True,
     )
-    v.require_models(vision=False, audio=True, processing=True)
-    job = str(request_id)
-    key = namespace(v, identity)
-    work = ("video-workers", "transcription", job)
-    binding = digest([p.owner, identity, start, end, anchor, v.stage])
-    # Inspect the previous receipt before requesting a new short-lived grant. An expired
-    # grant must not make a completed request unavailable or force a duplicate ASR call.
-    prior = await svc.store.get(*work)
-    check(not prior or prior["binding"] == binding, "IDEMPOTENCY_CONFLICT", 409)
-    if prior and prior["status"] == "SUCCEEDED":
-        return job
-    check(not prior or datetime.fromisoformat(prior["leaseUntil"]) <= now(), "CONTENT_QUERY_BUSY", 429)
-    grant = await v.grant(identity, request_id=job if not prior else None)
-    await v.checkpoint(grant, "ADMISSION")
-    async with svc.store.transaction() as tx:
-        old = await tx.get(*work)
-        check(not old or old["binding"] == binding, "IDEMPOTENCY_CONFLICT", 409)
-        if old and old["status"] == "SUCCEEDED":
-            return job
-        check(not old or datetime.fromisoformat(old["leaseUntil"]) <= now(), "CONTENT_QUERY_BUSY", 429)
-        lease = min(now() + timedelta(seconds=180), datetime.fromisoformat(grant["expiresAt"]))
-        state = {
-            "binding": binding,
-            "fence": 1 if not old else old["fence"] + 1,
-            "leaseUntil": lease.isoformat(),
-            "status": "RUNNING",
-            "staged": old and old["staged"],
-        }
-        await tx.put(*work, state)
-    await v.checkpoint(grant, "CLAIM")
-    if not state["staged"]:
-        media = await v.processing_media(grant, identity["durationMs"], start, end, True)
-        await v.checkpoint(grant, "DISPATCH")
-        check(now() < lease, "CONTENT_QUERY_TIMEOUT", 504)
-        body = receipt(v, identity, await transcribe(v, media))
-        staged = {**state, "staged": {"digest": digest(body), "body": body}}
-        check(now() < lease and await svc.store.replace(*work, state, staged), "STORAGE_FENCED", 409)
-        state = staged
-    row = state["staged"]
-    clip = row["body"]["transcript"]
-    check(
-        row["digest"] == digest(row["body"])
-        and row["body"] == receipt(v, identity, clip)
-        and (clip["clipStartMs"], clip["clipEndMs"]) == (start, end),
-        "CONTENT_RESULT_UNAVAILABLE",
-        503,
-    )
-    await v.checkpoint(grant, "COMMIT")
-    async with svc.store.transaction() as tx:
-        check(await tx.get(*work) == state and now() < lease, "STORAGE_FENCED", 409)
-        await tx.put(*key, job, row)
-        await tx.put(*work, {**state, "status": "SUCCEEDED", "staged": None})
-    return job

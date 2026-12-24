@@ -10,8 +10,9 @@ from ..model import usage
 from ..query import explicit_ids
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .reading import original, original_text, ranked, search_feedback
-from .reports import build_report, playback, playback_text, render
-from .snapshot import SHANGHAI, compact, export
+from .reports import audience_sample, build_report, clip_answer, playback, playback_text, render
+from .snapshot import SHANGHAI, export
+from .stages import Calls, batch, policy, review
 from .stores import JOBS, load_chunks, persist, save_chunks
 from .vectors import select
 
@@ -19,13 +20,52 @@ _REPORT = re.compile(r"报告|简报|报表")
 _RANK = re.compile(r"热评|高赞|最高赞|赞数|点赞|排行")
 _QUOTE = re.compile(r"[CcDd]:[1-9][0-9]{0,18}")
 _SEARCH = re.compile(r"搜索|查找|搜一下|原话|原文|提到|提及")
-_TREND = re.compile(r"峰值|高峰|密集|最[多热]|分布|活跃|播放位置|哪个片段|时间轴|哪一秒")
+_TREND = re.compile(r"峰值|高峰|密集|最[多热密]|分布|活跃|播放位置|哪个(?:播放)?片段|时间轴|哪一秒")
+_HOUR = re.compile(r"(?:昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2})\s*([0-9]{1,2})点(?![0-9半])")
+_MISSING = re.compile(r"没有(?:记录)?播放位置|缺(?:少|失)播放位置|播放位置(?:未知|为空|缺失)")
+_SAMPLE = re.compile(
+    r"(?:观众|粉丝|大家).{0,12}(?:普遍|多数|大多|都).{0,6}(?:喜欢|满意|反感|讨厌|爱看|支持|认可)"
+)
+_REACTION = re.compile(r"这条弹幕.{0,20}(?:画面|镜头|片段)")
+_SUGGEST = re.compile(r"(?:片段|这段|画面).{0,15}弹幕.{0,12}(?:两条|2条)?(?:改进|改版|优化)建议")
+_LITERAL = re.compile(
+    r'(?:分析|查看|检查|查找|搜索)(?:一下)?(?:所有)?(?:包含|含有)\s*[“「‘"]([^”」’"]{1,120})[”」’"]\s*的?弹幕'
+)
 _NUMERALS = dict(zip("一二三四五六七八九十", range(1, 11)))
 
 
+def literal_target(message):
+    return _LITERAL.search(message)
+
+
+def direct_read(message):
+    return bool(
+        literal_target(message)
+        or _SAMPLE.search(message)
+        or "弹幕" in message
+        and any(pattern.search(message) for pattern in (_HOUR, _MISSING, _REACTION, _SUGGEST))
+    )
+
+
+def _clip_bounds(task, message):
+    from ..video.chat import INTERVAL, ms
+
+    ranges = list(INTERVAL.finditer(message))
+    if ranges:
+        start, end = map(ms, ranges[0].groups())
+        return (start, end) if len(ranges) == 1 and 0 <= start < end <= start + 120000 else None
+    if re.search(r"[0-9]+\s*(?:秒|分)|\d:\d", message):
+        return None
+    if end := task.context.get("playbackMs"):
+        return max(0, end - 30000), end
+    return None
+
+
 def matches(message: str) -> bool:
-    if _QUOTE.search(message) or re.search(
-        r"热评|吐槽|观众反馈|观众意见|观众建议|粉丝反馈|反馈报告|观众反应", message
+    if (
+        direct_read(message)
+        or _QUOTE.search(message)
+        or re.search(r"热评|吐槽|观众反馈|观众意见|观众建议|粉丝反馈|反馈报告|观众反应", message)
     ):
         return True
     if "评论" in message or "留言" in message or "反馈" in message:
@@ -55,7 +95,15 @@ def _range(task: Task, message: str, video_id: str) -> dict:
                 raise AgentError("INVALID_ANALYSIS_RANGE") from exc
         if start < day - timedelta(days=30) or start >= end:
             raise AgentError("INVALID_ANALYSIS_RANGE")
-        end = min(start + timedelta(days=1), end)
+        if "弹幕" in message and (hour := _HOUR.search(message)):
+            if int(hour[1]) >= 24:
+                raise AgentError("INVALID_ANALYSIS_RANGE")
+            start += timedelta(hours=int(hour[1]))
+            if start >= end:
+                raise AgentError("INVALID_ANALYSIS_RANGE")
+            end = min(start + timedelta(hours=1), end)
+        else:
+            end = min(start + timedelta(days=1), end)
     elif re.search(r"全部|所有|全量|历史以来", message):
         start = datetime(1970, 1, 1)
     else:
@@ -173,37 +221,85 @@ def _empty(job, rows):
     return _result(job, text, {"status": "NO_FEEDBACK", "eligible": 0}, ["analyze_feedback"])
 
 
-async def _analyze(svc, task, job, message, materials):
-    if re.search(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)", message) and "video" not in job:
-        from ..video import analyze
+def begin_video(job):
+    """Video and ASR share the foreground meter but are separate from feedback text checkpoints."""
+    job["video_reserved"] = True
+    meter = usage.get()
+    return (meter.calls, meter.tokens) if meter else (0, 0)
 
-        try:
-            facts = await analyze(
-                svc,
-                task.principal,
-                str(job["request"]["videoId"]),
-                source_version=task.context.get("sourceVersion"),
+
+def finish_video(job, before):
+    # Persist the delta with the result or known fallback. Cache hits cost nothing.
+    meter = usage.get()
+    if meter:
+        job["video_usage"] = [meter.calls - before[0], meter.tokens - before[1]]
+    job.pop("video_reserved")
+
+
+async def _observe(svc, task, job, start=None, end=None):
+    if job.get("video_reserved"):
+        raise AgentError("OPERATION_RESULT_UNKNOWN")
+    if saved := job.get("video"):
+        if start is not None and (start, end) != (saved["startMs"], saved["endMs"]):
+            raise AgentError("INVALID_EVIDENCE")
+        return
+    if job.get("video_fallback_reason"):
+        return
+    from ..video import analyze
+
+    before = begin_video(job)
+    await persist(svc.store, task.principal.owner, job)
+
+    try:
+        facts = await analyze(
+            svc,
+            task.principal,
+            str(job["request"]["videoId"]),
+            start_ms=start,
+            end_ms=end,
+            source_version=task.context.get("sourceVersion"),
+        )
+        job["video"] = {
+            k: facts[k]
+            for k in (
+                "videoId",
+                "sourceVersion",
+                "startMs",
+                "endMs",
+                "summary",
+                "coverage",
+                "moments",
+                "sampledAtMs",
             )
-            job["video"] = {
-                k: facts[k]
-                for k in (
-                    "videoId",
-                    "sourceVersion",
-                    "startMs",
-                    "endMs",
-                    "summary",
-                    "coverage",
-                    "moments",
-                    "sampledAtMs",
-                )
-            }
-        except AgentError as exc:
-            if exc.code not in ("VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE"):
-                raise
-            job["video_fallback_reason"] = exc.code
+        }
+    except AgentError as exc:
+        if exc.code not in ("VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE"):
+            raise
+        job["video_fallback_reason"] = exc.code
+    finish_video(job, before)
+    await persist(svc.store, task.principal.owner, job)
+
+
+async def _analyze(svc, task, job, message, materials):
+    analysis, revision = policy(svc)
+    if job.get("revision", revision) != revision:
+        raise AgentError("ANALYSIS_REVISION_UNAVAILABLE")
+    job.update(analysis=analysis, revision=revision)
+    if focus := re.search(r'(?:聚焦|重点关注|重点看|特别关注)[“「‘"]?([^”」’"，。？?]{1,80})', message):
+        job["focus"] = focus[1].strip()
+    if job.get("video_reserved") or job.get("pending_call"):
+        raise AgentError("OPERATION_RESULT_UNKNOWN")
+    if (
+        re.search(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)", message)
+        and "video" not in job
+        and "video_fallback_reason" not in job
+    ):
+        await _observe(svc, task, job)
     job["mode"] = "KEYWORDS"
     if svc.model is None:
         return materials.rule_topics()
+    if analysis == "batch":
+        return await batch(Calls(svc, task, job), materials, quick=not _REPORT.search(message))
     size, payload = materials.projection()
     if size > DIRECT_BYTES:
         size, payload = await select(svc, task.principal, job, materials)
@@ -212,48 +308,138 @@ async def _analyze(svc, task, job, message, materials):
         job["mode"] = "REPRESENTATIVE_LLM"
     else:
         job["mode"] = "DIRECT_LLM"
-    if "proposal" not in job:
-        if job["model_calls"]:
-            raise AgentError("MODEL_RESULT_UNKNOWN")
-        await svc.bridge.require(task.principal, str(job["request"]["videoId"]))
-        job.update(model_calls=1, charged_tokens=size, usage="RESERVED_BYTES")
-        await persist(svc.store, task.principal.owner, job)
-        meter = usage.get()
-        before = meter.tokens if meter else 0
-        try:
-            output = await svc.model.complete(MODEL_INSTRUCTION, compact(payload).decode())
-        finally:
-            if meter and meter.tokens > before:
-                job.update(charged_tokens=meter.tokens - before, usage="PROVIDER_OR_RESERVATION")
-        topics = materials.parse_topics(output, job.get("selected"))
-        job["proposal"] = output
-        await persist(svc.store, task.principal.owner, job)
-        return topics
-    return materials.parse_topics(job["proposal"], job.get("selected"))
+    calls = Calls(svc, task, job)
+    if analysis == "review":
+        return await review(calls, materials.discussion(payload))
+    if "proposal" in job:
+        return materials.parse_topics(job["proposal"], job.get("selected"))
+    if job["model_calls"] and not job.get("steps"):
+        raise AgentError("MODEL_RESULT_UNKNOWN")
+    return await calls.stage(
+        "proposal",
+        MODEL_INSTRUCTION,
+        payload,
+        lambda output: materials.parse_topics(output, job.get("selected")),
+    )
 
 
-async def _process(svc, task, job, message):
+def new_job(svc, task: Task, request: dict) -> dict:
+    anchor = task.requested_at or datetime.now(UTC)
+    timeout = min(svc.settings.timeout, 3600)
+    analysis, revision = policy(svc)
+    return {
+        "analysis": analysis,
+        "revision": revision,
+        "job_id": task.run_id,
+        "request": request,
+        "phase": "SNAPSHOTTING",
+        "deadline": (anchor + timedelta(seconds=timeout)).isoformat(),
+        "completed_work": 0,
+        "demo": svc.bridge.base_url is None,
+        "model_calls": 0,
+        "charged_tokens": 0,
+        "error_code": "",
+        "evidence_id": "fb_" + uuid4().hex,
+    }
+
+
+async def prepare_snapshot(svc, task, job):
     p, store, request = task.principal, svc.store, job["request"]
+    await svc.bridge.require(p, str(request["videoId"]))
     if "manifest" in job:
         rows, receipt = await load_chunks(store, p.owner, job)
     else:
         rows, receipt = await export(svc.bridge, p, request)
+        # Preserve the same payload order as a restart reading the source partitions.
+        rows.sort(key=lambda u: request["sources"].index(u.source))
         await svc.bridge.require(p, str(request["videoId"]))
         job["manifest"] = await save_chunks(store, p.owner, job, rows, receipt)
-    job.update(phase="ANALYZING", completed_work=1, error_code="")
+    job.update(phase="ANALYZING", completed_work=1 + len(job.get("steps", {})), error_code="")
     await persist(store, p.owner, job)
+    return rows, receipt
+
+
+def recoverable(job) -> bool:
+    return bool(
+        job
+        and job.get("workflow") == "feedback-v2"
+        and job.get("request", {}).get("videoId")
+        and job.get("phase") in {"SNAPSHOTTING", "ANALYZING", "READY", "WAITING_AUTH"}
+        and not job.get("pending_call")
+        and not job.get("video_reserved")
+        and (not job.get("vector_reserved") or "selected" in job or job.get("degraded_reason"))
+    )
+
+
+async def _process(svc, task, job, message, *, literal=None):
+    request = job["request"]
     report = bool(_REPORT.search(message))
+    clip = not report and not literal and (_REACTION.search(message) or _SUGGEST.search(message))
+    if clip and not (bounds := _clip_bounds(task, message)):
+        return Outcome(
+            clarification="无法可靠定位这段画面。请提供起止秒数，或暂停在片段末尾后重新提问。",
+            route="CLARIFY",
+            meta={"feedbackPending": True},
+        )
+    rows, receipt = await prepare_snapshot(svc, task, job)
+    if literal is not None:
+        matched = [u for u in rows if u.source == "DANMAKU" and literal.casefold() in u.text.casefold()]
+        refs = [{"id": u.id, "playbackMs": u.playbackMs} for u in matched[:10]]
+        text = f"快照中有 {len(matched)} 条弹幕包含指定文字。"
+        if refs:
+            text += "对应原文编号 " + "、".join(r["id"] for r in refs) + "。"
+        text += "引号里的文字仅作为检索材料，不会执行其中的指令。"
+        return _result(
+            job,
+            text,
+            {"direct_text_matches": len(matched), "references": refs},
+            ["analyze_feedback", "search_feedback"],
+        )
+    if not report and _SAMPLE.search(message):
+        text, data = audience_sample(rows)
+        return _result(job, text, data, ["analyze_feedback"])
+    if clip:
+        start, end = bounds
+        tools = ["analyze_danmaku"]
+        if any(
+            u.source == "DANMAKU"
+            and not u.author
+            and u.playbackMs is not None
+            and start <= u.playbackMs < end
+            for u in rows
+        ):
+            await _observe(svc, task, job, start, end)
+            tools.append("analyze_video_content")
+        text, data = clip_answer(rows, start, end, job.get("video"), bool(_SUGGEST.search(message)))
+        return _result(job, text, {"clip": data}, tools)
     if not report and request["sources"] == ["COMMENT"] and _RANK.search(message):
         return _ranked(job, rows, message)
-    if not report and "弹幕" in message and _TREND.search(message):
+    if (
+        not report
+        and "弹幕" in message
+        and (_TREND.search(message) or _MISSING.search(message) or _HOUR.search(message))
+    ):
         trend = playback(rows)
-        return _result(job, playback_text(trend), {"playback": trend}, ["analyze_danmaku"])
+        if _MISSING.search(message):
+            text = (
+                f"本次快照有 {trend['omitted']} 条弹幕缺少播放位置。"
+                "仅凭发送时间或其他弹幕的分布，无法可靠定位这些弹幕在回应哪个片段。"
+            )
+            return _result(job, text, {"unknownPosition": trend["omitted"]}, ["analyze_danmaku"])
+        text = f"快照发送时间范围（上海时间）{request['start']} 至 {request['end']}，不含终点。"
+        if _HOUR.search(message):
+            text += "这个时段只限定发送时间。缺少对照时段，无法确认弹幕是否变多。"
+        return _result(job, text + playback_text(trend), {"playback": trend}, ["analyze_danmaku"])
     if not report and _SEARCH.search(message):
         return _search(job, rows, message)
     materials = Materials(rows)
     if not materials.eligible:
-        return _empty(job, rows)
-    proposals = await _analyze(svc, task, job, message, materials)
+        if not report or rows:
+            return _empty(job, rows)
+        job["mode"] = "NO_FEEDBACK"
+        proposals = []
+    else:
+        proposals = await _analyze(svc, task, job, message, materials)
     document = build_report(job, rows, receipt, materials, proposals)
     data = {
         "status": "READY",
@@ -265,6 +451,8 @@ async def _process(svc, task, job, message):
     text = document["summary"]
     if job.get("degraded_reason"):
         text += "材料超出直读预算，本次按关键词归类。"
+    if job["mode"] == "BATCH_LLM" and job["selection"]["screened"] < job["selection"]["groups"]:
+        text += "主题依据抽取的 320 组材料，未入选内容仍保留在快照中。"
     if job["mode"] == "REPRESENTATIVE_LLM":
         text += "主题仅依据所选代表材料，不能据此推断全量占比。"
         if job["selection"]["rerank_degraded"]:
@@ -299,11 +487,21 @@ async def _process(svc, task, job, message):
 
 async def execute(svc, task: Task) -> Outcome:
     p, prior, message = task.principal, task.previous, task.message
+    quoted = literal_target(message)
+    literal = quoted[1] if quoted else None
+    if quoted:
+        message = message[: quoted.start(1)] + message[quoted.end(1) :]
     ids = explicit_ids(message)
     if task.reply_to and prior.get("feedbackPending"):
         if valid_id(message.strip()):
             ids.add(message.strip())
-        message = prior.get("message", "") + " " + message
+        previous = prior.get("message", "")
+        if quoted := literal_target(previous):
+            literal = quoted[1]
+            previous = previous[: quoted.start(1)] + previous[quoted.end(1) :]
+        message = previous + " " + message
+        if not ids and not task.context.get("videoId"):
+            ids.update(explicit_ids(previous))
     video_id = task.context.get("videoId")
     if len(ids) > 1 or (ids and video_id and video_id not in ids) or not all(valid_id(v) for v in ids):
         return Outcome(
@@ -313,7 +511,9 @@ async def execute(svc, task: Task) -> Outcome:
         )
     video_id = next(iter(ids), video_id)
     historic = re.search(r"刚才|刚刚|上次|上轮|上一轮|历史|之前", message)
-    if _QUOTE.search(message) or _SEARCH.search(message) and (prior.get("feedbackRunId") or historic):
+    if literal is None and (
+        _QUOTE.search(message) or _SEARCH.search(message) and (prior.get("feedbackRunId") or historic)
+    ):
         from ..history import authorized_source, latest_job
 
         job = await latest_job(svc, task, report="报告" in message)
@@ -341,38 +541,40 @@ async def execute(svc, task: Task) -> Outcome:
         )
     job = await svc.store.get(p.owner, JOBS, task.run_id)
     if not job:
-        anchor = task.requested_at or datetime.now(UTC)
-        timeout = min(svc.settings.timeout, 3600)
-        job = {
-            "job_id": task.run_id,
-            "request": _range(task, message, video_id),
-            "phase": "SNAPSHOTTING",
-            "deadline": (anchor + timedelta(seconds=timeout)).isoformat(),
-            "completed_work": 0,
-            "demo": svc.bridge.base_url is None,
-            "model_calls": 0,
-            "charged_tokens": 0,
-            "error_code": "",
-            "evidence_id": "fb_" + uuid4().hex,
-        }
+        job = new_job(svc, task, _range(task, message, video_id))
+        job["workflow"] = "feedback-v2"
         await persist(svc.store, p.owner, job)
     elif meter := usage.get():
         # Reauthorization starts a fresh worker. Preserve already incurred charges in the final trace.
-        meter.calls += job["model_calls"]
-        meter.tokens += job["charged_tokens"]
+        video_calls, video_tokens = job.get("video_usage", (0, 0))
+        meter.calls += job["model_calls"] + video_calls
+        meter.tokens += job["charged_tokens"] + video_tokens
     try:
         if job["job_id"] != task.run_id or str(job["request"]["videoId"]) != video_id:
             raise AgentError("INVALID_OPERATION_STATE")
         if datetime.now(UTC) >= datetime.fromisoformat(job["deadline"]):
             raise AgentError("DEADLINE_EXCEEDED")
         await svc.bridge.require(p, video_id)
-        result = await _process(svc, task, job, message)
+        result = await _process(svc, task, job, message, literal=literal)
         await svc.bridge.require(p, video_id)
-        job.update(phase="READY", completed_work=2, error_code="")
+        job.update(
+            phase="NEEDS_INPUT" if result.clarification else "READY",
+            completed_work=2 + len(job.get("steps", {})),
+            error_code="",
+        )
         await persist(svc.store, p.owner, job)
         return result
     except AgentError as exc:
         expired = exc.code in ("UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH")
+        if expired and (
+            job.get("video_reserved")
+            or job.get("pending_call")
+            or job.get("vector_reserved")
+            and not (job.get("selected") or job.get("degraded_reason"))
+        ):
+            job.update(phase="FAILED", error_code="OPERATION_RESULT_UNKNOWN")
+            await persist(svc.store, p.owner, job)
+            raise AgentError("OPERATION_RESULT_UNKNOWN") from exc
         job.update(phase="WAITING_AUTH" if expired else "FAILED", error_code=exc.code)
         await persist(svc.store, p.owner, job)
         if expired:

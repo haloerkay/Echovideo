@@ -1,0 +1,142 @@
+"""Feedback calls share a single verified waiting job; the model never owns its key."""
+
+from uuid import uuid4
+
+from .contracts import AgentError
+from .feedback import workflow as audience
+from .feedback.materials import Materials
+from .feedback.stores import JOBS, persist
+from .model import usage
+
+SOURCES = {"analyze_comments": "COMMENT", "analyze_danmaku": "DANMAKU"}
+
+
+def ensure(ok):
+    if not ok:
+        raise AgentError("TASK_CONSTRAINT_VIOLATION")
+
+
+class FeedbackRun:
+    def __init__(self, svc, task, conditions):
+        self.svc, self.task, self.scope = svc, task, conditions
+        self.job = audience.new_job(svc, task, conditions["request"])
+        self.job["workflow"] = "native-feedback-v1"
+        self.sources = {}
+        self.materials = None
+        self.analysis = None
+
+    def check(self, name, args, video_id):
+        report = self.scope["report"]
+        requested = self.scope["request"]["sources"]
+        if name in SOURCES:
+            source = SOURCES[name]
+            ensure(source in requested and source not in self.sources)
+            if name == "analyze_danmaku":
+                ensure(args.get("video_evidence_id") == video_id)
+        elif name == "prepare_feedback_materials":
+            ensure(report and not self.materials)
+        elif name == "generate_feedback_report":
+            ensure(report and self.materials and args["materials_id"] == self.materials)
+        elif name == "create_feedback_report":
+            if "evidence_id" in args:
+                ensure(self.analysis and args == {"evidence_id": self.job["evidence_id"]})
+            else:
+                expected = {s.lower() + "_evidence_id": self.sources.get(s) for s in requested}
+                ensure(report and all(expected.values()) and args == expected)
+        elif name == "analyze_feedback":
+            # Arbitrary analysis UUIDs must never create a cross-run lookup capability.
+            ensure("analysis_id" not in args and not self.analysis)
+        if name in {"analyze_feedback", "generate_feedback_report", "create_feedback_report"}:
+            ensure(bool(video_id or self.job.get("video_fallback_reason")) == self.scope["vision"])
+            if name != "create_feedback_report":
+                ensure(args.get("video_evidence_id") == video_id)
+
+    async def reserve_video(self):
+        ensure(not self.job.get("video_fallback_reason") and not self.job.get("video_reserved"))
+        self.video_before = audience.begin_video(self.job)
+        await persist(self.svc.store, self.task.principal.owner, self.job)
+
+    async def record_video(self, video, fallback=None):
+        if video:
+            self.job["video"] = {
+                k: video[k]
+                for k in (
+                    "videoId",
+                    "sourceVersion",
+                    "startMs",
+                    "endMs",
+                    "summary",
+                    "coverage",
+                    "moments",
+                    "sampledAtMs",
+                )
+            }
+        else:
+            self.job["video_fallback_reason"] = fallback
+        audience.finish_video(self.job, self.video_before)
+        await persist(self.svc.store, self.task.principal.owner, self.job)
+
+    async def call(self, name):
+        if name in SOURCES or name == "prepare_feedback_materials":
+            rows, _ = await audience.prepare_snapshot(self.svc, self.task, self.job)
+            scope = SOURCES.get(name)
+            selected = [r for r in rows if not scope or r.source == scope]
+            summary = {"records": len(selected), "eligible": len(Materials(selected).eligible)}
+            ref = "fb_" + uuid4().hex
+            if scope:
+                self.sources[scope] = ref
+                if self.scope["report"] or set(self.sources) != set(self.scope["request"]["sources"]):
+                    return dict(summary, source=scope, evidence_id=ref)
+            else:
+                self.materials = ref
+                return dict(summary, materials_id=ref)
+        if not self.analysis:
+            # Stage output only in memory until the matching report tool is admitted.
+            self.analysis = await audience._process(self.svc, self.task, self.job, self.task.message)
+        if name == "analyze_feedback" and self.scope["report"] and self.analysis.artifacts:
+            facts = self.analysis.evidence[0]["feedback"]
+            return {"evidence_id": self.job["evidence_id"], "summary": facts["summary"]}
+        return self.analysis
+
+
+async def execute(ctx, start):
+    svc, task, native = ctx.svc, ctx.task, ctx.native
+    owner = task.principal.owner
+    if not native:
+        job = await svc.store.get(owner, JOBS, task.run_id)
+        if job and job.get("workflow") == "native-feedback-v1":
+            if job.get("phase") != "WAITING_AUTH":
+                raise AgentError("OPERATION_RESULT_UNKNOWN")
+            meter = usage.get()
+            if meter:
+                meter.calls, meter.tokens = job["planning_usage"]
+        return await audience.execute(svc, task)
+    job = native.feedback.job
+    await persist(svc.store, owner, job)
+    try:
+        state = await svc.graph.ainvoke(start, context=ctx)
+        result = state["outcome"]
+        if result.clarification:
+            job.update(phase="NEEDS_INPUT")
+        else:
+            await native.checkpoint()
+            job.update(phase="READY", completed_work=2 + len(job.get("steps", {})), error_code="")
+        await persist(svc.store, owner, job)
+        return result
+    except AgentError as exc:
+        expired = exc.code in {"UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH"}
+        if expired and (
+            job.get("video_reserved")
+            or job.get("pending_call")
+            or job.get("vector_reserved")
+            and not (job.get("selected") or job.get("degraded_reason"))
+        ):
+            job.update(phase="FAILED", error_code="OPERATION_RESULT_UNKNOWN")
+            await persist(svc.store, owner, job)
+            raise AgentError("OPERATION_RESULT_UNKNOWN") from exc
+        job.update(phase="WAITING_AUTH" if expired else "FAILED", error_code=exc.code)
+        job["planning_usage"] = native.planning_usage
+        await persist(svc.store, owner, job)
+        if expired:
+            raise AgentError("WAITING_AUTH") from exc
+        raise

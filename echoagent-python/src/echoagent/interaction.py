@@ -179,7 +179,20 @@ async def execute(svc, task: Task) -> Outcome:
         evidence.append({"id": "e2", "feedback": feedback})
         tools.append("analyze_feedback")
     suggestions = await _propose(svc, message, kind, facts, feedback)
-    draft = prepare(_TOOLS[kind], kind, suggestions, facts, feedback)
+    return await save_preview(svc, task, _TOOLS[kind], kind, suggestions, evidence, tools)
+
+
+async def save_preview(svc, task, tool, kind, suggestions, evidence, tools):
+    """Only host-owned, current-run evidence enters the preview transaction."""
+    p = task.principal
+    facts = evidence[0]["videoContent"]
+    vid = str(facts["videoId"])
+    feedback = evidence[1]["feedback"] if len(evidence) == 2 else None
+    draft = prepare(tool, kind, suggestions, facts, feedback)
+    draft["basis"]["videoEvidenceId"] = evidence[0]["id"]
+    if feedback:
+        draft["basis"]["feedbackEvidenceId"] = evidence[1]["id"]
+    label = "评论" if kind == "COMMENT" else "弹幕"
     draft.update(runId=task.run_id, tenantId=p.tenant, userId=p.user, videoId=vid, state="DRAFT", kind=kind)
     record = {
         **draft,
@@ -193,13 +206,13 @@ async def execute(svc, task: Task) -> Outcome:
         if run["snapshot"]["status"] != "RUNNING" or await tx.get(p.owner, _DRAFTS, task.run_id):
             raise AgentError("DRAFT_CONFLICT", 409)
         await tx.put(p.owner, _DRAFTS, task.run_id, record)
-    text = f"已生成 {len(draft['items'])} 条{kinds[-1]}草稿。请预览、修改并勾选，确认后才会发送。"
+    text = f"已生成 {len(draft['items'])} 条{label}草稿。请预览、修改并勾选，确认后才会发送。"
     if svc.bridge.base_url is None:
         text += "演示确认只记录模拟结果。"
     elif not svc.allow_publish:
         text += "当前环境未启用真实发布。"
     meta = {"videoId": vid, "videoEvidence": {"videoId": vid, "sourceVersion": facts["sourceVersion"]}}
-    return Outcome(text, evidence=evidence, meta=meta, tools=[*tools, _TOOLS[kind]])
+    return Outcome(text, evidence=evidence, meta=meta, tools=[*tools, tool])
 
 
 def _public(draft: dict) -> dict:

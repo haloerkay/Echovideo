@@ -12,6 +12,13 @@
 | ECHO_BRIDGE_URL | Java 网站的受信服务前缀。适配器自动补全 /internal/agent。使用真实业务时需要网站启用相应能力和有效用户令牌 |
 | ECHO_DATABASE | 默认为内存 SQLite。文件示例 `sqlite+aiosqlite:///./echo.db`。MySQL 示例 `mysql+asyncmy://USER:PASSWORD@HOST:3306/echoagent_python?charset=utf8mb4`。使用独立数据库，不要指向网站或旧助手库 |
 | ECHO_MODEL_URL、ECHO_MODEL_NAME、ECHO_MODEL_TOKEN | 三项同时设置，地址以服务前缀为准，例如 https://provider.example/v1。会向服务商发起 chat/completions 请求。可能产生费用。未配置时使用确定性业务分支 |
+| ECHO_MODEL_CATALOG | 本地 JSON 文件，格式见 [models.example.json](../EchoFrame/agent/models.example.json)。与单模型三项互斥。只在本地受信目录配置。新任务读取最新版本，旧任务按已选版本继续，无法复原时停止 |
+| ECHO_MODEL_FIRST、ECHO_MODEL_STREAM | 分别设为 1 后启用[原生工具](../docs/NATIVE.md)与提供商 SSE。最终文本通过检查才向浏览器提交分段事件，未通过的草稿不会发出 |
+| ECHO_MODEL_DISCOVERY | 设为 1 才查询默认提供商的 /models。成功缓存十分钟，失败返回空列表并缓存三十秒。发现的参数不覆盖预算 |
+| ECHO_MEMORY_ENABLED、ECHO_MEMORY_AUTO_EXTRACT | 记忆接口默认启用，可设为 0。新账号的自动提取默认关闭。详细差异见[复核记录](../docs/MEMORY.md) |
+| ECHO_TRACE_DIR、ECHO_OTLP_URL | 私有 JSONL 目录或受信 OTLP HTTP JSON 完整端点，可同时配置。默认不导出。任务与模型跨度仅保留运行标识、结果和用量等元数据。发送端会重试，接收端要去重 |
+| ECHO_ARTIFACT_DIR | 私有目录，保存报告正文。默认存 SQL。已有外部对象的库须保持原存储绑定 |
+| ECHO_S3_BUCKET | 与文件目录互斥。需预建私有桶，并配置 ECHO_S3_URL、ECHO_S3_ACCESS_KEY、ECHO_S3_SECRET_KEY。端点使用 HTTPS 或本机回环 HTTP。删除会话后后台回收，有独立的未提交对象宽限期 |
 | ECHO_MODEL_PREFERENCES | 默认为 0。设为 1 后，普通模型对话最多携带四条当前可用的本人用户级偏好。该开关不影响视频与反馈处理 |
 | ECHO_ALLOW_PUBLISH | 默认为 0。真实业务发布还要求授权通过、预览成功和用户单独确认。只在可核对写入结果的隔离环境启用 |
 
@@ -33,7 +40,7 @@
 ## 运行注意事项
 
 - 初次启动在指定空库中创建 `echo_documents_v1`。当前 schema 未导入旧版 Java 表。持久库绑定网站地址摘要或演示身份，禁止混用。单写者模式下仅开一个 Uvicorn worker。SQLite 文件库使用独立锁文件，MySQL 使用连接级写锁。数据库连接失效后停止接受该连接的事务。
-- 普通请求预算为 120 秒，最多 200 个活动任务，前台并行 4，反馈并行 4。SSE 最多 64 个订阅，单次订阅 60 秒，断开后携带 Last-Event-ID 重新连接。模型分支最多 6 轮工具决策，文本适配器每个工作上下文限制 16 次请求和 64000 计量单位。缺失用量时按 UTF-8 请求字节数加 3072 估算。多模态、向量和重排分别管理，尚无统一计费账本。
+- 普通请求预算为 120 秒，最多 200 个活动任务，前台并行 4，反馈并行 4。SSE 最多 64 个订阅，单次订阅 60 秒，断开后携带 Last-Event-ID 重新连接。模型分支最多 8 轮工具决策，文本适配器每个工作上下文限制 16 次请求和 64000 计量单位。缺失用量时按 UTF-8 请求字节数加模型输出上限估算，单模型默认为 3072。多模态、向量和重排分别管理，尚无统一计费账本。
 - NEEDS_INPUT 已经结束。用户补答带上原 sessionId 和 replyToRunId，在 24 小时内新建一轮。WAITING_OPERATION 保存原任务。需要重新授权时由原账号调用分析恢复接口。不会把原始网站令牌放进 SQL 账本。
 - 仅在显式开启自动提取后处理“记住我的偏好”加冒号开头的单条偏好。作业结果与本轮终态同一事务提交。自动学习、主题检索和原版长期记忆算法尚未完整复现。
 - 发生待核对的发布时，先查 Java 网站业务回执和原条目。原 ID、原文、原顺序与弹幕时间必须保持一致。禁止把整笔操作转到另一版本重新投递。服务不会自动发帖。

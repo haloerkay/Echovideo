@@ -31,7 +31,7 @@
 
 ### 可选的大材料提供方
 
-仅在主题模型已启用、材料超出直读预算且设置完整时调用。下表中的 URL 是完整端点。生产地址仅接受 HTTPS，本机 localhost 或 127.0.0.1 可用 HTTP。不会跟随重定向。密钥由运行环境提供，禁止提交仓库。配置前需确认所选服务可以处理观众留言。向量、重排只接收正文前 300 个字符，主题模型可见原文编号、内容与统计字段，直读路径亦含父评论。不会把登录令牌或原始用户编号作为输入字段。
+交互分析仅在主题模型已启用、材料超出直读预算且设置完整时调用。独立的后台预热需另行启用。下表中的 URL 是完整端点。生产地址仅接受 HTTPS，本机 localhost 或 127.0.0.1 可用 HTTP。不会跟随重定向。密钥由运行环境提供，禁止提交仓库。配置前需确认所选服务可以处理观众留言。向量、重排只接收正文前 300 个字符，主题模型可见原文编号、内容与统计字段，直读路径亦含父评论。不会把登录令牌或原始用户编号作为输入字段。
 
 | 环境变量 | 含义 |
 |---|---|
@@ -40,12 +40,40 @@
 | `ECHO_FEEDBACK_EMBEDDING_REVISION`、`ECHO_FEEDBACK_EMBEDDING_DIMENSIONS` | 修订号和该模型支持的维度，须在 1 至 4096 之间。 |
 | `ECHO_FEEDBACK_RERANK_URL`、`ECHO_FEEDBACK_RERANK_MODEL`、`ECHO_FEEDBACK_RERANK_API_KEY` | 可选重排，使用 `/rerank` 的 `query`、`documents`、`top_n` 请求和 `results[].index`、`relevance_score` 回包。 |
 
-本版先筛选至多 100 组，按每批 20 组编码。归一化向量后按余弦相似度 0.90 贪心分入最多五组，中心取实际表达。每组保留中心与最多两条高赞候选，按可选重排顺序补至最多五条。重排最多并行两组，共享五秒时限。报告 `method.selection` 记录选材量、调用数、修订和降级标志。重排异常沿用原序，向量异常退回关键词。主题提案只能引用已交给模型的原文组，宿主根据组成员生成计数和引文。语义准确性仍需人工复核。
+默认筛选至多 100 组，按每批 16 组编码。归一化向量后按余弦相似度 0.90 贪心分入最多五组，中心取实际表达。每组保留中心与最多两条高赞候选，按可选重排顺序补至最多五条。重排最多并行两组，共享五秒时限。报告 `method.selection` 记录选材量、调用数、修订和降级标志。重排异常沿用原序，向量异常退回关键词。主题提案只能引用已交给模型的原文组，宿主根据组成员生成计数和引文。语义准确性仍需人工复核。
+
+### 可选的多轮分析
+
+`ECHO_FEEDBACK_ANALYSIS` 默认为 `single`，沿用一次归纳。配置 `review` 或 `batch` 后，已授权的留言可能多次传给所选模型。未配置模型时继续使用本地规则。
+
+| 模式 | 选材、证据验证与失败处理 |
+|---|---|
+| `review` | 先按直读或向量选材，再确认主题与撰写。大材料可补选五条长评及十四条关注点匹配记录，例如“生成反馈报告，重点关注「字幕」”。核验楼内回复的根评论 ID 和正文，每组最多附五条不同回复，附加预算 8192 字节。 |
+| `review` 的确认 | 少于 15 个表达时至多两个主题，否则五个。一般代表主题至少两组，直读和独立材料可单组。每个主题从成员中选择一至三个代表。过滤相同标题及互相包含的证据集。允许部分重叠，报告总数按原文 ID 去重。视频时刻须同时落在采样与事件集合，匹配本身不能证明因果。 |
+| `review` 的撰写 | 每个确认主题只能写一次，宿主绑定标题、计数、代表。校验中文引号中的观察和建议引文。回复草稿需在主题正文或附带回复中匹配提问或建议原话。互动刷屏使用固定描述，隐藏建议和草稿。 |
+| `batch` | 跳过向量和重排，每批至多 80 组、24000 字节估算额度，正文取前 600 字符和两层父评论摘录。快捷问答超过 320 组时按点赞、弹幕频次、播放位置、长度与时间抽样。报告覆盖全部有效表达组。每四个结果归并一层。分类与归并都校验每个输入 ID 恰好出现一次，宿主把子主题 ID 还原到原文。 |
+
+[阶段调度](stages.py)在每次付费请求前持久化预留，回复验收后记录输入指纹、结果及用量。仅 `review` 与 `batch` 的结构或引用出错时允许一次纠正。合计仍受运行时 16 次和 64000 token 上限约束。无效确认、超预算或模型不可用会明确失败。已接受阶段在补权后重新校验，凭证不落库。模型版本或策略变更拒绝续算。付费结果不明时禁止重放，已经发出的请求取消后仍可能计费。
+
+`ECHO_FEEDBACK_REUSE=1` 启用单进程内存复用，默认关闭。最多 128 项，十分钟有效，按人、视频、来源、模型、策略、关注点与阶段输入隔离，并发相同请求只由一个任务计算。命中仍需鉴权和验证。明确要求重算、重排降级或本阶段纠正时绕过复用。缓存到期在下次访问时清理，进程退出即丢失。
+
+### 持久向量和授权预热
+
+| 环境变量 | 说明 |
+|---|---|
+| `ECHO_FEEDBACK_VECTOR_STORE` | 默认 `off`。选 `sql` 使用宿主数据库的 `feedback_vectors`，跨重启需持久数据库。选 `milvus` 使用 REST v2 强一致 get 和 upsert。 |
+| `ECHO_FEEDBACK_MILVUS_URL`、`ECHO_FEEDBACK_MILVUS_TOKEN`、`ECHO_FEEDBACK_MILVUS_COLLECTION`、`ECHO_FEEDBACK_MILVUS_DATABASE` | 仅 Milvus 模式。填写不带路径的 HTTPS 源站、独立 Bearer 凭据与现有集合，库名默认 `default`。本机可用 HTTP。集合需包含字符串主键 `id`、字符串 `scope_key`、`record_id`、`content_version` 和同维度 FloatVector `vector`。发送向量、原文编号和摘要，外部库不接收正文或网站凭证。 |
+| `ECHO_FEEDBACK_SCREEN_LIMIT`、`ECHO_FEEDBACK_MAX_EMBEDDING_CALLS` | 报告候选上限 1～2000，默认 100。编码次数上限 1～125，默认 125。按每批 16 条及 32 MiB 向量估算额度进一步收紧。 |
+| `ECHO_FEEDBACK_WARM_ENABLED=1`、`ECHO_FEEDBACK_WARM_TOKEN` | 仅业务模式。需启用网站的 `feedback.vector-work.enabled`，配置独立的 32～256 字节服务令牌、嵌入服务与持久向量索引。开启后即便没有用户对话，也会把已领取视频的合格观众留言摘录发给嵌入服务。 |
+| `ECHO_FEEDBACK_WARM_POLL_MS`、`ECHO_FEEDBACK_WARM_TIMEOUT`、`ECHO_FEEDBACK_WARM_MAX_CALLS` | 固定延迟毫秒数 1000～60000，默认 5000。单次处理秒数 30～600，默认 600。每个租约的嵌入次数 1～1500，默认 1500。 |
+
+[预热工作进程](warm.py)通过网站 `/internal/agent/vector-work` 的 claim、snapshot、complete 执行。快照回执核验通过才开始编码。已删除视频直接完成，失败与取消尝试报告失败，失联由网站回收租约。只提交领取代次。预热与交互共用[索引](index.py)，同一用户、视频及版本的并发批次串行查缺，避免重复编码。版本键覆盖租户、用户、视频、来源、原文编号、归一化正文、上下文、作者、时间和模型版本。命中须逐条核验并与当前快照求交。SQL 记录来源，五字段 Milvus 命中标记 UNKNOWN。索引不自动过期，部署方需配置数据保留与清理。
 
 ## 验证与保留差异
 
-测试在项目目录执行 `python -m pytest -q tests/test_feedback*.py`。测试使用本地 SQLite 和 HTTPX 的 MockTransport，没有请求外部模型或网站，也没有验证生产 MySQL 与线上时延。
+测试在项目目录执行 `python -m pytest -q tests/test_feedback*.py`。单元测试使用本地 SQLite 和 HTTPX 的 MockTransport。另在隔离 MySQL 8.4.2 上完成了[Java 网站快照跨语言复核](../../../scripts/bridgecheck/README.md)，共 24 份快照和 12 份日指标。未连接生产库或线上服务。
 
 - 迁移基线是 EchoFrame `a9fefd4` 的 `BusinessFeedbackSnapshot.write()`、`BusinessDanmakuAnalysis.validateRange()`、`FeedbackOperationController` 和 `ReportController`。本版与 Java 接口保持同样的入口和关键字段，尚未做双环境逐字段对照。默认七天、关键词分类、100 组筛选和贪心分组是本版选择。
 - 仅使用单写进程。导出上限为两万条、64 MiB 和每行 256 KiB。解析按行限制缓冲，完整记录先在进程中核验，再按来源分块存入独立 SQL 文档表。读取时复核对象归属、长度、摘要和计数。尚无外部对象存储、跨工作进程租约接管或线上吞吐验证。
-- 主题归纳是单次结构化请求。暂未接入 Java 的分层归并、多轮代表复核、Milvus、Canal 后台预热、向量复用和旧报告导入。只对已交付的新快照提供检索。向量、重排和视觉模型用量未纳入主题模型账单。视频采样概览和反馈证据分别展示，暂不生成帧级因果结论。
+- 新增 [阶段测试](../../../tests/test_feedback_v2_stages.py) 和 [向量测试](../../../tests/test_feedback_v2_vectors.py)。参照上游 FeedbackWarmWorker.poll、FeedbackVectorIndex.Reference、MilvusFeedbackVectorIndex.fetchEntries、FeedbackPlanner.validate、FeedbackRerankConfirmation.validate 与 FeedbackReportWriting.validate。HTTPX 模拟响应仅验证协议分支。尚未对接真实 Canal、Milvus、供应商或 Java 服务。
+- 保留差异包括向量截断和独立版本键、贪心分桶、批次与运行预算、验证规则及缓存寿命管理。未实现旧报告导入、Milvus 近邻搜索或删除、跨进程提案共享、完整语义核验和帧级因果判断。向量、重排和视觉模型用量未纳入主题模型账单。

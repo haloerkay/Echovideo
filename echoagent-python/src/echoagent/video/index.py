@@ -23,6 +23,11 @@ def state(doc, status, chunks=(), error=None):
     }
 
 
+def interrupt(v, job):
+    if task := v.index_tasks.get(job.get("jobId")):
+        task.cancel()
+
+
 async def index(svc, p, vid, action):
     v = video(svc)
     key = p.owner, "video_index", vid
@@ -32,6 +37,7 @@ async def index(svc, p, vid, action):
             job = await tx.get(*key)
             if not job:
                 return {"status": "NOT_INDEXED"}
+            interrupt(v, job)
             cancelled = state(job, "CANCELLED")
             await tx.put(*key, cancelled)
             return cancelled
@@ -42,17 +48,26 @@ async def index(svc, p, vid, action):
             async with svc.store.transaction() as tx:
                 if old := await tx.get(*key):
                     await tx.put(*key, state(old, "REVOKED"))
+                    interrupt(v, old)
         raise
+    async with v.index_admission:
+        return await request_index(v, p, key, action, source)
+
+
+async def request_index(v, p, key, action, source):
+    svc = v.svc
     async with svc.store.transaction() as tx:
         job = await tx.get(*key)
         if job:
             if any(job[k] != source[k] for k in ("durationMs", "sourceVersion")):
+                interrupt(v, job)
                 job = state(job, "STALE")
                 await tx.put(*key, job)
             elif job["status"] in ACTIVE and (
                 datetime.fromisoformat(job["deadline"]) < now()
                 or datetime.fromisoformat(job["updatedAt"]) < now() - timedelta(seconds=120)
             ):
+                interrupt(v, job)
                 job = state(job, "FAILED", error="INDEX_INTERRUPTED")
                 await tx.put(*key, job)
             if job["status"] in ACTIVE | {"READY"}:
@@ -76,7 +91,15 @@ async def index(svc, p, vid, action):
         )
         await tx.put(*key, job)
     v.index_users[job["jobId"]] = p.owner
-    svc.spawn(_worker(v, p, key, job))
+    jid = job["jobId"]
+    task = svc.spawn(_worker(v, p, key, job))
+    v.index_tasks[jid] = task
+
+    def release(_):
+        v.index_tasks.pop(jid, None)
+        v.index_users.pop(jid, None)
+
+    task.add_done_callback(release)
     return job
 
 
@@ -132,11 +155,16 @@ async def _worker(v, p, key, job):
 
     pulse = asyncio.create_task(heartbeat())
     try:
-        async with asyncio.timeout(1800):
+        async with asyncio.timeout(max(0, (datetime.fromisoformat(job["deadline"]) - now()).total_seconds())):
             await run()
     except (Exception, asyncio.CancelledError) as e:
         code = e.code if isinstance(e, AgentError) else "INDEX_INTERRUPTED"
-        await store.replace(*key, job, state(job, "FAILED", error=code))
+        if isinstance(e, asyncio.CancelledError):
+            await store.replace(*key, job, state(job, "CANCELLED"))
+        else:
+            if code == "VIDEO_VERSION_CHANGED":
+                code = "INDEX_SOURCE_CHANGED"
+            await store.replace(*key, job, state(job, "FAILED", error=code))
         if isinstance(e, asyncio.CancelledError):
             raise
     finally:

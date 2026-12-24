@@ -2,24 +2,36 @@
 
 import json
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from time import time_ns
 
 import httpx
 
 from .contracts import AgentError
+from .stream import assemble
+
+MAX_CALLS = 16
+TOKEN_LIMIT = 64000
+MAX_TURNS = 8
+MODEL_TIMEOUT = 30
 
 
 @dataclass
 class Usage:
     calls: int = 0
     tokens: int = 0
+    observations: list = field(default_factory=list)
+    checkpoint: object = None
+    final_stream: str | None = None
 
 
 usage: ContextVar[Usage | None] = ContextVar("usage", default=None)
 
 
 class Model:
-    def __init__(self, client, settings):
+    def __init__(self, client, settings, limit=3072):
+        self.limit = limit
+        self.stream = settings.model_stream
         self.client = client
         self.url = settings.model_url + "/chat/completions"
         self.name = settings.model_name
@@ -27,35 +39,59 @@ class Model:
 
     async def invoke(self, messages, tools=None):
         count = usage.get() or Usage()
-        payload = {"model": self.name, "messages": messages, "max_tokens": 3072, "stream": False}
+        payload = {"model": self.name, "messages": messages, "max_tokens": self.limit, "stream": self.stream}
         if tools:
             payload["tools"] = tools
-        cost = len(json.dumps(payload, ensure_ascii=False).encode()) + 3072
-        if count.calls >= 16:
+        cost = len(json.dumps(payload, ensure_ascii=False).encode()) + self.limit
+        if count.calls >= MAX_CALLS:
             raise AgentError("MODEL_CALL_BUDGET_EXCEEDED")
-        if count.tokens + cost > 64000:
+        if count.tokens + cost > TOKEN_LIMIT:
             raise AgentError("MODEL_TOKEN_BUDGET_EXCEEDED")
+        if count.checkpoint:
+            await count.checkpoint()
+        count.final_stream = None
+        span = {"model": self.name, "start": time_ns(), "state": "UNKNOWN", "result": "ERROR"}
+        count.observations.append(span)
         count.calls += 1
         count.tokens += cost
         try:
             async with self.client.stream(
-                "POST", self.url, json=payload, timeout=30, headers={"Authorization": "Bearer " + self.key}
+                "POST",
+                self.url,
+                json=payload,
+                timeout=MODEL_TIMEOUT,
+                headers={"Authorization": "Bearer " + self.key},
             ) as response:
                 response.raise_for_status()
-                data = bytearray()
-                async for chunk in response.aiter_bytes():
-                    data.extend(chunk)
-                    if len(data) > 1024 * 1024:
-                        raise AgentError("INVALID_MODEL_RESPONSE")
-            raw = json.loads(data)
+                if self.stream and response.headers.get("content-type", "").lower().startswith(
+                    "text/event-stream"
+                ):
+                    raw = await assemble(response)
+                else:
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        data.extend(chunk)
+                        if len(data) > 1024 * 1024:
+                            raise AgentError("INVALID_MODEL_RESPONSE")
+                    raw = json.loads(data)
+            if raw["choices"][0].get("finish_reason") not in (None, "stop", "tool_calls"):
+                raise AgentError("INCOMPLETE_MODEL_RESPONSE")
             msg = raw["choices"][0]["message"]
             billed = (raw.get("usage") or {}).get("total_tokens")
             if type(billed) is int and billed > 0:
+                span.update(state="REPORTED", total=billed)
+                for key in ("prompt_tokens", "completion_tokens"):
+                    v = raw["usage"].get(key)
+                    if type(v) is int and v >= 0:
+                        span[key] = v
                 count.tokens += billed - cost
-                if count.tokens > 64000:
+                if count.tokens > TOKEN_LIMIT:
                     raise AgentError("MODEL_TOKEN_BUDGET_EXCEEDED")
             if not isinstance(msg, dict) or msg.get("role") != "assistant":
                 raise AgentError("INVALID_MODEL_RESPONSE")
+            if self.stream and tools and not msg.get("tool_calls") and isinstance(msg.get("content"), str):
+                count.final_stream = msg["content"].strip()
+            span["result"] = "OK"
             return msg
         except httpx.TimeoutException:
             raise AgentError("ADAPTER_TIMEOUT") from None
@@ -63,6 +99,9 @@ class Model:
             raise AgentError("MODEL_UNAVAILABLE", 503) from None
         except (KeyError, ValueError, TypeError, IndexError, AttributeError, RecursionError):
             raise AgentError("INVALID_MODEL_RESPONSE") from None
+
+        finally:
+            span["end"] = time_ns()
 
     async def complete(self, system: str, user: str) -> str:
         msg = await self.invoke([{"role": "system", "content": system}, {"role": "user", "content": user}])

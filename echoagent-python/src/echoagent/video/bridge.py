@@ -63,18 +63,31 @@ class Video:
         self.demo = svc.bridge.base_url is None
         self.model = "demo-vision" if self.demo else os.getenv("ECHO_VIDEO_MODEL", "")
         self.asr = "demo-asr" if self.demo else os.getenv("ECHO_VIDEO_ASR_MODEL", "")
+        from .bailian import STAGE
+
+        self.asr_region = "" if self.demo else os.getenv("ECHO_VIDEO_BAILIAN_REGION", "")
+        self.asr_key = os.getenv("ECHO_VIDEO_BAILIAN_KEY", "")
         self.endpoint = os.getenv("ECHO_VIDEO_BASE_URL", "").rstrip("/")
         self.key = os.getenv("ECHO_VIDEO_API_KEY", "")
         self.token_file = os.getenv("ECHO_CONTENT_PROCESSING_TOKEN_FILE", "")
         self.transcripts = self.enabled("TRANSCRIPT_QUERY")
         self.transcript_chat = self.enabled("TRANSCRIPT_CHAT")
         self.notes = self.enabled("NOTES")
-        self.stage = os.getenv("ECHO_TRANSCRIPT_STAGE", "transcribe-v1")
+        self.stage = os.getenv("ECHO_TRANSCRIPT_STAGE", STAGE if self.asr_region else "transcribe-v1")
+        self.transcript_worker = self.enabled("TRANSCRIPT_WORKER")
+        self.parallel = os.getenv("ECHO_VIDEO_PARALLEL", "0").lower() in ("1", "true")
+        self.av_pairs = asyncio.Semaphore(2)
+        self.transcriber = asyncio.Lock()
+        self.wake_transcriber = asyncio.Event()
+        self.pollers = []
+        self.index_tasks = {}
+        self.index_admission = asyncio.Lock()
         self.queries = asyncio.Semaphore(4)
         self.workers = asyncio.Semaphore(2)
         self.note_workers = asyncio.Semaphore(2)
         self.index_users = {}
         self.flights = {}
+        self.flight_readers = {}
         self.pending_notes = set()
 
     def enabled(self, name):
@@ -83,6 +96,18 @@ class Video:
     def require_models(self, *, vision=True, audio=False, processing=False):
         if self.demo:
             return
+        if processing and audio and self.asr_region:
+            from .bailian import HOST
+
+            check(
+                self.asr_region in HOST and re.fullmatch(r"[!-~]+", self.asr_key),
+                "VIDEO_MODEL_UNAVAILABLE",
+                503,
+            )
+            self._service_token()
+            if not vision:
+                return
+            audio = False
         url = urlsplit(self.endpoint)
         check(
             url.scheme in ("http", "https")
@@ -198,6 +223,8 @@ class Video:
                     follow_redirects=False,
                 ) as response,
             ):
+                if response.status_code == 422 and path == "/content-processing/media":
+                    raise AgentError("CONTENT_MEDIA_UNSUPPORTED")
                 if response.status_code == 409:
                     raise AgentError("VIDEO_VERSION_CHANGED", 409)
                 if response.status_code == 403:

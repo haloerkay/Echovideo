@@ -1,11 +1,13 @@
 """Controller parity for the 11 independent video endpoints."""
 
+import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
+from ..contracts import AgentError
 from .bridge import check, video, video_id
 from .index import index
 from .transcripts import Citation, Query, read
@@ -41,7 +43,12 @@ async def video_index(request: Request, videoId: str):
 @router.get("/transcript/identity")
 async def identity(request: Request, videoId: str):
     v, p, vid = await viewer(request, videoId, "transcripts")
-    return private(await v.identity(p, vid))
+    check(not v.queries.locked(), "CONTENT_QUERY_BUSY", 429)
+    try:
+        async with v.queries, asyncio.timeout(15):
+            return private(await v.identity(p, vid))
+    except TimeoutError:
+        raise AgentError("CONTENT_QUERY_TIMEOUT", 504) from None
 
 
 @router.post("/transcript/query")
@@ -53,14 +60,18 @@ async def query(request: Request, videoId: str, body: Query):
 @router.post("/transcript/citation")
 async def citation(request: Request, videoId: str, body: Citation):
     v, p, vid = await viewer(request, videoId, "transcripts")
-    return private(await read(v, p, vid, body.context, body.citationId))
+    return private(await read(v, p, vid, body.context, body.citationId or ""))
 
 
 async def notes(request, vid, job=None, operation="lookup", key=None, version=None):
     from .notes import handle
 
     v, p, vid = await viewer(request, vid, "notes")
-    data = await handle(v, p, vid, job, operation, key, version)
+    try:
+        async with asyncio.timeout(15):
+            data = await handle(v, p, vid, job, operation, key, version)
+    except TimeoutError:
+        raise AgentError("BUSINESS_TIMEOUT", 503) from None
     return private(data, 202 if request.method == "POST" else 200)
 
 

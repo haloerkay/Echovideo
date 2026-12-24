@@ -14,11 +14,11 @@ _VIDEO = re.compile(
 )
 _DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
 _CHANGE = re.compile(
-    r"(?:那|改为|改成|换成|再查(?:一下)?|同一(?:个)?视频|那个视频|刚才的视频|它)?"
-    r"(?:昨天|前天|今天|明天|[0-9]{4}-[0-9]{2}-[0-9]{2})(?:呢|怎么样)?[？?]?"
+    r"(?:那|改查|改为|改成|换成|再查(?:一下)?|同一(?:个)?视频|那个视频|刚才的视频|它)?"
+    r"(?:昨天|前天|今天|明天|[0-9]{4}-[0-9]{2}-[0-9]{2})(?:呢|怎么样)?[。？?]?"
 )
 _OTHER_TIME = re.compile(
-    r"上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
+    r"这两天|这2天|比较|对比|上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
 )
 _RECALL = re.compile(
     r"(?:请)?(?:"
@@ -320,6 +320,35 @@ async def execute(svc, task: Task) -> Outcome:
             dateRequired=bool(dates and not pending),
         )
     await bridge.require(p, vid)
+    compare = re.search(r"对比|比较|分别", message)
+    if compare and len(dates) == 2:
+        remaining = _DATE.sub("", _VIDEO.sub("", message))
+        remaining = re.sub(r"比较|对比", "", remaining)
+        days = [_day(item, task.today) for item in dates]
+        if None not in days and days[0] != days[1] and not _OTHER_TIME.search(remaining):
+            results = []
+            for selected in sorted(days):
+                await bridge.require(p, vid)
+                results.append(await _daily(bridge, task, vid, selected.isoformat(), None))
+            facts = [out.evidence[0] for out in results]
+            first, last = (item["data"] for item in facts)
+            delta = last["value"] - first["value"]
+            change = "持平" if not delta else ("增加" if delta > 0 else "减少") + f"{abs(delta)} 条"
+            return Outcome(
+                f"视频 {vid} 在 {first['date']} 留存弹幕 {first['value']} 条，"
+                f"{last['date']} 为 {last['value']} 条，后一天较前一天{change}（上海时间）。"
+                + ("（演示模拟数据）" if demo else ""),
+                evidence=facts,
+                tools=["query_video_metrics"] * 2,
+                meta={"videoId": vid},
+            )
+    if re.search(r"比较|对比|这两天|这2天", message):
+        return clarify(
+            "请明确要比较的两个已结束的自然日，例如昨天和前天。",
+            metricPending=True,
+            videoId=vid,
+            dateRequired=True,
+        )
     if (
         not dates
         and not recall
