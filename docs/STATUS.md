@@ -6,7 +6,7 @@
 
 | 批次 | 当前有证据的结果 | 未验收范围 |
 |---|---|---|
-| M0 基线 | 固定上游 a9fefd4956。生成 [工具和技能清单](../echoagent-python/src/echoagent/baseline.json)。核对 49 个 HTTP 方法和路径结构，21 个工具描述、8 个技能、24 个原始场景。22 个网站桥端点保留在子模块 | 路径参数名归一化。尚无 Java 与 Python 双环境的逐字段、状态码、异常、事件和部署开关差异报告 |
+| M0 基线 | 固定上游 a9fefd4956。生成 [工具和技能清单](../echoagent-python/src/echoagent/baseline.json)。核对 49 个 HTTP 方法和路径结构，21 个工具描述、8 个技能、24 个原始场景。22 个网站桥端点保留在仓库内的 EchoFrame 目录 | 路径参数名归一化。尚无 Java 与 Python 双环境的逐字段、状态码、异常、事件和部署开关差异报告 |
 | M1 业务查询 | 受理、幂等、同会话取代、SSE 续读、作者鉴权、FAQ、查询与追问、澄清、取消、历史和证据。上游 7 个工程用例以原始定义绑定到 Python HTTP 测试 | 真实 JWT、Redis 登录态与 MySQL 统计口径尚待联调。自然语言规则只覆盖已知表达 |
 | M2 运行时 | LangGraph 路由和循环，HTTPX 模型接入，受限工具批次，单写者 SQL 事务，恢复状态分流，基础 Trace 与用量校验 | 通用模型只允许 read_skill、ask_clarification 和启用 resource-discovery 后的 search_my_videos。其他能力主要由领域分支执行。无完整旧策略动态加载、逐 token 交付、多供应商恢复与远程 Trace 归档 |
 | M3 反馈 | 视频片段和报告、评论弹幕快照、热评、播放位置、原文与来源、受限材料选取和模型分析、向量与重排适配、HTML 与 JSON、历史回看 | 模型、向量和重排均使用模拟提供方验证。未完成旧版历史报告导入、Milvus、预热、多轮主题复核。详见[反馈说明](../echoagent-python/src/echoagent/feedback/README.md) |

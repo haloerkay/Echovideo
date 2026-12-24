@@ -1,0 +1,15 @@
+{
+  "name": "resource-discovery",
+  "version": "1.0.2",
+  "description": "查找本人视频、回查本会话旧消息、读取已有报告，或在授权反馈中定位原话。",
+  "tools": [
+    "read_result",
+    "read_history",
+    "search_my_videos",
+    "read_report",
+    "search_feedback"
+  ],
+  "resources": {
+    "feedback-quotes": "references/feedback-quotes.md"
+  }
+}

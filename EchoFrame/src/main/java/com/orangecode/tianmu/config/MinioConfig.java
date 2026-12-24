@@ -1,0 +1,34 @@
+package com.orangecode.tianmu.config;
+
+import io.minio.MinioClient;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Minio 配置
+ */
+@Configuration
+public class MinioConfig {
+    @Value("${minio.url}")
+    private String url;
+
+    @Value("${minio.access-key}")
+    private String accessKey;
+
+    @Value("${minio.secret-key}")
+    private String secretKey;
+
+    @Bean
+    public MinioClient minioClient() {
+        return MinioClient.builder()
+                .httpClient(new okhttp3.OkHttpClient.Builder().connectTimeout(java.time.Duration.ofSeconds(5))
+                        .readTimeout(java.time.Duration.ofSeconds(60)).writeTimeout(java.time.Duration.ofSeconds(60))
+                        .callTimeout(java.time.Duration.ofSeconds(90)).build())
+                .endpoint(url)
+                .credentials(accessKey, secretKey)
+                .build();
+    }
+}
+
+

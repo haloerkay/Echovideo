@@ -1,0 +1,17 @@
+Tianmu (formerly DokiTV)
+Source: https://github.com/blackirlsama/Tianmu
+
+The DokiTV URL redirects to this repository. Existing Git authorship and
+copyright notices are retained. The maintainer confirmed authority to license
+the repository under MIT on 2026-10-22.
+
+Third-party libraries, middleware, container images and services retain their
+own licenses and terms. MIT applies to the project-owned source and documents;
+it does not relicense dependencies, model services, trademarks or user data.
+See docs/THIRD_PARTY.md for the dependency inventory and attribution process.
+
+The homepage pond illustration and tab favicon were retrieved from Bilibili's
+public homepage at the user's request. They retain their respective owners'
+rights and are not relicensed under the project's MIT license. Exact source
+URLs and retrieval details are recorded in
+front/src/assets/img/home/README.md.

@@ -1,0 +1,15 @@
+{
+  "name": "smart-comment",
+  "version": "3.0.2",
+  "description": "为本人视频准备可编辑的作者评论草稿，支持基于观众反馈起草。",
+  "tools": [
+    "read_result",
+    "analyze_video_content",
+    "prepare_creator_interactions",
+    "prepare_comment_draft",
+    "analyze_feedback"
+  ],
+  "resources": {
+    "feedback-driven": "references/feedback-driven.md"
+  }
+}

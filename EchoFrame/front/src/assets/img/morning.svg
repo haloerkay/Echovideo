@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1536 200" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#c0d1c7"/><stop offset=".52" stop-color="#f7e6c8"/><stop offset=".78" stop-color="#f8dfbb"/><stop offset="1" stop-color="#b9cec0"/>
+    </linearGradient>
+    <linearGradient id="hill" x2="0" y2="1">
+      <stop stop-color="#859e8f"/><stop offset="1" stop-color="#c6d0b8"/>
+    </linearGradient>
+    <linearGradient id="shore" x2="0" y2="1">
+      <stop stop-color="#42655c"/><stop offset="1" stop-color="#809883"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#ffeac4"/><stop offset="1" stop-color="#ffeac4" stop-opacity="0"/>
+    </radialGradient>
+    <path id="fir" d="M0 0v-5l-6 1 3-5-4 1 5-8-3 1 4-6-2 1 3-11 3 11-2-1 4 7-3-1 5 7-4-1 4 6-6-2v5Z"/>
+    <g id="copse">
+      <use href="#fir"/><use href="#fir" transform="translate(7 1) scale(.66)"/>
+      <use href="#fir" transform="translate(15 2) scale(1.22)"/><use href="#fir" transform="translate(24 3) scale(.85)"/>
+      <use href="#fir" transform="translate(31 5) scale(.52)"/><use href="#fir" transform="translate(36 5) scale(.6)"/>
+    </g>
+    <g id="wood">
+      <use href="#copse"/><use href="#copse" transform="translate(34 6) scale(.68)"/>
+      <use href="#copse" transform="translate(56 9) scale(1.16)"/><use href="#copse" transform="translate(96 15) scale(.75)"/>
+      <use href="#copse" transform="translate(126 20) scale(.54)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h1536v200H0z"/>
+  <ellipse cx="979" cy="79" rx="280" ry="120" fill="url(#light)"/>
+  <circle cx="979" cy="80" r="37" fill="#fffced"/>
+  <g fill="#fff8e7" opacity=".55">
+    <path d="M450 41q70-4 134-2l94 3zm556 18q52-4 123-3l102 4zM760 85l80-4 78 2z"/>
+  </g>
+  <path fill="#b1bfa6" d="M0 51L204 29 280 46 353 41 402 54 452 52 490 61 550 67 610 59 638 60 717 81 771 83 819 91 883 101 950 114 1010 104 1066 93 1107 91 1190 65 1247 60 1297 40 1407 36 1536 15V142H0Z"/>
+  <path fill="url(#hill)" d="M0 38Q157 17 274 49L305 47Q388 50 490 94Q530 83 581 85Q648 96 676 102Q791 100 896 135H0ZM922 135Q1053 101 1120 106Q1155 83 1188 84Q1268 57 1343 66L1536 31V135Z"/>
+  <path fill="#729181" d="M0 52Q180 36 310 81T535 107Q578 115 658 119L779 136H0ZM1026 136Q1112 117 1178 113Q1258 75 1345 80L1536 48V136Z"/>
+  <g fill="url(#shore)">
+    <path d="M0 48Q182 65 280 103T458 117L668 141H0ZM1150 140L1247 116 1284 116Q1397 77 1536 64V140Z"/>
+  </g>
+  <g fill="#fef4dc" opacity=".9">
+    <path d="M372 145h584l-86 2h-384zm520 9 72-2 142 2zm-7 8h147l-15 2zm30 7h96l-15 2zm29 9h83l-12 2zm-191-4h89l-33 2zm-229-18h183l-26 2zm561-10h219l-66 2z"/>
+  </g>
+  <g fill="#3f6357">
+    <path d="M0 63L175 90 304 114 399 124 479 143 570 151 590 157H0ZM1100 157L1247 144 1303 127 1390 112 1536 78V158Z"/>
+    <use href="#wood" transform="translate(303 116) scale(.8)"/><use href="#wood" transform="translate(420 133) scale(.6)"/>
+    <use href="#wood" transform="translate(1394 111) scale(-.92 1)"/><use href="#wood" transform="translate(1279 137) scale(-.55 .6)"/>
+  </g>
+  <g fill="#294a43">
+    <path d="M0 69L167 109 284 128 378 145 488 163 564 174 634 177 679 187 527 192 601 200H0ZM1536 117L1437 135 1336 158 1240 174 1101 190 1185 199 1536 200Z"/>
+    <use href="#wood" transform="translate(9 85) scale(1.65)"/><use href="#wood" transform="translate(204 120) scale(1.15)"/>
+    <use href="#wood" transform="translate(358 147) scale(1.16)"/><use href="#wood" transform="translate(507 171) scale(.6)"/>
+    <use href="#wood" transform="translate(1526 126) scale(-1.36 1.4)"/><use href="#wood" transform="translate(1361 155) scale(-1.04 1.06)"/>
+  </g>
+  <g transform="translate(835 166)">
+    <path d="M-28-2q19 4 51-1l-8 6h-35Z" fill="#34473f"/>
+    <path stroke="#34473f" d="M0-2v-39"/>
+    <path fill="#ba5436" d="M-2-39Q-5-21-19-6L-2-4Z"/>
+    <path fill="#fff9e8" d="M2-35L17-6 2-4Z"/>
+    <path stroke="#849685" d="M-21 6h39m-32 4H4m-11 4h13m-19 5H1"/>
+  </g>
+  <path d="M703 46q6-1 10 4 3-7 12-8m-70 18q5 0 8 3 4-5 9-5m77-26q4 0 8 4 3-6 9-6" fill="none" stroke="#455f51" stroke-width="1.4" stroke-linecap="round"/>
+</svg>

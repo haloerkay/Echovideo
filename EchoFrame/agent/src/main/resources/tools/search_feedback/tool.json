@@ -1,0 +1,38 @@
+{
+  "name": "search_feedback",
+  "description": "Literal keyword search. An explicit quote request about an authorized historical report delivers results directly to the user. Ordinary completed-feedback searches return allowed previews. For current feedback, direct_text_matches counts literal hits in original messages. context_only_matches counts replies matched only via parent text. matched_records is their sum. At offset 0, top_direct_matches and top_context_only_matches provide the highest-liked matches with direct_reply_count and thread_reply_count. Never count replies as repeating the parent or infer semantic totals from literal hits. This tool does not analyze or publish feedback.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "result_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80,
+        "description": "Current-run evidence_id from analyze_feedback or read_report, never an arbitrary analysis or artifact ID."
+      },
+      "query": {
+        "description": "One literal keyword from the user's request, not a semantic question. Historical quote search matches the retained original text.",
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      },
+      "offset": {
+        "description": "Zero-based offset among keyword matches; continue using next_offset.",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 100000
+      },
+      "limit": {
+        "description": "Maximum matching records per page, from 1 to 10; default 10.",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10
+      }
+    },
+    "required": [
+      "result_id",
+      "query"
+    ],
+    "additionalProperties": false
+  }
+}

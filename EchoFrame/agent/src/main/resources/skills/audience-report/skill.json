@@ -1,0 +1,17 @@
+{
+  "name": "audience-report",
+  "version": "5.1.6",
+  "description": "根据用户选定的视频、评论和弹幕来源生成观众反馈报告。",
+  "tools": [
+    "read_result",
+    "search_feedback",
+    "analyze_video_content",
+    "analyze_feedback",
+    "create_feedback_report",
+    "analyze_comments",
+    "analyze_danmaku",
+    "prepare_feedback_materials",
+    "generate_feedback_report"
+  ],
+  "resources": {}
+}

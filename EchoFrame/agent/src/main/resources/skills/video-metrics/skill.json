@@ -1,0 +1,11 @@
+{
+  "name": "video-metrics",
+  "version": "1.4.2",
+  "description": "查询指定视频或直播间在某天收到的弹幕数量，适用于“昨天多少条”等计数问题。",
+  "tools": [
+    "query_video_metrics"
+  ],
+  "resources": {
+    "metric-semantics": "references/metric-semantics.md"
+  }
+}

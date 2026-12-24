@@ -1,0 +1,213 @@
+server:
+  address: 127.0.0.1
+  port: 8201
+  shutdown: graceful
+spring:
+  application:
+    name: Tianmu-operations-agent
+  profiles:
+    default: demo
+  mvc:
+    async:
+      request-timeout: 60000
+  jackson:
+    time-zone: Asia/Shanghai
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,agentStorage
+agent:
+  policy-snapshot:
+    enabled: ${AGENT_POLICY_SNAPSHOT_ENABLED:true}
+  memory:
+    # The persistent profile enables personal memory by default. Account settings control reads and learning.
+    enabled: ${AGENT_MEMORY_ENABLED:false}
+    embedding:
+      enabled: ${AGENT_MEMORY_EMBEDDING_ENABLED:auto}
+      endpoint: ${AGENT_MEMORY_EMBEDDING_ENDPOINT:}
+      token-file: ${AGENT_MEMORY_EMBEDDING_TOKEN_FILE:}
+      revision: ${AGENT_MEMORY_EMBEDDING_REVISION:}
+  tools:
+    parallel:
+      enabled: ${AGENT_TOOLS_PARALLEL_ENABLED:true}
+      per-run: ${AGENT_TOOLS_PARALLEL_PER_RUN:2}
+  compaction:
+    enabled: ${AGENT_COMPACTION_ENABLED:true}
+    trigger-bytes: ${AGENT_COMPACTION_TRIGGER_BYTES:5632}
+  video:
+    initial-sampling:
+      short-frames: ${AGENT_VIDEO_INITIAL_SHORT_FRAMES:6}
+      medium-frames: ${AGENT_VIDEO_INITIAL_MEDIUM_FRAMES:8}
+    cache:
+      memory-ttl: ${VIDEO_CACHE_MEMORY_TTL:1h}
+      retention: ${VIDEO_CACHE_RETENTION:0s}
+      max-entries: ${VIDEO_CACHE_MAX_ENTRIES:1024}
+  feedback:
+    rerank:
+      enabled: ${FEEDBACK_RERANK_ENABLED:auto}
+      endpoint: ${FEEDBACK_RERANK_ENDPOINT:}
+      model: ${FEEDBACK_RERANK_MODEL:qwen3-rerank}
+      api-key: ${FEEDBACK_RERANK_API_KEY:}
+      api-key-file: ${FEEDBACK_RERANK_API_KEY_FILE:}
+    compression:
+      enabled: ${FEEDBACK_COMPRESSION_ENABLED:auto}
+      min-effective-chars: ${FEEDBACK_MIN_EFFECTIVE_CHARS:3}
+      playback-bucket-ms: ${FEEDBACK_PLAYBACK_BUCKET_MS:15000}
+      min-similarity: ${FEEDBACK_CLUSTER_MIN_SIMILARITY:0.90}
+      neighbors: ${FEEDBACK_CLUSTER_NEIGHBORS:32}
+      min-centrality: ${FEEDBACK_MIN_CENTRALITY:0.75}
+      representatives-per-cluster: ${FEEDBACK_REPRESENTATIVES_PER_CLUSTER:3}
+      moment-match-max-gap-ms: ${FEEDBACK_MOMENT_MATCH_MAX_GAP_MS:15000}
+      max-per-cluster: ${FEEDBACK_MAX_PER_CLUSTER:3}
+      max-representatives: ${FEEDBACK_MAX_REPRESENTATIVES:60}
+      near-duplicate-similarity: ${FEEDBACK_NEAR_DUPLICATE_SIMILARITY:0.96}
+      text-chars: ${FEEDBACK_REPRESENTATIVE_TEXT_CHARS:300}
+      context-chars: ${FEEDBACK_REPRESENTATIVE_CONTEXT_CHARS:600}
+      package-bytes: ${FEEDBACK_REPRESENTATIVE_PACKAGE_BYTES:32768}
+      vector-bytes: ${FEEDBACK_VECTOR_MEMORY_BYTES:67108864}
+      embedding-calls: ${FEEDBACK_EMBEDDING_CALL_LIMIT:512}
+      batch-bytes: ${FEEDBACK_REPRESENTATIVE_BATCH_BYTES:12000}
+    buckets:
+      max-buckets: ${FEEDBACK_BUCKETS_MAX:5}
+      min-similarity: ${FEEDBACK_BUCKETS_MIN_SIMILARITY:0.65}
+      min-members: ${FEEDBACK_BUCKETS_MIN_MEMBERS:2}
+      max-iterations: ${FEEDBACK_BUCKETS_MAX_ITERATIONS:50}
+      candidate-samples: ${FEEDBACK_BUCKETS_CANDIDATE_SAMPLES:64}
+      centering-enabled: ${FEEDBACK_BUCKETS_CENTERING_ENABLED:true}
+      model-candidates-per-bucket: ${FEEDBACK_BUCKETS_MODEL_CANDIDATES_PER_BUCKET:8}
+      center-min-expressions: ${FEEDBACK_BUCKETS_CENTER_MIN_EXPRESSIONS:20}
+      center-min-rms: ${FEEDBACK_BUCKETS_CENTER_MIN_RMS:0.01}
+      center-min-residual: ${FEEDBACK_BUCKETS_CENTER_MIN_RESIDUAL:0.001}
+      center-max-excluded-fraction: ${FEEDBACK_BUCKETS_CENTER_MAX_EXCLUDED_FRACTION:0.20}
+      centered-similarity: ${FEEDBACK_BUCKETS_CENTERED_SIMILARITY:0.30}
+    read-parallelism: ${FEEDBACK_READ_PARALLELISM:1}
+    reuse:
+      enabled: ${FEEDBACK_RESULT_REUSE_ENABLED:true}
+      window: ${FEEDBACK_RESULT_REUSE_WINDOW:10m}
+      max-entries: ${FEEDBACK_RESULT_REUSE_MAX_ENTRIES:1024}
+    embedding:
+      enabled: ${AGENT_FEEDBACK_EMBEDDING_ENABLED:auto}
+      endpoint: ${AGENT_FEEDBACK_EMBEDDING_ENDPOINT:https://maas.qianwenaiapi.com/compatible-mode/v1/embeddings}
+      token-file: ${AGENT_FEEDBACK_EMBEDDING_TOKEN_FILE:}
+      model: ${AGENT_FEEDBACK_EMBEDDING_MODEL:qwen3.7-text-embedding}
+      revision: ${AGENT_FEEDBACK_EMBEDDING_REVISION:}
+      dimension: ${AGENT_FEEDBACK_EMBEDDING_DIMENSION:2560}
+    milvus:
+      enabled: ${AGENT_FEEDBACK_MILVUS_ENABLED:auto}
+      endpoint: ${AGENT_FEEDBACK_MILVUS_ENDPOINT:}
+      token-file: ${AGENT_FEEDBACK_MILVUS_TOKEN_FILE:}
+      database: ${AGENT_FEEDBACK_MILVUS_DATABASE:default}
+      collection: ${AGENT_FEEDBACK_MILVUS_COLLECTION:}
+      dimension: ${AGENT_FEEDBACK_MILVUS_DIMENSION:0}
+      timeout: ${AGENT_FEEDBACK_MILVUS_TIMEOUT:5s}
+      provenance-enabled: ${AGENT_FEEDBACK_MILVUS_PROVENANCE_ENABLED:}
+    max-snapshot-bytes: 67108864
+    batch-bytes: 24000
+    batch-groups: 80
+    max-model-calls: 2000
+    max-tokens: 16000000
+    timeout: 1h
+    model-timeout: ${FEEDBACK_MODEL_TIMEOUT:30s}
+  faq:
+    location: ${AGENT_FAQ_LOCATION:classpath:faq/business.json}
+  execution:
+    deadline-threads: ${AGENT_EXECUTION_DEADLINE_THREADS:1}
+    maintenance-threads: ${AGENT_EXECUTION_MAINTENANCE_THREADS:2}
+    runs: {core: 2, max: 4, queue: 32}
+    preparation: {core: 6, max: 6, queue: 48}
+    model: {core: 2, max: 4, queue: 16}
+    tools: {core: 2, max: 4, queue: 16}
+    video: {core: 2, max: 4, queue: 8}
+    sse: {core: 4, max: 4, queue: 128}
+    termination: {core: 2, max: 4, queue: 32}
+  context:
+    scope-mode: ${AGENT_CONTEXT_SCOPE_MODE:LEGACY}
+    projection-mode: ${AGENT_CONTEXT_PROJECTION_MODE:COMPAT}
+    window-mode: ${AGENT_CONTEXT_WINDOW_MODE:OFF}
+    dynamic-mode: ${AGENT_CONTEXT_DYNAMIC_MODE:OFF}
+    soft-percent: ${AGENT_CONTEXT_SOFT_PERCENT:70}
+    hard-percent: ${AGENT_CONTEXT_HARD_PERCENT:85}
+    answer-mode: ${AGENT_CONTEXT_ANSWER_MODE:OFF}
+    selection-mode: ${AGENT_CONTEXT_SELECTION_MODE:OFF}
+    simple-reasoning: ${AGENT_CONTEXT_SIMPLE_REASONING:INHERIT}
+    prefix-mode: ${AGENT_CONTEXT_PREFIX_MODE:OFF}
+    tool-descriptions: ${AGENT_CONTEXT_TOOL_DESCRIPTIONS:FULL}
+    sufficiency-mode: ${AGENT_CONTEXT_SUFFICIENCY_MODE:OFF}
+    brief-directive: ${AGENT_CONTEXT_BRIEF_DIRECTIVE:CURRENT}
+    followup-reasoning: ${AGENT_CONTEXT_FOLLOWUP_REASONING:INHERIT}
+    prefix-diagnostics: ${AGENT_CONTEXT_PREFIX_DIAGNOSTICS:CURRENT}
+    response-percent: ${AGENT_CONTEXT_RESPONSE_PERCENT:100}
+    compact-tools: ${AGENT_CONTEXT_COMPACT_TOOLS:false}
+    window-tokens: ${AGENT_CONTEXT_WINDOW_TOKENS:0}
+    safety-tokens: ${AGENT_CONTEXT_SAFETY_TOKENS:512}
+    recent-max-messages: ${AGENT_CONTEXT_RECENT_MAX_MESSAGES:4}
+    recent-max-bytes: ${AGENT_CONTEXT_RECENT_MAX_BYTES:8192}
+    max-input-bytes: ${AGENT_CONTEXT_MAX_INPUT_BYTES:98304}
+    max-history-bytes: ${AGENT_CONTEXT_MAX_HISTORY_BYTES:16384}
+    tail-projection-enabled: ${AGENT_CONTEXT_TAIL_PROJECTION_ENABLED:true}
+  preparation:
+    routing-mode: ${AGENT_PREPARATION_ROUTING_MODE:LEGACY}
+    adaptive-percent: ${AGENT_PREPARATION_ADAPTIVE_PERCENT:0}
+    joint-recognition: ${AGENT_PREPARATION_JOINT_RECOGNITION:false}
+    recognition-mode: ${AGENT_PREPARATION_RECOGNITION_MODE:COMPAT}
+    recognition-percent: ${AGENT_PREPARATION_RECOGNITION_PERCENT:100}
+    joint-repair-limit: ${AGENT_PREPARATION_JOINT_REPAIR_LIMIT:0}
+    compact-candidates: ${AGENT_PREPARATION_COMPACT_CANDIDATES:false}
+    focused-history: ${AGENT_PREPARATION_FOCUSED_HISTORY:false}
+    deterministic-routing: ${AGENT_PREPARATION_RULE_ONLY:false}
+    emotion-enabled: ${AGENT_PREPARATION_EMOTION_ENABLED:true}
+    mode: ${AGENT_PREPARATION_MODE:legacy-rules}
+    report-rule-routing: ${AGENT_PREPARATION_REPORT_RULE_ROUTING:true}
+    report-execution-acceleration: ${AGENT_PREPARATION_REPORT_EXECUTION_ACCELERATION:true}
+    faq-timeout: 300ms
+    understanding-timeout: ${AGENT_PREPARATION_TIMEOUT:8s}
+    intent-timeout: ${AGENT_PREPARATION_TIMEOUT:8s}
+    emotion-timeout: ${AGENT_PREPARATION_TIMEOUT:8s}
+harness:
+  loop:
+    max-turns: 6
+    max-model-calls: ${AGENT_MAX_MODEL_CALLS:16}
+    max-tokens: ${AGENT_MAX_TOKENS:64000}
+    token-reservation: ${AGENT_TOKEN_RESERVATION:8192}
+    request-timeout: 30s
+    model-timeout: 5s
+    tool-timeout: 5s
+    finalize-timeout: 3s
+    consecutive-tool-failures: 3
+    finalize-enabled: true
+  trace:
+    query:
+      endpoint: ${TRACE_QUERY_ENDPOINT:}
+      user: ${TRACE_QUERY_USER:trace_reader}
+      password-file: ${TRACE_QUERY_PASSWORD_FILE:}
+    sink: ${HARNESS_TRACE_SINK:file}
+    directory: ${HARNESS_TRACE_DIRECTORY:./var/trace}
+    max-pending-files: 10000
+    max-pending-bytes: 67108864
+    max-record-bytes: 65536
+    archive-max-bytes: 5242880
+    archive-backups: 3
+    details:
+      enabled: ${HARNESS_TRACE_DETAILS_ENABLED:true}
+      max-bytes: ${HARNESS_TRACE_DETAILS_MAX_BYTES:131072}
+      max-run-bytes: ${HARNESS_TRACE_DETAILS_MAX_RUN_BYTES:8388608}
+    kafka:
+      bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:}
+      topic: ${KAFKA_TRACE_TOPIC:Tianmu.agent.trace.v1}
+      security-protocol: ${KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+      sasl-mechanism: ${KAFKA_SASL_MECHANISM:}
+      sasl-jaas-config: ${KAFKA_SASL_JAAS_CONFIG:}
+logging:
+  pattern:
+    level: "%5p [trace=%X{trace_id:-} span=%X{span_id:-} run=%X{run_id:-}]"

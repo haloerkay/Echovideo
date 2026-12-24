@@ -2,16 +2,29 @@
 
 面向视频创作者的 Python 助手。作者可以查询视频指标、追问上轮数据、定位视频片段、分析评论和弹幕、打开带原文的反馈报告，并在预览草稿后单独确认发布。
 
-**当前为可独立运行的迁移预览版。** 网站与原 Java Agent 固定在 [EchoFrame 的这个提交](https://github.com/blackirlsama/EchoFrame/tree/a9fefd49560f81ecfe11364281d4678161daa8b5)。Python 侧提供同名 HTTP 路由和一组隔离演示数据。网站仍负责授权、业务统计和实际写入。真实网站、模型计费、历史数据迁移与线上切流尚未验收。
+**当前为可独立运行的迁移预览版。** 仓库已完整收录 [Vue 前端](EchoFrame/front/)、[Java 业务后端](EchoFrame/src/)、[原 Java Agent](EchoFrame/agent/)、[部署配置](EchoFrame/deploy/) 和 [演示素材](EchoFrame/materials/)。普通克隆和下载 ZIP 都能取得这些文件。Python 侧提供同名 HTTP 路由和一组隔离演示数据。网站仍负责授权、业务统计和实际写入。真实网站、模型计费、历史数据迁移与线上切流尚未验收。
 
 [Python 服务](echoagent-python/) · [实施状态与兼容差异](docs/STATUS.md) · [原架构与迁移设计](docs/echoagent-python/README.md) · [反馈报告](echoagent-python/src/echoagent/feedback/README.md) · [视频和笔记](echoagent-python/src/echoagent/video/README.md)
 
-## 本机演示
+## 网站与前端
 
-在 Python 3.11 环境运行以下命令。完整检出使用 Git 子模块，锁定上游网站、原版 Agent 和评测样本。单独运行 Python 演示时不需要 Java 或中间件。
+在仓库根目录运行以下命令，使用 Node.js 22 或 24 打开本地静态体验版。访问 [http://127.0.0.1:4173/EchoFrame/](http://127.0.0.1:4173/EchoFrame/)。此模式展示原版视频和问答回放。
 
 ```bash
-git clone --recurse-submodules https://github.com/haloerkay/Echovideo.git
+cd EchoFrame/front
+npm ci
+npm run build:pages
+npm run preview:pages
+```
+
+完整网站使用 [EchoFrame/](EchoFrame/) 作为工作目录。已取得源码可跳过原版文档中的克隆步骤。原版启动顺序和依赖见[完整网站运行指南](EchoFrame/docs/QUICKSTART.md#方式三运行完整网站)。使用 Python Agent 接入业务时，将 8201 端口留给 Python 服务，设置 `ECHO_MODE=business` 和 `ECHO_BRIDGE_URL=http://127.0.0.1:8101/api`，配置单独的数据库并启动业务桥。
+
+## Python 助手演示
+
+在 Python 3.11 环境运行以下命令。网站、原版 Agent 和评测样本均在仓库内。单独运行 Python 演示时不需要 Java 或中间件。
+
+```bash
+git clone https://github.com/haloerkay/Echovideo.git
 cd Echovideo/echoagent-python
 python3.11 -m venv .venv
 source .venv/bin/activate
@@ -73,7 +86,7 @@ flowchart LR
 
 ## 复核
 
-在 `echoagent-python/` 和已激活的虚拟环境内执行。完整测试需要上游子模块。若只检出了外层仓库，在仓库根目录运行 `git submodule update --init`。
+在 `echoagent-python/` 和已激活的虚拟环境内执行。完整测试直接读取仓库内的 `EchoFrame/agent/`。
 
 ```bash
 python scripts/freeze_contracts.py --check
@@ -86,4 +99,4 @@ python scripts/rehearse_cutover.py
 
 ## 来源与授权
 
-上游项目由 Tianmu contributors 开发，按 MIT 授权。这里保留原始来源与版本，Python 移植和迁移文档单独维护。参见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和子模块内的第三方声明。模型服务、第三方素材与用户数据需单独核实使用权限。
+上游项目由 Tianmu contributors 开发，按 MIT 授权。这里保留原始来源与版本，Python 移植和迁移文档单独维护。参见 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和[原始第三方声明](EchoFrame/docs/THIRD_PARTY.md)。模型服务、第三方素材与用户数据需单独核实使用权限。

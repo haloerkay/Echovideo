@@ -1,0 +1,16 @@
+{
+  "name": "comment-analysis",
+  "version": "5.0.3",
+  "description": "分析观众评论的观点与回复语境，区分作者和观众的表达。",
+  "tools": [
+    "read_result",
+    "search_feedback",
+    "analyze_video_content",
+    "analyze_feedback",
+    "analyze_comments",
+    "analyze_danmaku",
+    "create_feedback_report",
+    "prepare_feedback_materials",
+    "generate_feedback_report"
+  ]
+}

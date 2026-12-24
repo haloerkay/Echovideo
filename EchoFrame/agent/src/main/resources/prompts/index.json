@@ -1,0 +1,87 @@
+[
+  {
+    "id": "feedback.regroup",
+    "version": "1.0.0",
+    "path": "feedback/regroup.md"
+  },
+  {
+    "id": "feedback.analysis",
+    "version": "1.1.0",
+    "path": "feedback/analysis.md"
+  },
+  {
+    "id": "feedback.confirm-reranked",
+    "version": "1.4.0",
+    "path": "feedback/confirm-reranked.md"
+  },
+  {
+    "id": "feedback.write-report",
+    "version": "1.5.0",
+    "path": "feedback/write-report.md"
+  },
+  {
+    "id": "common.json-output",
+    "version": "1.0.0",
+    "path": "common/json-output.md"
+  },
+  {
+    "id": "preparation.joint",
+    "version": "2.0.0",
+    "path": "preparation/joint.md"
+  },
+  {
+    "id": "preparation.emotion",
+    "version": "1.2.0",
+    "path": "preparation/emotion.md"
+  },
+  {
+    "id": "preparation.intent",
+    "version": "2.2.0",
+    "path": "preparation/intent.md"
+  },
+  {
+    "id": "preparation.intent-legacy",
+    "version": "1.0.0",
+    "path": "preparation/intent-legacy.md"
+  },
+  {
+    "id": "preparation.understanding",
+    "version": "1.9.0",
+    "path": "preparation/understanding.md"
+  },
+  {
+    "id": "preparation.planner",
+    "version": "1.4.0",
+    "path": "preparation/planner.md"
+  },
+  {
+    "id": "preparation.video-match",
+    "version": "1.0.0",
+    "path": "preparation/video-match.md"
+  },
+  {
+    "id": "harness.system",
+    "version": "7.0.1",
+    "path": "harness/system.md"
+  },
+  {
+    "id": "harness.finalize",
+    "version": "1.0.0",
+    "path": "harness/finalize.md"
+  },
+  {
+    "id": "feedback.pipeline",
+    "version": "3.1.0",
+    "path": "feedback/pipeline.md"
+  },
+  {
+    "id": "video-notes.draft",
+    "version": "1.0.0",
+    "path": "video-notes/draft.md"
+  },
+  {
+    "id": "video-notes.check",
+    "version": "1.0.0",
+    "path": "video-notes/check.md"
+  }
+]

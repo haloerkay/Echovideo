@@ -1,0 +1,36 @@
+{
+  "name": "read_skill",
+  "description": "Activate one skill per turn; never batch read_skill with another call. The skill exposes its declared tools, so do not activate another skill merely to use an already-exposed tool. Optionally page a declared reference after activation; offsets count Unicode characters, not filesystem paths.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Exact Skill name from the available Skills directory or name enum. Without resource, loads the Skill instructions and activates its allowed tools; activation does not expand task or data permissions."
+      },
+      "resource": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "Optional declared reference name returned by read_skill.resources, not a filesystem path or URL. Read the Skill instructions first; omit to load the main instructions. Never pass resource when resources is empty or when the name was not listed."
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "Reference text position in Unicode code points (not bytes). Only valid with resource; omit or use 0 initially, then copy page.next_offset."
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4096,
+        "description": "Reference page length in Unicode code points, 1-4096 (default 2048). Only valid with resource; main Skill instructions are loaded without paging."
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  }
+}

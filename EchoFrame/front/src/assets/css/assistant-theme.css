@@ -1,0 +1,43 @@
+@import './workbench-tokens.css';
+:root {--page-tools-right:24px;--page-tools-bottom:max(24px,env(safe-area-inset-bottom));--page-tools-size:56px;}
+@media(max-width:600px){:root{--page-tools-right:16px;--page-tools-bottom:max(16px,env(safe-area-inset-bottom));--page-tools-size:48px;}}
+
+.assistant-host {
+  color: var(--workbench-ink);
+  background: var(--workbench-paper);
+  border-color: var(--workbench-border);
+  box-shadow: var(--workbench-whisper);
+}
+.assistant-host .assistant-host-toolbar {
+  background: var(--workbench-sidebar);
+  border-bottom: 1px solid var(--workbench-border);
+  color: var(--workbench-muted);
+  padding: 10px 20px;
+  font: 12px/1.5 var(--workbench-ui);
+}
+.assistant-host .assistant-host-toolbar button {color:var(--workbench-ink);padding:4px 8px; border-radius:4px;}
+.assistant-host .assistant-host-toolbar button:hover {background:var(--workbench-raised);}
+.assistant-host .assistant-access-note {background:var(--workbench-soft);color:var(--workbench-ink);}
+.assistant-launcher.assistant-launcher {
+  right:var(--page-tools-right);bottom:var(--page-tools-bottom);
+  width:var(--page-tools-size);height:var(--page-tools-size);border-radius:50%;
+  color:var(--workbench-raised);background:var(--workbench-ink);
+  border:1px solid var(--workbench-ink);
+  box-shadow:var(--workbench-ring-shadow);
+  font-size:32px;
+  transition:transform 250ms var(--workbench-ease), background 150ms;
+}
+.assistant-launcher.assistant-launcher.assistant-launcher--home {display:flex;align-items:center;justify-content:center;gap:0;overflow:hidden;}
+.assistant-launcher--home svg {flex:none;width:28px;height:28px;}
+.assistant-launcher__label {max-width:0;opacity:0;overflow:hidden;white-space:nowrap;font:500 13px/20px var(--workbench-ui);}
+@media(min-width:601px){
+  .assistant-launcher.assistant-launcher.assistant-launcher--expanded {width:132px;height:48px;border-radius:24px;gap:8px;}
+  .assistant-launcher--expanded .assistant-launcher__label {max-width:64px;opacity:1;}
+}
+.assistant-launcher:hover {background:var(--workbench-accent);}
+.assistant-launcher:focus-visible,.assistant-host :focus-visible {outline:2px solid var(--workbench-focus);outline-offset:4px;}
+.assistant-host .assistant-login {font-family:var(--workbench-ui);padding:40px;}
+.assistant-login h2 {font:500 32px/1.4 var(--workbench-heading);}
+.assistant-host .assistant-login button {padding:10px 20px;border:1px solid var(--workbench-border);border-radius:8px;background:var(--workbench-raised);color:var(--workbench-ink);}
+.assistant-host .assistant-login button:first-of-type {background:var(--workbench-accent);color:var(--workbench-raised);border-color:var(--workbench-accent);}
+@media(prefers-reduced-motion:reduce){.assistant-launcher.assistant-launcher{transition:none;}.assistant-launcher:hover{transform:none;}}

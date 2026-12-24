@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -27,7 +26,9 @@ def descriptors(name):
 
 
 def generate():
-    revision = subprocess.check_output(["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True).strip()
+    # Provenance of the imported source tree, independent of the enclosing
+    # Echovideo HEAD. Descriptor hashes below are computed from the local files.
+    revision = "a9fefd49560f81ecfe11364281d4678161daa8b5"
     scenarios = json.loads((agent / "eval/scenarios.json").read_text())["cases"]
     tools = descriptors("tool")
     skills = descriptors("skill")
