@@ -180,6 +180,14 @@ async def test_auth_resume_reuses_durable_snapshot_and_paid_response():
         ] == 45
         assert bridge.calls == bridge.exports == 1
         report = url + "/reports/" + (await http.get(url + "/artifacts")).json()[0]["id"]
+        events = (
+            await svc.store.get(
+                (await svc.bridge.principal(http.headers["authorization"][7:])).owner, "runs", rid
+            )
+        )["events"]
+        stages = [e["data"]["stage"] for e in events if e["type"] == "PROGRESS"]
+        assert "feedback_analysis" in stages and stages.count("analysis_waiting_auth") == 1
+        assert [e["data"]["url"] for e in events if e["type"] == "ARTIFACT_READY"] == [report]
         page = (await http.get(report)).text
         assert "<script>" not in page and "&lt;script&gt;" in page
         bridge.revoked = True
@@ -298,3 +306,62 @@ async def test_explicit_large_material_route(monkeypatch, fail):
             assert method["selection"]["representatives"] == 5
             assert method["confirmed_records"] == 1 and method["eligible"] == 7
         assert "secret" not in str(facts)
+
+
+@pytest.mark.parametrize("mode", ["reauth", "tamper", "cancel", "revoked", "policy"])
+async def test_handoff_recovery(tmp_path, monkeypatch, mode):
+    """Lose the worker after the paid result commits, before publish."""
+    from dataclasses import replace
+
+    cfg = replace(LIVE, database="sqlite+aiosqlite:///" + str(tmp_path / "pending.db"))
+    bridge = Bridge()
+    async with client(cfg, bridge) as (http, svc):
+
+        async def lose_worker(*args):
+            return None
+
+        monkeypatch.setattr(svc.ledger, "deliver", lose_worker)
+        snap = await run(http, svc)
+        assert snap["status"] == "WAITING_OPERATION"
+        rid = snap["runId"]
+        p = await svc.bridge.principal("demo")
+        url = "/api/agent/runs/" + rid
+        assert (await http.get(url + "/artifacts")).json() == []
+        pending = await svc.store.get(p.owner, "pending_delivery", rid)
+        assert pending["tokens"] == 45
+        assert bridge.calls == bridge.exports == 1
+        if mode == "tamper":
+            pending["outcome"]["text"] = "incorrect"
+            await svc.store.put(p.owner, "pending_delivery", rid, pending)
+        if mode == "policy":
+            cfg = replace(cfg, share_preferences=True)
+    async with client(cfg, bridge) as (http, svc):
+        if mode == "policy":
+            assert (await http.get(url)).json()["errorCode"] == "EXECUTION_POLICY_CHANGED"
+        else:
+            assert (await http.get(url + "/analysis")).json()["phase"] == "WAITING_AUTH"
+            bridge.revoked = mode == "revoked"
+            if mode == "revoked":
+                assert (await http.post(url + "/analysis/resume")).status_code == 403
+            if mode in {"revoked", "cancel"}:
+                await http.post(url + "/cancel")
+                assert (await http.get(url)).json()["status"] == "CANCELLED"
+            else:
+                assert (await http.post(url + "/analysis/resume")).status_code == 200
+                if task := svc.inflight.get(rid):
+                    await task
+                result = (await http.get(url)).json()
+                if mode == "tamper":
+                    assert result["errorCode"] == "INVALID_OPERATION_STATE"
+                else:
+                    assert result["status"] == "SUCCEEDED" and result["modelCalls"] == 1
+                    assert result["answer"]["text"] == pending["outcome"]["text"]
+                    assert (await http.get(url + "/analysis")).json()["phase"] == "READY"
+                    spans = (await http.get("/api/agent/traces/" + result["traceId"])).json()
+                    assert spans[0]["attributes"]["budgetTokens"] == 45
+                    assert sum(s["name"] == "agent.model" for s in spans) == 1
+        row = await svc.store.get(p.owner, "runs", rid)
+        assert not await svc.store.get(p.owner, "pending_delivery", rid)
+        assert bridge.calls == bridge.exports == 1
+        assert sum(e["type"] == "DONE" for e in row["events"]) == 1
+        assert sum(e["type"] == "ARTIFACT_READY" for e in row["events"]) == int(mode == "reauth")

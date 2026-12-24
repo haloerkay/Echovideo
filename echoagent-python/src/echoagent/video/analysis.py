@@ -6,13 +6,16 @@ import math
 import re
 from copy import deepcopy
 from decimal import Decimal
+from time import time_ns
 
 import httpx
 
 from ..business import java_length
 from ..contracts import AgentError
 from ..model import Usage, usage
+from . import materials
 from .bridge import changed, check, digest, now, video, wav, window
+from .pictures import thumbnails
 
 
 def demo_caption(vid, start):
@@ -69,6 +72,7 @@ class IndexUsage(Usage):
 
 async def provider(v, path, **kwargs):
     meter = usage.get()
+    span = None
     max_calls, max_tokens = (120, 250000) if isinstance(meter, IndexUsage) else (16, 64000)
     reserved = 8192
     if meter is not None:
@@ -78,6 +82,12 @@ async def provider(v, path, **kwargs):
         check(meter.tokens + reserved <= max_tokens, "MODEL_TOKEN_BUDGET_EXCEEDED")
         meter.calls += 1
         meter.tokens += reserved
+        if meter.audit and not isinstance(meter, IndexUsage):
+            # Keep only the modality. Endpoints and model names may contain tenant data.
+            label = "video.audio" if path == "/audio/transcriptions" else "video.vision"
+            span = {"model": label, "start": time_ns(), "state": "UNKNOWN", "result": "ERROR"}
+            meter.observations.append(span)
+            await meter.audit(meter)
     try:
         async with (
             asyncio.timeout(60),
@@ -97,16 +107,34 @@ async def provider(v, path, **kwargs):
                 data.extend(chunk)
             result = json.loads(data)
             check(isinstance(result, dict), "INVALID_VIDEO_ANALYSIS")
-            billed = result.get("usage")
-            total = billed.get("total_tokens") if isinstance(billed, dict) else None
-            if meter is not None and type(total) is int and total > 0:
-                meter.tokens += total - reserved
-                check(meter.tokens <= max_tokens, "MODEL_TOKEN_BUDGET_EXCEEDED")
-            return result
+        billed = result.get("usage")
+        total = billed.get("total_tokens") if isinstance(billed, dict) else None
+        if meter is not None and type(total) is int and total > 0:
+            meter.tokens += total - reserved
+            if span is not None:
+                span.update(state="REPORTED", total=total)
+                for key in ("prompt_tokens", "completion_tokens"):
+                    value = billed.get(key)
+                    if type(value) is int and value >= 0:
+                        span[key] = value
+            check(meter.tokens <= max_tokens, "MODEL_TOKEN_BUDGET_EXCEEDED")
+        if span is not None:
+            span["result"] = "OK"
+        return result
     except (TimeoutError, httpx.TimeoutException):
         raise AgentError("VIDEO_MODEL_TIMEOUT", 503) from None
     except (httpx.HTTPError, ValueError):
         raise AgentError("VIDEO_MODEL_UNAVAILABLE", 503) from None
+    finally:
+        if span is not None:
+            span["end"] = time_ns()
+            try:
+                await meter.audit(meter)
+            except AgentError as error:
+                # A cancelled initiator may have finalized UNKNOWN while another
+                # authorized reader still awaits this shared analysis.
+                if error.code not in {"RUN_INACTIVE", "RUN_NOT_FOUND"}:
+                    raise
 
 
 async def processing_transcript(v, media):
@@ -276,11 +304,9 @@ async def analyze(
         )
         start, end = start_ms, end_ms
     v.require_models()
-    policy = {"revision": "duration-bands-v1", "shortFrames": 6, "mediumFrames": 8}
+    policy = materials.policy()
     maximum = 6 if duration <= 90000 else 8 if duration <= 240000 else 12
-    key = digest([p.owner, source, policy, v.demo, v.endpoint, v.model, v.asr, start, end, screen])
-    if v.parallel:
-        key = digest(["independent-av-v1", key])
+    key = materials.cache_id(v, p, source, start, end, screen)
     cache_key = p.owner, "video_cache", key
     cached = None if refresh else await svc.store.get(*cache_key)
 
@@ -303,6 +329,9 @@ async def analyze(
             "sampling": policy,
         }
         entry = {"facts": result, "digest": digest(result), "key": key}
+        if not screen and (pictures := await asyncio.to_thread(thumbnails, media["frames"])):
+            entry["thumbnails"] = pictures
+            entry["picturesDigest"] = digest([key, entry["digest"], pictures])
         if refresh:
             await svc.store.put(*cache_key, entry)
         else:
@@ -310,7 +339,7 @@ async def analyze(
             await svc.store.replace(*cache_key, cached, entry)
         return result
 
-    if cached and cached.get("key") == key and digest(cached.get("facts")) == cached.get("digest"):
+    if materials.valid(cached, key, source, start, end, v.model):
         result = cached["facts"]
     elif refresh:
         result = await compute()
@@ -333,4 +362,30 @@ async def analyze(
                     await asyncio.gather(shared, return_exceptions=True)
     # Joining an existing flight must not borrow the first caller's live authorization.
     changed(await v.source(p, vid) == source)
+    if v.reuse and not screen:
+        materials.remember(v, p, source, key, start, end)
     return deepcopy(result)
+
+
+async def analyze_current(svc, p, vid, start, end, source_version=None):
+    """Only the default current-playback task may reuse a broader watched interval."""
+    v = video(svc)
+    check(
+        type(start) is int and type(end) is int and 0 <= start < end <= start + 30_000,
+        "INVALID_PLAYBACK_RANGE",
+    )
+    if not v.reuse:
+        return [await analyze(svc, p, vid, start, end, source_version)]
+    source = await v.source(p, str(vid))
+    changed(source_version is None or source["sourceVersion"] == source_version)
+    check(end <= source["durationMs"], "INVALID_PLAYBACK_RANGE")
+    v.require_models()
+    prior = await materials.candidate(v, p, source, start, end)
+    if not prior:
+        return [await analyze(svc, p, vid, start, end, source["sourceVersion"])]
+    parts = [deepcopy(prior)]
+    if prior["endMs"] < end:
+        tail = max(start, prior["endMs"] - 1000)
+        parts.append(await analyze(svc, p, vid, tail, end, source["sourceVersion"]))
+    changed(await v.source(p, str(vid)) == source)
+    return parts

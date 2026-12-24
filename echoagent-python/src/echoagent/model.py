@@ -23,6 +23,8 @@ class Usage:
     observations: list = field(default_factory=list)
     checkpoint: object = None
     final_stream: str | None = None
+    publish: object = None
+    audit: object = None
 
 
 usage: ContextVar[Usage | None] = ContextVar("usage", default=None)
@@ -32,12 +34,15 @@ class Model:
     def __init__(self, client, settings, limit=3072):
         self.limit = limit
         self.stream = settings.model_stream
+        self.live_chat = settings.live_chat
         self.client = client
         self.url = settings.model_url + "/chat/completions"
         self.name = settings.model_name
         self.key = settings.model_token
 
-    async def invoke(self, messages, tools=None):
+    async def invoke(self, messages, tools=None, *, live=False):
+        if live and (tools is not None or not self.stream or not self.live_chat):
+            raise AgentError("INVALID_LIVE_REQUEST")
         count = usage.get() or Usage()
         payload = {"model": self.name, "messages": messages, "max_tokens": self.limit, "stream": self.stream}
         if tools:
@@ -54,6 +59,8 @@ class Model:
         count.observations.append(span)
         count.calls += 1
         count.tokens += cost
+        if count.audit:
+            await count.audit(count)
         try:
             async with self.client.stream(
                 "POST",
@@ -66,7 +73,7 @@ class Model:
                 if self.stream and response.headers.get("content-type", "").lower().startswith(
                     "text/event-stream"
                 ):
-                    raw = await assemble(response)
+                    raw = await assemble(response, count.publish if live else None)
                 else:
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
@@ -89,6 +96,8 @@ class Model:
                     raise AgentError("MODEL_TOKEN_BUDGET_EXCEEDED")
             if not isinstance(msg, dict) or msg.get("role") != "assistant":
                 raise AgentError("INVALID_MODEL_RESPONSE")
+            if live and (msg.get("tool_calls") or msg.get("function_call")):
+                raise AgentError("INVALID_TOOL_CALL")
             if self.stream and tools and not msg.get("tool_calls") and isinstance(msg.get("content"), str):
                 count.final_stream = msg["content"].strip()
             span["result"] = "OK"
@@ -102,6 +111,8 @@ class Model:
 
         finally:
             span["end"] = time_ns()
+            if count.audit:
+                await count.audit(count)
 
     async def complete(self, system: str, user: str) -> str:
         msg = await self.invoke([{"role": "system", "content": system}, {"role": "user", "content": user}])

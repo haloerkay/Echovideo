@@ -12,9 +12,11 @@ class Settings:
     model_name: str | None = None
     allow_publish: bool = False
     share_preferences: bool = False
+    scoped_preferences: bool = False
     model_discovery: bool = False
     model_first: bool = False
     model_stream: bool = False
+    live_chat: bool = False
     model_catalog: str | None = None
     otlp_url: str | None = None
     trace_dir: str | None = None
@@ -66,6 +68,7 @@ class Settings:
             model_discovery=get("ECHO_MODEL_DISCOVERY") == "1",
             model_first=get("ECHO_MODEL_FIRST") == "1",
             model_stream=get("ECHO_MODEL_STREAM") == "1",
+            live_chat=get("ECHO_LIVE_CHAT") == "1",
             model_catalog=get("ECHO_MODEL_CATALOG") or None,
             otlp_url=get("ECHO_OTLP_URL") or None,
             trace_dir=get("ECHO_TRACE_DIR") or None,
@@ -73,4 +76,5 @@ class Settings:
             s3_bucket=get("ECHO_S3_BUCKET") or None,
             allow_publish=get("ECHO_ALLOW_PUBLISH") == "1",
             share_preferences=get("ECHO_MODEL_PREFERENCES") == "1",
+            scoped_preferences=get("ECHO_MODEL_SCOPED_PREFERENCES") == "1",
         )

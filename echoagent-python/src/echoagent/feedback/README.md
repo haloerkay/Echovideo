@@ -16,7 +16,7 @@
 | 跨来源报告 | “生成观众反馈报告”一次导出两个来源。页面展示引用与计数，JSON 可检索全部原文。 |
 | 视频补充 | “结合视频画面生成观众反馈报告”同时附采样概览。视频模型不可用或超时会标注原因，仅展示留言。权限失败、源版本变化会中止交付。 |
 | 快捷查询 | “前三条热评”按已知点赞降序返回，未知排末尾。“弹幕最密集的片段”用有效播放位置统计，并注明缺失条数。 |
-| 证据回读 | “在刚才的报告里搜索‘字幕’”在历史快照正文做字面检索。“C:1 原文”按来源和原文编号取回原话。 |
+| 证据回读 | “在刚才的报告里搜索‘字幕’”在历史快照正文做字面检索。“C:1 原文”按来源和原文编号取回原话。“T1 C:1 原文”还会检查主题成员。追加“偏移 10”翻页，原文按字符计，搜索按记录计。 |
 
 | 方法与路径，省略 `/api/agent/runs/{runId}` | 用途 |
 |---|---|
@@ -24,6 +24,14 @@
 | `POST /analysis/resume` | 在 `WAITING_OPERATION` 与 `WAITING_AUTH` 同时成立、操作编号匹配且未过期时，使用新授权继续。已有持久化结果时复用，费用结果不明时禁止重发。 |
 | `GET /reports/{artifactId}` | 鉴权后返回无脚本 HTML，包含 CSP、no-store、nosniff。亦可读取视频模块生成的 HTML。 |
 | `GET /reports/{artifactId}/json` | 核对报告、任务和证据关系后回填原文池。仅反馈报告支持此格式。 |
+
+### 复核留言与画面
+
+[原文检索](reading.py)只匹配字面文本，长留言的命中片段保留前后各 60 个字符。新快照区分正文命中与仅父评论命中，回复数只统计此次快照里的父链。历史查询先校验原会话、报告、证据和视频权限，只检索正文。直接父评论的引文限于同一快照中能按 ID 找到的原文。
+
+- “在刚才的报告中搜索‘字幕’，点赞前 3 条”按赞数从高到低选择赞数已知的评论，同赞数按原文编号的字典序排列。最多十条。
+- “在刚才的报告中搜索‘字幕’，24 赞”限定精确赞数。若关键词未命中且恰好只有一条该赞数的评论，会明确标注仅赞数吻合。两种过滤互斥。
+- [画面关联](pictures.py)使用视频模块授权回执中的采样缩略图，最多补取四个来自代表弹幕的去重播放位置。缺少精确帧时，最多向前或向后找三秒内的采样帧。另可展示三张弹幕密集时间段的采样帧。图片只供复核时间邻近关系，不能据此判断弹幕意图。取不到有效 JPEG 时省略，源版本变化或权限失效中止交付。HTML 使用本地内嵌图片，不放开远程图源。
 
 ## 模型和数据流
 
@@ -64,10 +72,16 @@
 | `ECHO_FEEDBACK_VECTOR_STORE` | 默认 `off`。选 `sql` 使用宿主数据库的 `feedback_vectors`，跨重启需持久数据库。选 `milvus` 使用 REST v2 强一致 get 和 upsert。 |
 | `ECHO_FEEDBACK_MILVUS_URL`、`ECHO_FEEDBACK_MILVUS_TOKEN`、`ECHO_FEEDBACK_MILVUS_COLLECTION`、`ECHO_FEEDBACK_MILVUS_DATABASE` | 仅 Milvus 模式。填写不带路径的 HTTPS 源站、独立 Bearer 凭据与现有集合，库名默认 `default`。本机可用 HTTP。集合需包含字符串主键 `id`、字符串 `scope_key`、`record_id`、`content_version` 和同维度 FloatVector `vector`。发送向量、原文编号和摘要，外部库不接收正文或网站凭证。 |
 | `ECHO_FEEDBACK_SCREEN_LIMIT`、`ECHO_FEEDBACK_MAX_EMBEDDING_CALLS` | 报告候选上限 1～2000，默认 100。编码次数上限 1～125，默认 125。按每批 16 条及 32 MiB 向量估算额度进一步收紧。 |
+| `ECHO_FEEDBACK_NEIGHBORS=1` | 默认关闭。大材料使用持久向量索引时生效。SQL 在已验证的当前候选向量中精确搜索，Milvus 通过 REST v2 的 search 发送种子向量与来源作用域摘要。 |
+| `ECHO_FEEDBACK_VECTOR_PRUNE=1` | 默认关闭。登记本服务新写入的向量版本，下一次完整预热成功时按精确版本清退。Milvus 部署需额外允许 delete。 |
 | `ECHO_FEEDBACK_WARM_ENABLED=1`、`ECHO_FEEDBACK_WARM_TOKEN` | 仅业务模式。需启用网站的 `feedback.vector-work.enabled`，配置独立的 32～256 字节服务令牌、嵌入服务与持久向量索引。开启后即便没有用户对话，也会把已领取视频的合格观众留言摘录发给嵌入服务。 |
 | `ECHO_FEEDBACK_WARM_POLL_MS`、`ECHO_FEEDBACK_WARM_TIMEOUT`、`ECHO_FEEDBACK_WARM_MAX_CALLS` | 固定延迟毫秒数 1000～60000，默认 5000。单次处理秒数 30～600，默认 600。每个租约的嵌入次数 1～1500，默认 1500。 |
 
-[预热工作进程](warm.py)通过网站 `/internal/agent/vector-work` 的 claim、snapshot、complete 执行。快照回执核验通过才开始编码。已删除视频直接完成，失败与取消尝试报告失败，失联由网站回收租约。只提交领取代次。预热与交互共用[索引](index.py)，同一用户、视频及版本的并发批次串行查缺，避免重复编码。版本键覆盖租户、用户、视频、来源、原文编号、归一化正文、上下文、作者、时间和模型版本。命中须逐条核验并与当前快照求交。SQL 记录来源，五字段 Milvus 命中标记 UNKNOWN。索引不自动过期，部署方需配置数据保留与清理。
+[预热工作进程](warm.py)通过网站 `/internal/agent/vector-work` 的 claim、snapshot、complete 执行。快照回执核验通过才开始编码。已删除视频直接完成，失败与取消尝试报告失败，失联由网站回收租约。只提交领取代次。预热与交互共用[索引](index.py)，同一用户、视频及版本的并发批次串行查缺，避免重复编码。版本键覆盖租户、用户、视频、来源、原文编号、归一化正文、上下文、作者、时间和模型版本。命中须逐条核验并与当前快照求交。SQL 记录来源，五字段 Milvus 命中标记 UNKNOWN。“强制刷新并生成反馈报告”跳过嵌入读取和模型阶段复用，依然保存本轮已验收的阶段与选择，补权时不会重放。
+
+[近邻筛选](vectors.py)最多查询五个中心，共享五秒，单次最多返回 32 条。校验租户、用户、视频、来源和嵌入版本组成的作用域、原文编号、内容版本及主键，并与本轮候选求交。模型端评分和宿主复算的余弦值都须达到 0.90。评论须有相同父链，弹幕须有位置且相差至多 15 秒，不传递合并。异常时退回同样来源约束下的本地贪心分组，标记 `neighbor_degraded` 并跳过模型阶段缓存。权限拒绝和任务取消不会触发这个降级。
+
+清退只覆盖已登记的当前用户、视频、模型修订和索引后端。同一记录新版本不会覆盖其他版本的登记。旧版本在通过回执校验的完整网站快照中消失后才清退。交互查询、导出失败、没有作者编号的删除租约均不会触发清退。远端删除与本地登记不在同一事务，重试仍按同一批精确 ID 执行。旧模型、未登记记录及已删除视频仍需部署方按保留期清理。
 
 ## 验证与保留差异
 
@@ -76,4 +90,6 @@
 - 迁移基线是 EchoFrame `a9fefd4` 的 `BusinessFeedbackSnapshot.write()`、`BusinessDanmakuAnalysis.validateRange()`、`FeedbackOperationController` 和 `ReportController`。本版与 Java 接口保持同样的入口和关键字段，尚未做双环境逐字段对照。默认七天、关键词分类、100 组筛选和贪心分组是本版选择。
 - 仅使用单写进程。导出上限为两万条、64 MiB 和每行 256 KiB。解析按行限制缓冲，完整记录先在进程中核验，再按来源分块存入独立 SQL 文档表。读取时复核对象归属、长度、摘要和计数。尚无外部对象存储、跨工作进程租约接管或线上吞吐验证。
 - 新增 [阶段测试](../../../tests/test_feedback_v2_stages.py) 和 [向量测试](../../../tests/test_feedback_v2_vectors.py)。参照上游 FeedbackWarmWorker.poll、FeedbackVectorIndex.Reference、MilvusFeedbackVectorIndex.fetchEntries、FeedbackPlanner.validate、FeedbackRerankConfirmation.validate 与 FeedbackReportWriting.validate。HTTPX 模拟响应仅验证协议分支。尚未对接真实 Canal、Milvus、供应商或 Java 服务。
-- 保留差异包括向量截断和独立版本键、贪心分桶、批次与运行预算、验证规则及缓存寿命管理。未实现旧报告导入、Milvus 近邻搜索或删除、跨进程提案共享、完整语义核验和帧级因果判断。向量、重排和视觉模型用量未纳入主题模型账单。
+- 保留差异包括向量截断和独立版本键、贪心分桶、批次与运行预算、验证规则及缓存寿命管理。未实现跨进程提案共享、完整语义核验和帧级因果判断。向量、重排和视觉模型用量未纳入主题模型账单。
+
+第三轮[回归测试](../../../tests/test_feedback_v3_retrieval.py)对照 FeedbackClusters.organize、MilvusFeedbackVectorIndex.search 和 delete、FeedbackAnalysisService.rankedHistoricalQuotes 及 FeedbackReportJson.withPictures。当前近邻用于代表材料筛选，保留五中心上限，与原版全量排序有差异。SQL 使用本地合成数据，Milvus、授权和图片边界均用模拟响应，未验证真实服务的性能、索引召回率或截图质量。

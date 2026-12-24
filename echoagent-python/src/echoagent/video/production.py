@@ -38,6 +38,10 @@ async def admit_transcript(svc, p, vid, *, request_id: UUID, source_version, sta
     )
 
 
+def active(v):
+    return {"revision": revision(v), "queuedAt": now().isoformat()}
+
+
 def revision(v):
     return digest([v.stage, v.demo, v.endpoint, v.asr, v.asr_region])
 
@@ -67,17 +71,16 @@ async def submit(svc, p, vid, *, request_id, source_version, start, end, anchor,
         existing = await tx.get(*UNITS, unit)
         job = existing["job"] if existing else request
         old = await tx.get(*WORK, job)
-    if not old or "grant" not in old and old["status"] != "SUCCEEDED":
-        grant = await v.grant(identity, request_id=request if not old else None)
+        check(not existing or old, "CONTENT_RESULT_UNAVAILABLE", 503)
+    if not old:
+        grant = await v.grant(identity, request_id=request)
         await v.checkpoint(grant, "ADMISSION")
         async with svc.store.transaction() as tx:
             existing = await tx.get(*UNITS, unit)
             job = existing["job"] if existing else request
             old = await tx.get(*WORK, job)
-            if not old or "grant" not in old and old["status"] != "SUCCEEDED":
-                check(
-                    not old or datetime.fromisoformat(old["leaseUntil"]) <= now(), "CONTENT_QUERY_BUSY", 429
-                )
+            check(not existing or old, "CONTENT_RESULT_UNAVAILABLE", 503)
+            if not old:
                 old = {
                     "status": "QUEUED",
                     "binding": binding,
@@ -89,22 +92,39 @@ async def submit(svc, p, vid, *, request_id, source_version, start, end, anchor,
                     "stage": v.stage,
                     "attempts": 0,
                     "maxAttempts": 2,
-                    "fence": old["fence"] if old else 0,
-                    "staged": old and old["staged"],
+                    "fence": 0,
+                    "staged": None,
                     "leaseUntil": now().isoformat(),
                     "deadline": grant["expiresAt"],
                 }
                 await tx.put(*WORK, job, old)
                 await tx.put(*UNITS, unit, {"job": job})
-                await tx.put(*ACTIVE, job, {"revision": revision(v)})
+                await tx.put(*ACTIVE, job, active(v))
     if old["status"] == "SUCCEEDED":
         return job
+    check(old["status"] != "UNKNOWN", "OPERATION_RESULT_UNKNOWN", 409)
+    check(old["status"] != "REVOKED", "FORBIDDEN", 403)
+    check(isinstance(old.get("grant"), dict), "CONTENT_RESULT_UNAVAILABLE", 503)
     check(old["revision"] == revision(v), "MODEL_REVISION_UNAVAILABLE", 409)
-    if old["status"] in ("EXPIRED", "FAILED") and wait and prior:
-        # Explicit, previously bound caller only. Polling never extends a failed grant.
+    # Only the original, authenticated binding can refresh an unclaimed grant.
+    # Polling, a different viewer, or a dispatched request cannot renew one.
+    unclaimed = (
+        old["status"] in ("QUEUED", "EXPIRED")
+        and old["attempts"] == 0
+        and not old.get("dispatched")
+        and not old.get("staged")
+        and datetime.fromisoformat(old["deadline"]) <= now() + timedelta(seconds=30)
+    )
+    retryable = wait and old["status"] in ("EXPIRED", "FAILED") and not old.get("dispatched")
+    if request == job and prior and old["binding"] == binding and (unclaimed or retryable):
+        changed(old["identity"] == identity and old["grant"]["asset"] == identity["asset"])
+        if datetime.fromisoformat(old["grant"]["expiresAt"]) > now():
+            # Distinguish a live but short grant from a revoked one.
+            await v.checkpoint(old["grant"], "ADMISSION")
         check(old["attempts"] < 10, "CONTENT_RETRY_BUDGET_EXHAUSTED")
         grant = await v.grant(identity)
         await v.checkpoint(grant, "ADMISSION")
+        changed(await v.identity(p, vid) == identity and grant["asset"] == identity["asset"])
         retry = {
             **old,
             "grant": grant,
@@ -118,7 +138,7 @@ async def submit(svc, p, vid, *, request_id, source_version, start, end, anchor,
         async with svc.store.transaction() as tx:
             check(await tx.get(*WORK, job) == old, "STORAGE_FENCED", 409)
             await tx.put(*WORK, job, retry)
-            await tx.put(*ACTIVE, job, {"revision": revision(v)})
+            await tx.put(*ACTIVE, job, active(v))
     if wait:
         async with v.transcriber:
             state = await svc.store.get(*WORK, job)
@@ -180,10 +200,12 @@ async def process(v, job, old):
     grant, identity = state["grant"], state["identity"]
     start, end = state["start"], state["end"]
 
+    # Heartbeats run alongside invoke(). Merge only after acquiring the writer lock,
+    # otherwise a waiting heartbeat could clear a newly persisted dispatch marker.
     async def save(**fields):
         nonlocal state
-        updated = {**state, **fields}
         async with store.transaction() as tx:
+            updated = {**state, **fields}
             check(
                 await tx.get(*WORK, job) == state and now() < datetime.fromisoformat(state["leaseUntil"]),
                 "STORAGE_FENCED",
@@ -195,11 +217,6 @@ async def process(v, job, old):
     async def invoke():
         media = await v.processing_media(grant, identity["durationMs"], start, end, True)
         await v.checkpoint(grant, "DISPATCH")
-        check(
-            await store.get(*WORK, job) == state and now() < datetime.fromisoformat(state["leaseUntil"]),
-            "STORAGE_FENCED",
-            409,
-        )
         await save(dispatched=True)
         return await processing_transcript(v, media)
 
@@ -250,9 +267,10 @@ async def poll_transcripts(v):
         return
     async with v.transcriber:
         jobs = await v.svc.store.scan(*ACTIVE)
-        for job, item in jobs.items():
-            if item["revision"] != revision(v):
-                continue
+        queue = sorted(
+            (item.get("queuedAt", ""), job) for job, item in jobs.items() if item["revision"] == revision(v)
+        )
+        for index, (_, job) in enumerate(queue):
             state = await v.svc.store.get(*WORK, job)
             if not state or datetime.fromisoformat(state["leaseUntil"]) > now():
                 continue
@@ -261,4 +279,6 @@ async def poll_transcripts(v):
             except AgentError:
                 # The durable task carries the failure code. Give other units a chance.
                 continue
+            if index + 1 < len(queue):
+                v.wake_transcriber.set()
             break

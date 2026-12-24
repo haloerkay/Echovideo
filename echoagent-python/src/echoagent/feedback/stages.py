@@ -65,6 +65,8 @@ class Calls:
         self.reuse = (
             os.getenv("ECHO_FEEDBACK_REUSE") == "1"
             and not selection.get("rerank_degraded")
+            and not selection.get("neighbor_degraded")
+            and not job.get("force_refresh")
             and not re.search("重新|重算|重做|强制", task.message)
         )
 

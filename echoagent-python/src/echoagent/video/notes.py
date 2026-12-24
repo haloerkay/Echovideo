@@ -174,6 +174,7 @@ async def poll_notes(v):
 def schedule(v, owner, job):
     if job["id"] not in v.pending_notes and (
         job["status"] == "QUEUED"
+        and ("nextAttemptAt" not in job or datetime.fromisoformat(job["nextAttemptAt"]) <= now())
         or job["status"] == "RUNNING"
         and datetime.fromisoformat(job["leaseUntil"]) <= now()
     ):
@@ -274,6 +275,24 @@ class NotesWorker:
             ):
                 # The poller reconciles staged receipts after the current lease expires.
                 return
+            # No outstanding dispatch. A single delayed retry can safely repeat
+            # authorization or media preparation. Reuse every committed receipt.
+            if code in {
+                "VIDEO_CONTENT_UNAVAILABLE",
+                "BUSINESS_UNAVAILABLE",
+                "CONTENT_AUTHORITY_UNAVAILABLE",
+            } and not self.job.get("preparationRetries"):
+                await self.store.replace(
+                    *self.key,
+                    self.job,
+                    {
+                        **self.job,
+                        "status": "QUEUED",
+                        "preparationRetries": 1,
+                        "nextAttemptAt": (now() + timedelta(seconds=30)).isoformat(),
+                    },
+                )
+                return
             terminal = {
                 "FORBIDDEN": "REVOKED",
                 "VIDEO_VERSION_CHANGED": "STALE",
@@ -310,14 +329,19 @@ class NotesWorker:
         context = self.job["context"]
         identity = self.job["identity"]
         await self.v.require_owner(context)
-        if (
-            retry_grant.get("name") == name
-            and datetime.fromisoformat(retry_grant["grant"]["expiresAt"]) > now()
-        ):
-            grant = retry_grant["grant"]
-        else:
+        grant = retry_grant.get("grant") if retry_grant.get("name") == name else None
+        if grant is not None:
+            changed(grant["asset"] == identity["asset"])
+            expiry = datetime.fromisoformat(grant["expiresAt"])
+            if expiry > now():
+                await self.v.checkpoint(grant, "ADMISSION")
+            if expiry <= now() + timedelta(seconds=30):
+                grant = None
+        if grant is None:
             grant = await self.v.grant(identity, context=context)
-        await self.v.checkpoint(grant, "ADMISSION")
+            changed(grant["asset"] == identity["asset"])
+            await self.v.checkpoint(grant, "ADMISSION")
+        await self.v.require_owner(context)
         await self.v.checkpoint(grant, "CLAIM")
         payload = await prepare(grant) if prepare else None
         await self.v.checkpoint(grant, "DISPATCH")
@@ -334,6 +358,7 @@ class NotesWorker:
             now() + timedelta(seconds=240),
         )
         check(deadline > now(), "FORBIDDEN", 403)
+        check(now() < datetime.fromisoformat(self.job["leaseUntil"]), "NOTES_SOURCE_CONFLICT")
         await self.save(
             calls={**self.job["calls"], name: call},
             leaseUntil=deadline.isoformat(),
@@ -429,6 +454,7 @@ class NotesWorker:
             check(
                 await tx.get(*self.key) == self.job
                 and self.job["status"] == "RUNNING"
+                and datetime.fromisoformat(self.job["leaseUntil"]) > now()
                 and datetime.fromisoformat(self.job["deadline"]) > now(),
                 "NOTES_SOURCE_CONFLICT",
             )

@@ -12,7 +12,7 @@ from pydantic import Field
 
 from ..business import valid_id
 from ..contracts import AgentError, Principal
-from .index import configured_index, encode
+from .index import configured_index, encode, retire
 from .materials import exclusion
 from .snapshot import SHANGHAI, Long, Wire, _unique, verify
 from .vectors import Provider
@@ -123,6 +123,10 @@ class Warmer:
             for key, value in stats.items():
                 if key.startswith("vector_"):
                     totals[key] = totals.get(key, 0) + value
+        if os.getenv("ECHO_FEEDBACK_VECTOR_PRUNE") == "1":
+            totals["vector_retired"] = await retire(
+                self.svc, principal, lease.videoId, self.provider, index, rows
+            )
         return {**stats, **totals}
 
     async def poll(self):

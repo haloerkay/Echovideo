@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..contracts import AgentError
-from .index import configured_index, encode, validate
+from .index import configured_index, cosine, encode, reference, validate, version
 from .materials import DIRECT_BYTES, Materials, normalized
 from .snapshot import Unit, _unique, compact
 from .stores import persist
@@ -130,13 +130,15 @@ def screen(materials: Materials, limit=SCREEN_LIMIT) -> list[Unit]:
     return list({u.id: u for u in liked + repeated + long + recent}.values())[:limit]
 
 
-def buckets(vectors):
+def buckets(vectors, units=None):
     """Greedy cosine assignment to at most five actual, cited expressions."""
     groups = []
     for i, vector in enumerate(vectors):
         best = None
         score = 0.90
         for group in groups:
+            if units is not None and not compatible(units[i], units[group[0]]):
+                continue
             similarity = sum(a * b for a, b in zip(vector, vectors[group[0]]))
             if similarity >= score:
                 best, score = group, similarity
@@ -144,6 +146,48 @@ def buckets(vectors):
             best.append(i)
         elif len(groups) < 5:
             groups.append([i])
+    return groups
+
+
+def compatible(a, b):
+    if a.source != b.source or a.author != b.author:
+        return False
+    if a.source == "COMMENT":
+        return a.replyContext == b.replyContext
+    return a.playbackMs is not None and b.playbackMs is not None and abs(a.playbackMs - b.playbackMs) <= 15000
+
+
+async def neighbors(index, provider, principal, video, units, vectors, checkpoint, stats):
+    """Scoped star clusters. The index orders candidates but cannot create members."""
+    revision = version(provider)
+    refs = [reference(principal, video, u, revision) for u in units]
+    positions = {ref["id"]: i for i, ref in enumerate(refs)}
+    pool = list(zip(refs, vectors, strict=True))
+    used, groups = set(), []
+    for i, (seed, vector) in enumerate(pool):
+        if i in used:
+            continue
+        await checkpoint(False)
+        stats["neighbor_calls"] += 1
+        hits = await index.search(seed, vector, pool)
+        group = [i]
+        used.add(i)
+        for hit in hits:
+            candidate = positions.get(hit["id"])
+            if candidate is None:
+                stats["neighbor_outside_snapshot"] += 1
+                continue
+            if (
+                candidate not in used
+                and hit["distance"] >= 0.90
+                and compatible(units[i], units[candidate])
+                and cosine(vector, vectors[candidate]) >= 0.90
+            ):
+                used.add(candidate)
+                group.append(candidate)
+        groups.append(group)
+        if len(groups) == 5:
+            break
     return groups
 
 
@@ -205,6 +249,10 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         "embedding_calls": 0,
         "rerank_calls": 0,
         "rerank_degraded": False,
+        "forced_refresh": bool(job.get("force_refresh")),
+        "neighbor_degraded": False,
+        "neighbor_calls": 0,
+        "neighbor_outside_snapshot": 0,
     }
     job.update(vector_reserved=True, selection=stats)
     await persist(svc.store, principal.owner, job)
@@ -220,13 +268,31 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
     try:
         async with asyncio.timeout(30):
             vectors = await encode(
-                svc, embedding, index, principal, job["request"]["videoId"], units, stats, checkpoint
+                svc,
+                embedding,
+                index,
+                principal,
+                job["request"]["videoId"],
+                units,
+                stats,
+                checkpoint,
+                force=stats["forced_refresh"],
             )
     except _FAILURES:
         job["degraded_reason"] = "EMBEDDING_UNAVAILABLE"
         await persist(svc.store, principal.owner, job)
         return 0, []
-    groups = buckets(vectors)
+    groups = None
+    if index is not None and os.getenv("ECHO_FEEDBACK_NEIGHBORS") == "1":
+        try:
+            async with asyncio.timeout(5):
+                groups = await neighbors(
+                    index, embedding, principal, job["request"]["videoId"], units, vectors, checkpoint, stats
+                )
+        except _FAILURES:
+            stats["neighbor_degraded"] = True
+    if groups is None:
+        groups = buckets(vectors, units if stats["neighbor_degraded"] else None)
     stats["buckets"] = len(groups)
     limit = asyncio.Semaphore(2)
     deadline = asyncio.get_running_loop().time() + 5
@@ -254,6 +320,7 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+    await svc.bridge.require(principal, str(job["request"]["videoId"]))
     selected = [units[i] for group in indices for i in group]
     if job.get("analysis") == "review":
         singles = [units[group[0]] for group in groups if len(group) == 1]

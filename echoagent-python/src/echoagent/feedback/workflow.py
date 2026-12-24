@@ -9,6 +9,7 @@ from ..contracts import AgentError, Outcome, Task
 from ..model import usage
 from ..query import explicit_ids
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
+from .pictures import attach_pictures
 from .reading import original, original_text, ranked, search_feedback
 from .reports import audience_sample, build_report, clip_answer, playback, playback_text, render
 from .snapshot import SHANGHAI, export
@@ -18,7 +19,12 @@ from .vectors import select
 
 _REPORT = re.compile(r"报告|简报|报表")
 _RANK = re.compile(r"热评|高赞|最高赞|赞数|点赞|排行")
-_QUOTE = re.compile(r"[CcDd]:[1-9][0-9]{0,18}")
+_QUOTE = re.compile(r"[CcDd]:[1-9][0-9]{0,18}(?![0-9])")
+_QUOTED = re.compile(r'[“「‘"]([^”」’"]*)[”」’"]')
+_TOPIC = re.compile(r"[Tt][1-9][0-9]{0,5}(?![0-9])")
+_REFRESH = re.compile(
+    r"强制刷新|刷新(?:向量|分析|报告)|重新(?:生成|分析|计算|编码|归纳)|重算|重做|不(?:要)?(?:复用|使用缓存)"
+)
 _SEARCH = re.compile(r"搜索|查找|搜一下|原话|原文|提到|提及")
 _TREND = re.compile(r"峰值|高峰|密集|最[多热密]|分布|活跃|播放位置|哪个(?:播放)?片段|时间轴|哪一秒")
 _HOUR = re.compile(r"(?:昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2})\s*([0-9]{1,2})点(?![0-9半])")
@@ -183,24 +189,62 @@ def _ranked(job, rows, message):
     )
 
 
-def _search(job, rows, message, historical=False):
-    if match := _QUOTE.search(message):
-        data = original_text(rows, match[0].upper())
+def _search(job, rows, message, historical=False, facts=None):
+    control = _QUOTED.sub("", message)
+    members = None
+    if historical and (topic := _TOPIC.search(control)):
+        item = next((t for t in (facts or {}).get("topics", []) if t["id"] == topic[0].upper()), None)
+        if item is None:
+            raise AgentError("RESULT_NOT_FOUND", 404)
+        members = set(item["members"])
+    offset_match = re.search(r"(?:偏移量?|offset)\s*(?:=|为)?\s*(-?[0-9]{1,10})", control)
+    offset = int(offset_match[1]) if offset_match else 0
+    if match := _QUOTE.search(control):
+        data = original_text(rows, match[0].upper(), offset, members=members)
         text = f"{data['id']} 的原文\n{data['text']}"
         tools = ["read_result"]
     else:
-        term = re.search(r'[“「‘"]([^”」’"]{1,120})[”」’"]', message)
+        term = _QUOTED.search(message)
         if not term:
             term = re.search(r"(?:提到|提及)(?:的)?\s*([^，。？?]{1,120})", message)
         if not term:
             term = re.search(r"(?:搜索|查找)\s*([^，。？?]{1,120})", message)
         if not term:
             return Outcome(clarification="请提供原文编号，或用引号标出要搜索的关键词。", route="CLARIFY")
-        data = search_feedback(rows, term[1], include_context=not historical)
+        exact = re.search(r"(?<![0-9])([0-9]{1,19})\s*(?:个)?赞", control) if historical else None
+        top = (
+            re.search(r"(?:高赞|点赞|赞数|获赞).{0,6}?前\s*([0-9]{1,3}|[一二三四五六七八九十])", control)
+            if historical
+            else None
+        )
+        facts = facts or {"request": job["request"], **job["manifest"]["receipt"]}
+        data = search_feedback(
+            rows,
+            term[1],
+            offset,
+            include_context=not historical,
+            members=members,
+            facts=facts,
+            exact_likes=int(exact[1]) if exact else None,
+            top_liked=int(_NUMERALS.get(top[1], top[1])) if top else None,
+        )
         text = f"正文命中 {data['direct_text_matches']} 条，仅父评论命中 {data['context_only_matches']} 条。"
-        for item in data["top_direct_matches"]:
-            text += f"\n{item['id']} · {item['text']}"
+        if historical:
+            text = f"历史快照正文命中 {data['direct_text_matches']} 条，未检索父评论上下文。"
+        if data["exact_likes_fallback"]:
+            text += "仅有一条评论的赞数符合，正文未命中关键词。"
+        for item in data["matches"]:
+            excerpt = item.get("match_excerpt", item["text"])
+            if item["match_source"] == "REPLY_CONTEXT_ONLY":
+                excerpt = "仅父评论提到「" + excerpt + "」"
+            text += f"\n{item['id']} · {excerpt}"
+            if item.get("parent_id"):
+                text += f"\n回复的评论 {item['parent_id']} · {item['parent_text']}"
         tools = ["search_feedback"]
+    if members is not None:
+        data["topic_id"] = topic[0].upper()
+    if not data["complete"]:
+        text += f"\n还有内容，可在原问题后加「偏移 {data['next_offset']}」继续。"
     prefix = (
         ["read_report"]
         if historical and job.get("artifact_id")
@@ -285,6 +329,7 @@ async def _analyze(svc, task, job, message, materials):
     if job.get("revision", revision) != revision:
         raise AgentError("ANALYSIS_REVISION_UNAVAILABLE")
     job.update(analysis=analysis, revision=revision)
+    job.setdefault("force_refresh", bool(_REFRESH.search(_QUOTED.sub("", message))))
     if focus := re.search(r'(?:聚焦|重点关注|重点看|特别关注)[“「‘"]?([^”」’"，。？?]{1,80})', message):
         job["focus"] = focus[1].strip()
     if job.get("video_reserved") or job.get("pending_call"):
@@ -455,6 +500,8 @@ async def _process(svc, task, job, message, *, literal=None):
         text += "主题依据抽取的 320 组材料，未入选内容仍保留在快照中。"
     if job["mode"] == "REPRESENTATIVE_LLM":
         text += "主题仅依据所选代表材料，不能据此推断全量占比。"
+        if job["selection"].get("neighbor_degraded"):
+            text += "近邻索引暂不可用，已按本次快照的向量分组。"
         if job["selection"]["rerank_degraded"]:
             text += "重排未完成的候选已按原序选取。"
     if job.get("video_fallback_reason"):
@@ -465,6 +512,9 @@ async def _process(svc, task, job, message, *, literal=None):
             rep = topic["representatives"][0]
             text += f"\n{topic['title']} · {rep['id']}「{rep['text']}」"
         return _result(job, text, data, tools + ["analyze_feedback", "read_result"])
+    if job.get("video"):
+        await svc.bridge.require(task.principal, str(request["videoId"]))
+        await attach_pictures(svc, task.principal, document)
     aid = "rp_" + str(uuid4())
     url = f"/api/agent/runs/{task.run_id}/reports/{aid}"
     job.update(artifact_id=aid, report=document)
@@ -512,17 +562,20 @@ async def execute(svc, task: Task) -> Outcome:
     video_id = next(iter(ids), video_id)
     historic = re.search(r"刚才|刚刚|上次|上轮|上一轮|历史|之前", message)
     if literal is None and (
-        _QUOTE.search(message) or _SEARCH.search(message) and (prior.get("feedbackRunId") or historic)
+        _QUOTE.search(_QUOTED.sub("", message))
+        or _SEARCH.search(message)
+        and (prior.get("feedbackRunId") or historic)
     ):
         from ..history import authorized_source, latest_job
 
         job = await latest_job(svc, task, report="报告" in message)
         if not job:
             return Outcome(clarification="当前会话没有匹配的反馈快照。", route="CLARIFY")
-        _, rows, generated = await authorized_source(
+        facts, rows, generated = await authorized_source(
             svc, task, job["job_id"], job["evidence_id"], job.get("artifact_id")
         )
-        result = _search(job, rows, message, historical=True)
+        await svc.bridge.require(p, str(job["request"]["videoId"]))
+        result = _search(job, rows, message, historical=True, facts=facts)
         if result.evidence:
             result.evidence[0]["id"] = "fb_" + uuid4().hex
             result.evidence[0]["feedback"].update(
@@ -562,7 +615,7 @@ async def execute(svc, task: Task) -> Outcome:
             completed_work=2 + len(job.get("steps", {})),
             error_code="",
         )
-        await persist(svc.store, p.owner, job)
+        await persist(svc.store, p.owner, job, result=result)
         return result
     except AgentError as exc:
         expired = exc.code in ("UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH")

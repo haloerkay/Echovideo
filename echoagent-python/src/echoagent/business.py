@@ -27,6 +27,14 @@ _DEMO_VIDEOS = {
 }
 
 
+def demo_video(p, vid):
+    # Match Java's two single-video accounts. The extended Python fixtures
+    # exercise longer overlapping ranges and title disambiguation independently.
+    if p.user in {"alice", "bob"}:
+        return "小鸭日常 · 演示视频", 31000
+    return _DEMO_VIDEOS[vid]
+
+
 def java_length(text: str) -> int:
     return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
@@ -234,13 +242,13 @@ class Business:
             matches = [
                 {
                     "videoId": vid,
-                    "title": _DEMO_VIDEOS[vid][0],
-                    "durationMs": _DEMO_VIDEOS[vid][1],
+                    "title": demo_video(p, vid)[0],
+                    "durationMs": demo_video(p, vid)[1],
                     "publishedAt": published.astimezone(UTC).isoformat().replace("+00:00", "Z"),
                 }
                 for vid in sorted(ids, key=int, reverse=True)
                 if (before is None or (before in ids and int(vid) < int(before)))
-                and params["query"] in _DEMO_VIDEOS[vid][0]
+                and params["query"] in demo_video(p, vid)[0]
                 and (start is None or start <= day < end)
             ]
             rows = matches[offset : offset + limit]

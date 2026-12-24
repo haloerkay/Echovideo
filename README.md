@@ -4,7 +4,7 @@
 
 **当前为可独立运行的迁移预览版。** 仓库已完整收录 [Vue 前端](EchoFrame/front/)、[Java 业务后端](EchoFrame/src/)、[原 Java Agent](EchoFrame/agent/)、[部署配置](EchoFrame/deploy/) 和 [演示素材](EchoFrame/materials/)。普通克隆和下载 ZIP 都能取得这些文件。Python 侧提供同名 HTTP 路由和一组隔离演示数据。网站仍负责授权、业务统计和实际写入。真实网站、模型计费、历史数据迁移与线上切流尚未验收。
 
-[Python 服务](echoagent-python/) · [实施状态与兼容差异](docs/STATUS.md) · [原架构与迁移设计](docs/echoagent-python/README.md) · [反馈报告](echoagent-python/src/echoagent/feedback/README.md) · [视频和笔记](echoagent-python/src/echoagent/video/README.md)
+[Python 服务](echoagent-python/) · [第三轮验收与兼容差异](docs/ROUND3.md) · [账号分流与回退](docs/ROLLOUT.md) · [原架构与迁移设计](docs/echoagent-python/README.md) · [反馈报告](echoagent-python/src/echoagent/feedback/README.md) · [视频和笔记](echoagent-python/src/echoagent/video/README.md)
 
 ## 快速启动
 
@@ -100,7 +100,7 @@ flowchart LR
   Ledger -->|事件回放| Client
 ```
 
-网站与 Java Agent 保留原有部署入口。Python 服务以独立进程运行。暂未配置自动路由或自动回退。并行对照时选择不同端口和数据库，禁止向两边重放同一笔写入。
+网站与 Java Agent 保留原有部署入口。Python 服务以独立进程运行。默认直连选定的 Agent。可在隔离环境另启[按账号分流的网关](docs/ROLLOUT.md)，用不同端口、数据库和独立存储验证双向切换。服务不可达时不会自动转发给另一端。
 
 ## 复核
 

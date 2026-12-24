@@ -34,7 +34,7 @@ def render(row):
             schemaVersion="1.1",
             eventId=str(uuid5(NAMESPACE_URL, tid + sid)),
             serviceName="echoagent-python",
-            serviceVersion="0.2.0",
+            serviceVersion="0.3.0",
             traceId=tid,
             spanId=sid,
             parentSpanId=root if index else "0" * 16,
@@ -81,6 +81,17 @@ def render(row):
             "model.response_ms": (item["end"] - item["start"]) / 1e6,
         }
         spans.append(span("agent.model", i, item["start"], item["end"], fields, item["result"]))
+    for tool in row.get("toolSpans", []):
+        spans.append(
+            span(
+                "agent.tool",
+                len(spans),
+                tool["start"],
+                tool.get("end", tool["start"]),
+                {"tool.name": tool["tool"]},
+                tool.get("result", "UNSET"),
+            )
+        )
     return spans, body
 
 

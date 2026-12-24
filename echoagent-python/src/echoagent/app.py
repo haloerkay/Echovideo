@@ -140,6 +140,10 @@ async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-
                     await asyncio.sleep(0.1)
                     # Recheck authorization before newly committed answers are sent.
                     row = await svc.record(p, id)
+                    if svc.bridge.base_url and len(row["events"]) > cursor:
+                        renewed = await svc.authenticate(request)
+                        if renewed.owner != p.owner:
+                            return
         except (TimeoutError, AgentError):
             return
         finally:
@@ -235,7 +239,7 @@ def build_app(settings=None, transport=None):
         finally:
             await svc.close()
 
-    api = FastAPI(title="Echovideo Agent", version="0.2.0", lifespan=lifespan)
+    api = FastAPI(title="Echovideo Agent", version="0.3.0", lifespan=lifespan)
     for routes in (router, business.router, feedback.router, video.router, interaction.router, memory.router):
         api.include_router(routes, prefix="/api/agent")
 
@@ -248,7 +252,10 @@ def build_app(settings=None, transport=None):
 
     @api.exception_handler(AgentError)
     async def domain(request, exc):
-        return JSONResponse({"code": exc.code, "message": exc.code}, status_code=exc.status)
+        message = exc.code
+        if exc.code == "FORBIDDEN" and request.url.path.endswith("/access"):
+            message = "Only the video author may open the assistant"
+        return JSONResponse({"code": exc.code, "message": message}, status_code=exc.status)
 
     @api.exception_handler(RequestValidationError)
     async def validation(request, exc):

@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "echovideo-agent"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.118,<1", "uvicorn>=0.32,<1", "pydantic>=2.10,<3",
     "langgraph>=1,<2", "httpx>=0.28,<0.29",
-    "SQLAlchemy[asyncio]>=2.0,<2.1", "aiosqlite>=0.20,<1", "asyncmy>=0.2,<1", "minio>=7.2,<8",
+    "SQLAlchemy[asyncio]>=2.0,<2.1", "aiosqlite>=0.20,<1", "asyncmy>=0.2,<1", "minio>=7.2,<8", "Pillow>=11,<13",
 ]
 
 [project.optional-dependencies]

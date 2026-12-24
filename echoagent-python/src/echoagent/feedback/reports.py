@@ -6,10 +6,11 @@ from html import escape
 
 from ..contracts import AgentError
 from .materials import Materials, Proposal
+from .pictures import picture_html
 from .reading import original, ranked
 from .snapshot import SHANGHAI, Receipt, Unit
 
-CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+CSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 
 def playback(rows: list[Unit]) -> dict:
@@ -230,6 +231,8 @@ def render(report: dict) -> str:
     }[method["analysis_mode"]]
     if method["degraded_reason"]:
         mode += "（超出直读预算，未进行模型归纳）"
+    if (method.get("selection") or {}).get("neighbor_degraded"):
+        mode += "（近邻索引不可用，按本次快照的向量分组）"
     if (method.get("selection") or {}).get("rerank_degraded"):
         mode += "（部分重排不可用，已按原序选取）"
     pieces = [
@@ -244,6 +247,8 @@ def render(report: dict) -> str:
         pieces.append(f"<p>{escape(playback_text(report['playback']))}</p>")
     if report["videoSummary"]:
         pieces.append(f"<article><h2>视频抽样概览</h2>{escape(report['videoSummary'])}</article>")
+        for frame in report["videoDetails"].get("peakFrames", []):
+            pieces.append(picture_html(frame, "弹幕密集时段采样"))
     if "video_fallback_reason" in scope:
         pieces.append("<p>视频分析暂不可用，以下仅依据观众留言。</p>")
     for topic in report["topics"]:
@@ -252,6 +257,7 @@ def render(report: dict) -> str:
                 f"<article><h2>{escape(topic['title'])}</h2>",
                 f"<small>{topic['commentCount']} 条评论 · {topic['danmakuCount']} 条弹幕</small>",
                 f"<p>{escape(topic['observation'])}</p>",
+                picture_html(topic.get("picture"), topic.get("pictureCaption", "")),
                 _quotes(topic["representatives"]),
                 f"<p>{escape(topic['recommendation'])}</p>",
                 f"<p>回复草稿 · {escape(topic['replyDraft'])}</p>" if topic.get("replyDraft") else "",

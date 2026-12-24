@@ -69,7 +69,10 @@ async def freeze(svc, t, target):
             return None
         stripped = query._VIDEO.sub("", message)
         dates = query._DATE.findall(stripped)
-        if query._OTHER_TIME.search(query._DATE.sub("", stripped)):
+        remaining = query._DATE.sub("", stripped)
+        if len(dates) == 2:
+            remaining = re.sub("对比|比较", "", remaining)
+        if query._OTHER_TIME.search(remaining):
             return None
         if not dates and t.requested_at:
             end = t.requested_at.astimezone(SHANGHAI).replace(microsecond=0, tzinfo=None)
@@ -123,6 +126,8 @@ async def freeze(svc, t, target):
     elif chat.CURRENT.search(message):
         end = t.context.get("playbackMs")
         if not end or page != vid:
+            return None
+        if target == "video" and not speech and "报告" not in message:
             return None
         if speech:
             cond.update(anchor_ms=end)

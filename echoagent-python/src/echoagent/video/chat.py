@@ -6,7 +6,7 @@ from html import escape
 from uuid import uuid4
 
 from ..contracts import Outcome, Task
-from .analysis import analyze
+from .analysis import analyze, analyze_current
 from .bridge import changed, check, now, video, video_id, window
 from .transcripts import Query, read
 
@@ -138,6 +138,8 @@ async def execute(svc, task: Task):
     bounded = INTERVAL.search(message)
     start = end = None
     if bounded:
+        if INTERVAL.search(message, bounded.end()):
+            return clarify("请一次提供一个起止区间，避免拼接不同片段。")
         start, end = map(ms, bounded.groups())
         if not 0 <= start < end <= start + (300000 if speech else 120000):
             return clarify("请提供有效的起止时间。视频分析限 120 秒，转写检索限 300 秒。")
@@ -148,6 +150,11 @@ async def execute(svc, task: Task):
         end = ctx.get("playbackMs")
         if ctx.get("videoId") != vid or not end:
             return clarify("请在对应的视频页面提供当前播放点，或说明起止时间。")
+        if not speech:
+            source = await v.source(task.principal, vid)
+            changed(source_version is None or source["sourceVersion"] == source_version)
+            source_version = source["sourceVersion"]
+            end = min(source["durationMs"], end)
         start = max(0, end - 30000)
         meta["windowSource"] = "current_playback_default"
     if speech:
@@ -164,19 +171,21 @@ async def execute(svc, task: Task):
         return await transcript_answer(v, task.principal, vid, q, meta)
     if screen and report_required:
         return clarify("请确认需要读取画面文字，还是生成视频内容报告。")
-    facts = await analyze(
-        svc,
-        task.principal,
-        vid,
-        start,
-        end,
-        source_version,
-        screen=screen,
-        refresh=bool(re.search("重新分析|强制刷新|重新识别", message)),
-    )
+    refresh = bool(re.search("重新分析|强制刷新|重新识别", message))
+    if meta.get("windowSource") == "current_playback_default" and not (screen or refresh or report_required):
+        parts = await analyze_current(svc, task.principal, vid, start, end, source_version)
+    else:
+        parts = [
+            await analyze(
+                svc, task.principal, vid, start, end, source_version, screen=screen, refresh=refresh
+            )
+        ]
+    facts = parts[0]
     meta["videoEvidence"] = {"videoId": vid, "sourceVersion": facts["sourceVersion"]}
     outcome = Outcome(
-        meta=meta, evidence=[{"id": "e1", "videoContent": facts}], tools=["analyze_video_content"]
+        meta=meta,
+        evidence=[{"id": f"e{i}", "videoContent": item} for i, item in enumerate(parts, 1)],
+        tools=["analyze_video_content"],
     )
     if screen:
         lines = dict.fromkeys(line for row in facts["moments"] for line in row["observation"].splitlines())
@@ -196,13 +205,22 @@ async def execute(svc, task: Task):
         outcome.tools.append("create_video_report")
         outcome.text = f"视频内容报告已生成。\n[查看 HTML 报告]({url})（需登录鉴权）"
     else:
-        samples = "、".join(map(time_label, facts["sampledAtMs"]))
-        speech_text = (
-            "区间转写：" + facts["transcript"]
-            if facts["transcript"]
-            else "没有可靠的音频转写，无法确认对白。"
-        )
-        outcome.text = f"{period(facts)} 采样概览\n{facts['summary']}\n{speech_text}\n采样点 {samples}。短暂事件可能漏采，无法据此确定精确发生时间。"
+        lines = []
+        if start is not None and facts["startMs"] < start:
+            lines.append(
+                f"目标区间 {period(window(start, end))}。下列材料包含更早的已观看内容，按原始范围列出。"
+            )
+        if len(parts) > 1:
+            lines.append("相邻材料有 1 秒重叠，重复的对白或画面可能来自同一事件。")
+        for item in parts:
+            samples = "、".join(map(time_label, item["sampledAtMs"]))
+            speech_text = (
+                "区间转写：" + item["transcript"]
+                if item["transcript"]
+                else "没有可靠的音频转写，无法确认对白。"
+            )
+            lines.append(f"{period(item)} 采样概览\n{item['summary']}\n{speech_text}\n采样点 {samples}。")
+        outcome.text = "\n".join(lines) + "短暂事件可能漏采，无法据此确定精确发生时间。"
     return outcome
 
 

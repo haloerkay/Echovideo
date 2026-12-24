@@ -418,24 +418,70 @@ async def extract(tx, p, rid, epoch, erase, prior=None):
     return job
 
 
-async def for_chat(svc, p):
-    # Sending preferences to a model requires explicit deployment opt-in.
+async def validate_refs(tx, owner, refs):
+    conf = await settings(tx, owner)
+    for ref in refs:
+        item = await tx.get(owner, "memory", ref["id"])
+        if (
+            conf["mode"] == "OFF"
+            or conf["consentEpoch"] != ref["consentEpoch"]
+            or not item
+            or item["version"] != ref["version"]
+            or not visible(item)
+        ):
+            raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+
+
+async def for_chat(svc, task):
+    # Existing deployments share only self-scoped preferences. The separate
+    # switch admits an exact named topic or an authorized current video.
     if not enabled() or not svc.settings.share_preferences:
         return [], []
+    p = task.principal
+    scoped = svc.settings.scoped_preferences
+    page = task.context.get("videoId") if scoped else None
+    names = (
+        {value.strip().casefold() for value in re.findall(r"#([^#\n]{1,40})#", task.message)}
+        if scoped
+        else set()
+    )
     async with svc.store.transaction() as tx:
         conf = await settings(tx, p.owner)
-        if conf["mode"] == "OFF":
+        run = await tx.get(p.owner, "runs", task.run_id)
+        if not run or conf["mode"] == "OFF":
             return [], []
-        rows = (await tx.scan(p.owner, "memory")).values()
-        safe = [
-            item
-            for item in rows
-            if visible(item)
-            and item["content"]["scope"] == {"type": "USER", "key": "self"}
-            and item["content"]["kind"] == "PREFERENCE"
-        ]
-    selected = sorted(safe, key=lambda item: -item["sequence"])[:4]
-    return [x["content"]["text"] for x in selected], [
-        dict(id=x["id"], version=x["version"], initial=True, snapshotSequence=conf["sequence"])
-        for x in selected
-    ]
+        snapshot = run.get("memorySequence", 0)
+        topics = (
+            {t["id"] for t in (await tx.scan(p.owner, "topics")).values() if t["name"].casefold() in names}
+            if names
+            else set()
+        )
+        selected = []
+        for item in (await tx.scan(p.owner, "memory")).values():
+            content = item["content"]
+            if item["sequence"] > snapshot or not visible(item) or content["kind"] != "PREFERENCE":
+                continue
+            scope = content["scope"]
+            if scope == {"type": "USER", "key": "self"}:
+                priority = 2
+            elif scope["type"] == "TOPIC" and scope["key"] in topics:
+                priority = 0
+            elif page and scope == {"type": "VIDEO", "key": page}:
+                priority = 1
+            else:
+                continue
+            selected.append((priority, item))
+    preferences, refs = [], []
+    for priority, item in sorted(selected, key=lambda x: (x[0], -x[1]["sequence"]))[:4]:
+        ref = dict(
+            id=item["id"],
+            version=item["version"],
+            initial=True,
+            snapshotSequence=snapshot,
+            consentEpoch=conf["consentEpoch"],
+        )
+        if priority == 1:
+            ref["videoId"] = page
+        preferences.append(item["content"]["text"])
+        refs.append(ref)
+    return preferences, refs

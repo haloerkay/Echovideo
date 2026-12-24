@@ -9,6 +9,7 @@ import json
 import os
 import re
 import wave
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from uuid import uuid4
 
 import httpx
 
+from ..business import demo_video
 from ..contracts import AgentError
 
 
@@ -76,6 +78,8 @@ class Video:
         self.stage = os.getenv("ECHO_TRANSCRIPT_STAGE", STAGE if self.asr_region else "transcribe-v1")
         self.transcript_worker = self.enabled("TRANSCRIPT_WORKER")
         self.parallel = os.getenv("ECHO_VIDEO_PARALLEL", "0").lower() in ("1", "true")
+        self.reuse = os.getenv("ECHO_VIDEO_REUSE", "0").lower() in ("1", "true")
+        self.recent = OrderedDict()
         self.av_pairs = asyncio.Semaphore(2)
         self.transcriber = asyncio.Lock()
         self.wake_transcriber = asyncio.Event()
@@ -132,18 +136,20 @@ class Video:
         except (OSError, UnicodeError):
             raise AgentError("VIDEO_CONTENT_UNAVAILABLE", 503) from None
 
-    def _demo_source(self, vid):
+    def _demo_source(self, p, vid):
         check(vid in ("1001", "1002", "2001"), "FORBIDDEN", 403)
+        duration = demo_video(p, vid)[1]
+        version = "demo-video-short-v1" if duration == 31000 and vid == "1001" else "demo-video-v1"
         return {
             "videoId": int(vid),
-            "sourceVersion": digest(["demo-video-v1", vid]),
-            "durationMs": 75_000 if vid == "1001" else 31_000,
+            "sourceVersion": digest([version, vid]),
+            "durationMs": duration,
         }
 
     async def source(self, p, vid):
         await self.svc.bridge.require(p, video_id(vid), readable=True)
         if self.demo:
-            return self._demo_source(vid)
+            return self._demo_source(p, vid)
         data = await self.svc.bridge.request(p, "/video-source", params={"videoId": vid})
         return normalize_source(data, vid)
 
@@ -151,7 +157,7 @@ class Video:
         await self.svc.bridge.require(p, video_id(vid), readable=True)
         if self.demo:
             check(vid in ("1001", "2001"), "FORBIDDEN", 403)
-            source = self._demo_source(vid)
+            source = self._demo_source(p, vid)
             return {
                 "durationMs": source["durationMs"],
                 "asset": {

@@ -1,10 +1,12 @@
 """Immutable snapshot chunks, published by attaching a verified manifest to the job."""
 
 import hashlib
+from dataclasses import asdict
 from uuid import uuid4
 
 from ..contracts import AgentError
-from ..ledger import load
+from ..ledger import event, fingerprint, load
+from ..model import usage
 from .snapshot import Receipt, Unit, compact, counts
 
 JOBS = "feedback_jobs"
@@ -22,11 +24,33 @@ async def _require_active(tx, owner: str, job_id: str) -> None:
         raise AgentError("INVALID_OPERATION_STATE")
 
 
-async def persist(store, owner: str, job: dict):
+async def persist(store, owner: str, job: dict, *, result=None):
     # The session may have been deleted or this turn superseded during a remote call.
     async with store.transaction() as tx:
-        await _require_active(tx, owner, job["job_id"])
-        await tx.put(owner, JOBS, job["job_id"], job)
+        rid = job["job_id"]
+        await _require_active(tx, owner, rid)
+        row = await load(tx, owner, rid)
+        phase = job.get("phase")
+        # The client may act on WAITING_AUTH immediately. Emit it only in
+        # Ledger.transition, after both halves of the handoff are durable.
+        if phase in {"SNAPSHOTTING", "ANALYZING", "READY"}:
+            counters = {k: job.get(k, 0) for k in ("completed_work", "model_calls", "charged_tokens")}
+            info = dict(stage="feedback_analysis", phase=phase, **counters)
+            if info != row.get("analysisProgress"):
+                event(row, "PROGRESS", info)
+                row["analysisProgress"] = info
+                await tx.put(owner, "runs", rid, row)
+        if result is not None and phase == "READY":
+            # Separate the paid result from the user-visible artifact. A crash at
+            # handoff must not require another provider request.
+            meter = usage.get()
+            delivery = dict(
+                outcome=asdict(result), calls=meter.calls if meter else 0, tokens=meter.tokens if meter else 0
+            )
+            row["deliveryHash"] = fingerprint([owner, rid, delivery])
+            await tx.put(owner, "pending_delivery", rid, delivery)
+            await tx.put(owner, "runs", rid, row)
+        await tx.put(owner, JOBS, rid, job)
 
 
 async def save_chunks(store, owner: str, job: dict, rows: list[Unit], receipt: Receipt) -> dict:

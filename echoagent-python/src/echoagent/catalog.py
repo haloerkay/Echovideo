@@ -108,41 +108,59 @@ def read_skill(args, active, grants):
     }
 
 
-def _check(rule, value):
-    """Validate the closed subset of JSON Schema used by every pinned definition."""
-    match rule["type"]:
-        case "object":
-            props = rule["properties"]
-            if (
-                not isinstance(value, dict)
-                or value.keys() - props.keys()
-                or set(rule["required"]) - value.keys()
-            ):
-                raise ValueError
-            for key, item in value.items():
-                _check(props[key], item)
-        case "array":
-            if not isinstance(value, list) or not rule["minItems"] <= len(value) <= rule["maxItems"]:
-                raise ValueError
-            for item in value:
-                _check(rule["items"], item)
-        case "integer":
-            if type(value) is not int or not rule["minimum"] <= value <= rule.get("maximum", MAX_LONG):
-                raise ValueError
-        case "string":
-            if (
-                not isinstance(value, str)
-                or re.search(r"[\x00\ud800-\udfff]", value)
-                or len(value.strip()) < rule.get("minLength", 0)
-                or java_length(value) > rule.get("maxLength", 4096)
-                or "enum" in rule
-                and value not in rule["enum"]
-            ):
-                raise ValueError
-            if rule.get("format") == "date" and date.fromisoformat(value).isoformat() != value:
-                raise ValueError
-        case _:
-            raise ValueError
+class Rejected(AgentError):
+    """Correctable before dispatch. Contains schema paths only, never rejected model data."""
+
+    def __init__(self, calls, issues, *, duplicate=False):
+        super().__init__("INVALID_TOOL_CALL")
+        self.calls = [(cid, name, {}) for cid, name, _ in calls]
+        self.issues = issues
+        self.duplicate = duplicate
+
+
+def _check(rule, value, path="$"):
+    """Return the first invalid declared path and reason without echoing any unknown key."""
+    kind = rule["type"]
+    if kind == "object":
+        if not isinstance(value, dict):
+            return path, "EXPECTED_OBJECT"
+        props = rule["properties"]
+        if value.keys() - props.keys():
+            return path, "UNDECLARED_FIELD"
+        for key in rule["required"]:
+            if key not in value:
+                return f"{path}.{key}", "REQUIRED"
+        for key, item in value.items():
+            if issue := _check(props[key], item, f"{path}.{key}"):
+                return issue
+    elif kind == "array":
+        if not isinstance(value, list) or not rule["minItems"] <= len(value) <= rule["maxItems"]:
+            return path, "INVALID_ARRAY"
+        for i, item in enumerate(value):
+            if issue := _check(rule["items"], item, f"{path}[{i}]"):
+                return issue
+    elif kind == "integer":
+        if type(value) is not int or not rule["minimum"] <= value <= rule.get("maximum", MAX_LONG):
+            return path, "INVALID_INTEGER"
+    elif kind == "string":
+        if (
+            not isinstance(value, str)
+            or re.search(r"[\x00\ud800-\udfff]", value)
+            or len(value.strip()) < rule.get("minLength", 0)
+            or java_length(value) > rule.get("maxLength", 4096)
+        ):
+            return path, "INVALID_STRING"
+        if "enum" in rule and value not in rule["enum"]:
+            return path, "INVALID_ENUM"
+        if rule.get("format") == "date":
+            try:
+                if date.fromisoformat(value).isoformat() != value:
+                    raise ValueError
+            except ValueError:
+                return path, "INVALID_DATE"
+    else:
+        raise ValueError
+    return None
 
 
 def _unique(pairs):
@@ -160,7 +178,7 @@ def validate(batch, active, *, skills=None, permitted=None):
     grants = allowed(*active)
     if permitted is not None:
         grants &= permitted | GENERAL
-    prepared, ids = [], set()
+    prepared, ids, issues = [], set(), []
     if not isinstance(batch, list) or not 1 <= len(batch) <= 4:
         raise AgentError("INVALID_TOOL_CALL")
     try:
@@ -182,7 +200,11 @@ def validate(batch, active, *, skills=None, permitted=None):
             if name not in grants:
                 raise AgentError("TOOL_NOT_AVAILABLE")
             args = json.loads(raw, object_pairs_hook=_unique)
-            _check(BASELINE["tools"][name]["inputSchema"], args)
+            prepared.append((cid, name, args))
+            issue = _check(BASELINE["tools"][name]["inputSchema"], args)
+            if issue:
+                issues.append({"call_index": len(prepared) - 1, "path": issue[0], "code": issue[1]})
+                continue
             if name == "read_skill":
                 if args["name"] not in skills:
                     raise AgentError("TOOL_NOT_AVAILABLE")
@@ -192,8 +214,9 @@ def validate(batch, active, *, skills=None, permitted=None):
                 or "start_date" in args
                 and args["start_date"] >= args["end_date"]
             ):
-                raise ValueError
-            prepared.append((cid, name, args))
+                issues.append(
+                    {"call_index": len(prepared) - 1, "path": "$.end_date", "code": "INVALID_DATE_PAIR"}
+                )
         names = {item[1] for item in prepared}
         if len(batch) > 1 and not (
             names in ({"search_my_videos"}, {"query_video_metrics"}, {"read_result"})
@@ -203,4 +226,12 @@ def validate(batch, active, *, skills=None, permitted=None):
             raise ValueError
     except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
         raise AgentError("INVALID_TOOL_CALL") from None
+    if issues:
+        raise Rejected(prepared, issues)
+    if any(
+        (name, args) == (other, params)
+        for i, (_, name, args) in enumerate(prepared)
+        for _, other, params in prepared[:i]
+    ):
+        raise Rejected(prepared, [{"path": "$", "code": "DUPLICATE_CALL"}], duplicate=True)
     return prepared

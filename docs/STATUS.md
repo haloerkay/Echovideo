@@ -1,5 +1,7 @@
 # 第二轮迁移验收
 
+> 以下为 0.2.0 的历史记录。当前进度、复核方法和仍存在的差距见[第三轮迁移验收](ROUND3.md)。
+
 2026-12-24 · 0.2.0 · [本机启动](START.md) · [第一轮设计](echoagent-python/README.md)
 
 [EchoFrame/](../EchoFrame/) 包含完整 Java 业务、原版 Agent、Vue 前端、部署与素材。导入时的 Git 树为 `1d996d2c7c1f63a1eb0ec78cbc9eccfa1c08dcc1`，与上游 `a9fefd49560f81ecfe11364281d4678161daa8b5` 的 1,673 个文件逐项一致。普通克隆即可获取。Python 服务与原实现分目录，按启动方式选择，互不自动转发请求。

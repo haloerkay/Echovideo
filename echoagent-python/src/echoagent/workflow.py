@@ -7,7 +7,18 @@ from typing import Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
-from . import catalog, feedback, history, interaction, memory, native_feedback, native_plan, query, video
+from . import (
+    catalog,
+    feedback,
+    history,
+    interaction,
+    memory,
+    native_dialog,
+    native_feedback,
+    native_plan,
+    query,
+    video,
+)
 from .catalog import validate as validate
 from .contracts import AgentError, Outcome, Task
 from .feedback.workflow import literal_target
@@ -51,6 +62,10 @@ async def prepare(state: State, runtime: Runtime[Context]):
             "branch": "direct",
             "outcome": Outcome("尚未开启自动记忆，可以通过记忆设置管理偏好。", route="DIRECT"),
         }
+    resolved = await native_dialog.resolve(svc, t)
+    if isinstance(resolved, Outcome):
+        return {"branch": "direct", "outcome": resolved}
+    runtime.context.task = t = resolved
     if t.reply_to and t.previous.get("metricPending"):
         target = "query"
     elif t.reply_to and t.previous.get("feedbackPending"):
@@ -77,7 +92,7 @@ async def prepare(state: State, runtime: Runtime[Context]):
     runtime.context.native = native = Session(svc, t, plan)
     if plan.waiting:
         return {"branch": "feedback"}
-    prefs, refs = await memory.for_chat(svc, t.principal) if target == "model" else ([], [])
+    prefs, refs = await memory.for_chat(svc, t) if target == "model" else ([], [])
     return native.start(prefs, refs)
 
 
@@ -101,13 +116,25 @@ async def model(state: State, runtime: Runtime[Context]):
         raise AgentError("STEP_LIMIT")
     native = runtime.context.native
     await native.checkpoint()
+    if refs := state.get("refs"):
+        svc = runtime.context.svc
+        p = runtime.context.task.principal
+        await svc.check_meta(p, {"memoryRefs": refs})
+        async with svc.store.transaction() as tx:
+            await memory.validate_refs(tx, p.owner, refs)
     meter = usage.get()
     before = (meter.calls, meter.tokens) if meter else (0, 0)
-    msg = await runtime.context.svc.model.invoke(state["messages"], native.available())
+    adapter = runtime.context.svc.model
+    if native.live:
+        msg = await adapter.invoke(state["messages"], None, live=True)
+        if msg.get("tool_calls"):
+            raise AgentError("TOOL_NOT_AVAILABLE")
+    else:
+        msg = await adapter.invoke(state["messages"], native.available())
     if meter:
         native.planning_usage[0] += meter.calls - before[0]
         native.planning_usage[1] += meter.tokens - before[1]
-        if native.plan.kind != "chat":
+        if native.plan.kind != "chat" or native.listings:
             meter.final_stream = None
     await native.checkpoint()
     proposals = msg.get("tool_calls")
@@ -121,9 +148,15 @@ async def model(state: State, runtime: Runtime[Context]):
 
 async def tool(state: State, runtime: Runtime[Context]):
     native = runtime.context.native
-    batch = native.preflight(state["proposals"])
-    tools = state["tools"] + [name for _, name, _ in batch]
-    output = await native.execute(batch)
+    tools = state["tools"]
+    try:
+        batch = native.preflight(state["proposals"])
+    except catalog.Rejected as error:
+        batch = error.calls
+        output = await native.correction(error)
+    else:
+        tools = tools + [name for _, name, _ in batch]
+        output = await native.execute(batch)
     if isinstance(output, Outcome):
         return proposal(native, output, tools)
     # Only the admitted call envelope is replayed. Never forward provider-specific fields.

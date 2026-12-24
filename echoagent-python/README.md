@@ -2,6 +2,8 @@
 
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 
+[第三轮迁移验收](../docs/ROUND3.md) · [账号分流与回退](../docs/ROLLOUT.md)
+
 ## 配置
 
 配置由进程环境变量提供。服务不自动加载 .env。不要将真实凭证写入代码、测试夹具、日志或 Git。
@@ -13,14 +15,20 @@
 | ECHO_DATABASE | 默认为内存 SQLite。文件示例 `sqlite+aiosqlite:///./echo.db`。MySQL 示例 `mysql+asyncmy://USER:PASSWORD@HOST:3306/echoagent_python?charset=utf8mb4`。使用独立数据库，不要指向网站或旧助手库 |
 | ECHO_MODEL_URL、ECHO_MODEL_NAME、ECHO_MODEL_TOKEN | 三项同时设置，地址以服务前缀为准，例如 https://provider.example/v1。会向服务商发起 chat/completions 请求。可能产生费用。未配置时使用确定性业务分支 |
 | ECHO_MODEL_CATALOG | 本地 JSON 文件，格式见 [models.example.json](../EchoFrame/agent/models.example.json)。与单模型三项互斥。只在本地受信目录配置。新任务读取最新版本，旧任务按已选版本继续，无法复原时停止 |
-| ECHO_MODEL_FIRST、ECHO_MODEL_STREAM | 分别设为 1 后启用[原生工具](../docs/NATIVE.md)与提供商 SSE。最终文本通过检查才向浏览器提交分段事件，未通过的草稿不会发出 |
+| ECHO_MODEL_FIRST、ECHO_MODEL_STREAM | 分别设为 1 后启用[原生工具](../docs/NATIVE.md)与提供商 SSE。默认仅在最终文本通过检查后向浏览器提交分段事件 |
+| ECHO_LIVE_CHAT | 默认 0。与 ECHO_MODEL_STREAM 同时打开后，符合条件的简短日常对话实时输出。中途失败时用户可能已看到部分文字，最终结果以 ANSWER 和 DONE 为准 |
 | ECHO_MODEL_DISCOVERY | 设为 1 才查询默认提供商的 /models。成功缓存十分钟，失败返回空列表并缓存三十秒。发现的参数不覆盖预算 |
 | ECHO_MEMORY_ENABLED、ECHO_MEMORY_AUTO_EXTRACT | 记忆接口默认启用，可设为 0。新账号的自动提取默认关闭。详细差异见[复核记录](../docs/MEMORY.md) |
 | ECHO_TRACE_DIR、ECHO_OTLP_URL | 私有 JSONL 目录或受信 OTLP HTTP JSON 完整端点，可同时配置。默认不导出。任务与模型跨度仅保留运行标识、结果和用量等元数据。发送端会重试，接收端要去重 |
 | ECHO_ARTIFACT_DIR | 私有目录，保存报告正文。默认存 SQL。已有外部对象的库须保持原存储绑定 |
 | ECHO_S3_BUCKET | 与文件目录互斥。需预建私有桶，并配置 ECHO_S3_URL、ECHO_S3_ACCESS_KEY、ECHO_S3_SECRET_KEY。端点使用 HTTPS 或本机回环 HTTP。删除会话后后台回收，有独立的未提交对象宽限期 |
 | ECHO_MODEL_PREFERENCES | 默认为 0。设为 1 后，普通模型对话最多携带四条当前可用的本人用户级偏好。该开关不影响视频与反馈处理 |
+| ECHO_MODEL_SCOPED_PREFERENCES | 默认 0。另需打开 ECHO_MODEL_PREFERENCES，允许本轮明确点名的主题和当前有权访问的视频偏好参与普通对话。详见[个人记忆](../docs/MEMORY.md) |
+| ECHO_VIDEO_REUSE | 默认 0。播放点提问可按授权和来源版本复用已经分析的区间，见[视频说明](src/echoagent/video/README.md) |
+| ECHO_FEEDBACK_NEIGHBORS、ECHO_FEEDBACK_VECTOR_PRUNE | 均默认 0。分别允许持久向量近邻查询、完整授权预热后清退过期版本。详见[反馈说明](src/echoagent/feedback/README.md) |
 | ECHO_ALLOW_PUBLISH | 默认为 0。真实业务发布还要求授权通过、预览成功和用户单独确认。只在可核对写入结果的隔离环境启用 |
+
+本机 MySQL 8.4 可通过私有 Unix 套接字连接，例如 `mysql+asyncmy://USER:PASSWORD@localhost/echoagent_python?charset=utf8mb4&unix_socket=/path/to/mysql.sock`。首次认证时，未配置 TLS 的 TCP 连接可能被驱动拒绝并返回 2061。使用受保护的套接字，或按部署要求配置经验证的 TLS 连接。不要为了通过测试降低认证要求。
 
 模型调用可能包含任务文本或用户授权材料。启用前需核对数据处理权限和预算。生产环境使用受信任的内网或 TLS，配置独立密钥。其他可选服务见[反馈配置](src/echoagent/feedback/README.md)和[视频配置](src/echoagent/video/README.md)。
 
@@ -28,6 +36,7 @@
 
 | 入口 | 职责 |
 |---|---|
+| [rollout.py](src/echoagent/rollout.py) | 独立的可选分流网关和离线账号管理命令 |
 | [app.py](src/echoagent/app.py) | HTTP 受理、错误映射、SSE 游标、产物、会话与 Trace |
 | [ledger.py](src/echoagent/ledger.py) 和 [store.py](src/echoagent/store.py) | 会话内单活、请求指纹、终态和事件事务、数据库写入锁 |
 | [service.py](src/echoagent/service.py) | 进程生命周期、权限复验、过期任务与等待恢复 |

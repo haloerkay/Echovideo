@@ -89,6 +89,46 @@ def checked(rows, refs, dimensions):
     return hits
 
 
+def _identity(ref, scope, prefix):
+    if (
+        not isinstance(ref, dict)
+        or not isinstance(scope, str)
+        or not re.fullmatch("[0-9a-f]{64}", scope)
+        or ref.get("scope_key") != scope
+        or not isinstance(ref.get("record_id"), str)
+        or not re.fullmatch("[CD]:[1-9][0-9]{0,18}", ref["record_id"])
+        or ref["record_id"][0] != prefix
+        or not isinstance(ref.get("content_version"), str)
+        or not re.fullmatch("[0-9a-f]{64}", ref["content_version"])
+        or ref.get("id") != framed(scope, ref["record_id"], ref["content_version"])
+    ):
+        raise ValueError("invalid vector identity")
+    return ref["id"]
+
+
+def _delete_ids(scope, prefix, refs):
+    if not 1 <= len(refs) <= 128:
+        raise ValueError("invalid deletion batch")
+    return sorted({_identity(ref, scope, prefix) for ref in refs})
+
+
+def cosine(a, b):
+    return sum(x * y for x, y in zip(a, b, strict=True))
+
+
+def checked_neighbors(rows, seed, limit):
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise ValueError("invalid neighbor count")
+    seen = set()
+    for row in rows:
+        key = _identity(row, seed["scope_key"], seed["record_id"][0])
+        score = row.get("distance")
+        if key in seen or type(score) not in (float, int) or not -1.0001 <= score <= 1.0001:
+            raise ValueError("invalid neighbor")
+        seen.add(key)
+    return sorted(rows, key=lambda row: (-row["distance"], row["record_id"]))
+
+
 @dataclass
 class SQLIndex:
     store: object
@@ -103,6 +143,21 @@ class SQLIndex:
         async with self.store.transaction() as tx:
             for row in rows:
                 await tx.put(self.owner, CACHE, row["id"], row)
+
+    async def delete(self, scope, prefix, refs):
+        ids = _delete_ids(scope, prefix, refs)
+        async with self.store.transaction() as tx:
+            for key in ids:
+                await tx.delete(self.owner, CACHE, key)
+
+    async def search(self, seed, vector, candidates, limit=32):
+        # Vectors were validated by encode; never scan the entire owner's SQL cache.
+        hits = [
+            {**ref, "distance": cosine(vector, value)}
+            for ref, value in candidates
+            if ref["scope_key"] == seed["scope_key"]
+        ]
+        return checked_neighbors(hits, seed, len(hits))[:limit]
 
 
 @dataclass
@@ -183,6 +238,27 @@ class Milvus:
         ):
             raise ValueError("Milvus rejected upsert")
 
+    async def search(self, seed, vector, candidates, limit=32):
+        scope = seed["scope_key"]
+        _identity(seed, scope, seed["record_id"][0])
+        if type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError("invalid neighbor limit")
+        hits = await self.post(
+            "search",
+            data=[vector],
+            annsField="vector",
+            limit=limit,
+            filter=f'scope_key == "{scope}"',
+            consistencyLevel="Strong",
+            searchParams={"metricType": "COSINE", "params": {}},
+            outputFields=["id", "scope_key", "record_id", "content_version"],
+        )
+        return checked_neighbors(hits, seed, limit)
+
+    async def delete(self, scope, prefix, refs):
+        ids = _delete_ids(scope, prefix, refs)
+        await self.post("delete", filter=f'scope_key == "{scope}" and id in {compact(ids).decode()}')
+
 
 def configured_index(svc, owner):
     kind = os.getenv("ECHO_FEEDBACK_VECTOR_STORE", "off")
@@ -202,7 +278,43 @@ def flight(svc, key):
     return svc._feedback_locks.setdefault(key, asyncio.Lock())
 
 
-async def encode(svc, provider, index, principal, video, units, stats, checkpoint, *, warm=False):
+def _inventory(index, scope):
+    # A separate inventory per backend and model prevents retiring someone else's data.
+    backend = framed(index.url, index.database, index.collection) if isinstance(index, Milvus) else "sql"
+    return framed("feedback-inventory", backend, scope)
+
+
+async def retire(svc, principal, video, provider, index, rows):
+    """Only a fully verified site export may establish the absence of an old version."""
+    revision = version(provider)
+    current = {reference(principal, video, unit, revision)["id"] for unit in rows}
+    deleted = 0
+    key = ("vectors", principal.owner, str(video), revision)
+    async with flight(svc, key):
+        for source in ("COMMENT", "DANMAKU"):
+            scope = framed(principal.tenant, principal.user, video, source, revision)
+            namespace = _inventory(index, scope)
+            tracked = await svc.store.scan(principal.owner, namespace)
+            stale = []
+            for name, ref in tracked.items():
+                if _identity(ref, scope, source[0]) != name:
+                    raise ValueError("invalid vector inventory")
+                if name not in current:
+                    stale.append(ref)
+            for offset in range(0, len(stale), 128):
+                batch = stale[offset : offset + 128]
+                await index.delete(scope, source[0], batch)
+                # Idempotent if we crash between remote deletion and this commit.
+                async with svc.store.transaction() as tx:
+                    for ref in batch:
+                        await tx.delete(principal.owner, namespace, ref["id"])
+                deleted += len(batch)
+    return deleted
+
+
+async def encode(
+    svc, provider, index, principal, video, units, stats, checkpoint, *, warm=False, force=False
+):
     revision = version(provider)
     origin = "PREWARM" if warm else "REPORT_ANALYSIS"
     stats.update(
@@ -220,7 +332,7 @@ async def encode(svc, provider, index, principal, video, units, stats, checkpoin
         key = ("vectors", principal.owner, str(video), revision) if index else object()
         async with flight(svc, key):
             await checkpoint(False)
-            found = checked(await index.get(refs), refs, provider.dimensions) if index else {}
+            found = checked(await index.get(refs), refs, provider.dimensions) if index and not force else {}
             for _, source in found.values():
                 stats["vector_cache_hits"] += 1
                 counter = {"PREWARM": "prewarm", "REPORT_ANALYSIS": "report", "UNKNOWN": "unknown"}[source]
@@ -238,6 +350,13 @@ async def encode(svc, provider, index, principal, video, units, stats, checkpoin
                 stats["vector_generated"] += len(entries)
                 if index:
                     await checkpoint(False)
+                    if os.getenv("ECHO_FEEDBACK_VECTOR_PRUNE") == "1":
+                        # Track only versions submitted by this process, never foreign search hits.
+                        async with svc.store.transaction() as tx:
+                            for ref, _ in missing:
+                                await tx.put(
+                                    principal.owner, _inventory(index, ref["scope_key"]), ref["id"], ref
+                                )
                     await index.put(entries)
             vectors.extend(found[ref["id"]][0] for ref in refs)
     return vectors

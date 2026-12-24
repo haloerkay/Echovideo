@@ -2,6 +2,14 @@
 
 2026-12-24 复核。上游为 EchoFrame `a9fefd4956`。范围限于 [PersonalMemoryController 的 HTTP 边界](../EchoFrame/agent/src/main/java/com/tianmu/agent/api/PersonalMemoryController.java)和本机演示账号的接口响应。Python 对应 [memory.py](../echoagent-python/src/echoagent/memory.py)。
 
+## 第三轮增量
+
+普通对话使用 [memory.for_chat](../echoagent-python/src/echoagent/memory.py) 读取任务受理时已有、并且仍可用的偏好。只要 `ECHO_MODEL_PREFERENCES` 关闭，就不会把这些条目发给模型。若还显式启用 `ECHO_MODEL_SCOPED_PREFERENCES=1`，消息里的 `#主题名#` 可以精确选中本人的已有主题，页面视频编号可以选中已授权的对应视频偏好。最多四条，按明确主题、当前视频、个人通用的顺序，再按新旧排列。只读取 PREFERENCE，其他类型继续保留在个人管理接口。
+
+[workflow.model](../echoagent-python/src/echoagent/workflow.py) 在每次模型请求之前复验授权与条目版本，[Ledger.deliver](../echoagent-python/src/echoagent/ledger.py) 在提交事务内核对同意版本、条目版本和过期时间。偏好删除或授权变化时停止交付，无法撤回已发至提供商的请求。引用视频偏好的任务会在回读时再次核验该视频的访问权限。已有答案可能引用曾经授权的内容，重置记忆不会替用户删除既有对话。
+
+[回归用例](../echoagent-python/tests/test_memory_v3.py)覆盖主题精确匹配、视频权限撤销、排队期间新增条目和模型返回前重置。此能力只做有界筛选，未复现原版全部长期记忆算法。下表记录基线接口。
+
 ## 部署和用户控制
 
 原版 `demo` 的记忆路由默认返回 404。在没有持久化组件时单独启用记忆会因缺少 MemoryLedger 无法启动。本次使用独立回环 MySQL 8.4.2 的临时库、临时本地文件存储和 `demo,persistent`。原版持久化配置的初始值为 `mode=ON`、`autoExtract=true`，四个计数均为零。

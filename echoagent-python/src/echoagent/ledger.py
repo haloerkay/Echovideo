@@ -3,9 +3,10 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from time import time_ns
 from uuid import uuid4
 
-from .catalog import BASELINE
+from .catalog import BASELINE, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
 
@@ -27,7 +28,7 @@ def policy(settings, choice, now, deadline):
     # deliberately excludes credentials, per-request timestamps and user input.
     limits = {
         "schemaVersion": "1",
-        "semanticsVersion": "echovideo-python-v2",
+        "semanticsVersion": "echovideo-python-v3",
         "foreground": {
             "maxCalls": MAX_CALLS,
             "tokenLimit": TOKEN_LIMIT,
@@ -44,6 +45,8 @@ def policy(settings, choice, now, deadline):
             "resources": {"contracts": fingerprint(BASELINE), "model": (choice or {}).get("revision")},
             "publishEnabled": settings.allow_publish,
             "preferencesEnabled": settings.share_preferences,
+            "liveChatEnabled": settings.live_chat,
+            "scopedPreferences": settings.scoped_preferences,
         },
     }
     return {
@@ -58,6 +61,12 @@ def policy(settings, choice, now, deadline):
 
 def event(run, kind, data):
     events = run["events"]
+    if (
+        len(events) >= 500
+        and kind in {"PROGRESS", "TEXT_DELTA"}
+        and not (kind == "PROGRESS" and data.get("stage") == "analysis_waiting_auth")
+    ):
+        return
     if len(events) >= 510 and kind not in {"ANSWER", "CLARIFICATION", "ERROR", "ABORT", "DONE"}:
         return
     events.append(dict(sequence=len(events) + 1, type=kind, data=data, at=stamp()))
@@ -83,11 +92,19 @@ async def load(tx, owner, rid):
 
 
 def record_usage(row):
+    live = row.pop("liveMeter", None)
     meter = usage.get()
     if meter is not None and meter.calls:
-        row["observations"] = row.get("observations", []) + meter.observations
-        row["usage"] = meter.tokens
-        row["snapshot"].update(modelCalls=meter.calls, totalModelCalls=meter.calls)
+        live = dict(observations=meter.observations, tokens=meter.tokens, calls=meter.calls)
+    if live:
+        observations = []
+        for obs in live["observations"]:
+            observations.append(
+                obs if "end" in obs else {**obs, "end": time_ns(), "result": "ERROR", "state": "UNKNOWN"}
+            )
+        row["observations"] = row.get("observations", []) + observations
+        row["usage"] = live["tokens"]
+        row["snapshot"].update(modelCalls=live["calls"], totalModelCalls=live["calls"])
 
 
 async def finish(tx, owner, row, status, reason, code=None):
@@ -96,7 +113,20 @@ async def finish(tx, owner, row, status, reason, code=None):
         return
     rid = s["runId"]
     record_usage(row)
+    if row.pop("deliveryHash", None):
+        await tx.delete(owner, "pending_delivery", rid)
+        if status == "SUCCEEDED":
+            job = await tx.get(owner, "feedback_jobs", rid)
+            if not job or job["job_id"] != rid:
+                raise AgentError("INVALID_OPERATION_STATE")
+            job.update(phase="READY", error_code="")
+            await tx.put(owner, "feedback_jobs", rid, job)
     s.update(status=status, stopReason=reason, operation=None, errorCode=code)
+    if row.pop("streamOpen", False):
+        event(row, "TEXT_END", {"step": 1})
+    for call in row.get("toolSpans", []):
+        if "end" not in call:
+            call.update(end=time_ns(), result="ERROR")
     if status == "SUCCEEDED":
         # Only publish accepted final text. A streamed draft may later become a tool call.
         meter = usage.get()
@@ -105,7 +135,7 @@ async def finish(tx, owner, row, status, reason, code=None):
             # Keep the frame complete even with large answers.
             step = {"step": s["steps"]}
             event(row, "TEXT_START", step)
-            capacity = max(1, 509 - len(row["events"]))
+            capacity = max(1, 500 - len(row["events"]))
             width = max(80, (len(text) + capacity - 1) // capacity)
             for offset in range(0, len(text), width):
                 event(row, "TEXT_DELTA", {**step, "text": text[offset : offset + width]})
@@ -213,6 +243,8 @@ class Ledger:
             )
             row["messages"] = [message(row, "USER", body["message"])]
             event(row, "PROGRESS", {"stage": "queued", "run_id": rid})
+            if choice:
+                event(row, "MODEL_SELECTED", choice)
             seq["runs"].append(rid)
             await tx.put(o, "sessions", sid, seq)
             if key:
@@ -221,6 +253,68 @@ class Ledger:
             await tx.put(o, "traces", snap["traceId"], {"id": rid})
             await tx.put("_", "active", rid, {"owner": o, "deadline": row["deadline"]})
             return row, True
+
+    async def update_active(self, owner, rid, change):
+        async with self.store.transaction() as tx:
+            row = await load(tx, owner, rid)
+            if row["snapshot"]["status"] not in {"RUNNING", "WAITING_OPERATION"}:
+                raise AgentError("RUN_INACTIVE")
+            change(row)
+            await tx.put(owner, "runs", rid, row)
+
+    async def audit(self, owner, rid, meter):
+        def apply(row):
+            # Persist the reservation before provider dispatch, even when
+            # another request cancels this run before the response arrives.
+            row["liveMeter"] = dict(tokens=meter.tokens, calls=meter.calls, observations=meter.observations)
+
+        await self.update_active(owner, rid, apply)
+
+    async def text(self, owner, rid, chunk):
+        def apply(row):
+            if (
+                row["snapshot"]["status"] != "RUNNING"
+                or row["request"].get("context")
+                or row.get("toolSpans")
+            ):
+                raise AgentError("INVALID_LIVE_REQUEST")
+            if not row.get("streamOpen"):
+                event(row, "TEXT_START", {"step": 1})
+                row["streamOpen"] = True
+            event(row, "TEXT_DELTA", {"step": 1, "text": chunk})
+
+        await self.update_active(owner, rid, apply)
+
+    async def tool(self, owner, rid, name, phase, call_id=None):
+        if phase == "start":
+            call_id = uuid4().hex
+        if name not in TOOLS or phase not in ("start", "success", "error"):
+            raise AgentError("INVALID_TOOL_CALL")
+
+        def apply(row):
+            calls = row.setdefault("toolSpans", [])
+            if phase == "start":
+                if len(calls) >= 100:
+                    raise AgentError("STEP_LIMIT")
+                calls.append(dict(tool=name, start=time_ns(), call_id=call_id))
+                stage = "tool"
+            else:
+                pending = next(
+                    (
+                        v
+                        for v in calls
+                        if v["tool"] == name and v.get("call_id") == call_id and "end" not in v
+                    ),
+                    None,
+                )
+                if pending is None:
+                    raise AgentError("INVALID_TOOL_CALL")
+                pending.update(end=time_ns(), result="OK" if phase == "success" else "ERROR")
+                stage = "tool_completed" if phase == "success" else "tool_failed"
+            event(row, "PROGRESS", dict(stage=stage, tool=name, call_id=call_id))
+
+        await self.update_active(owner, rid, apply)
+        return call_id
 
     async def transition(self, owner, rid, before, after, phase=None):
         async with self.store.transaction() as tx:
@@ -236,7 +330,19 @@ class Ledger:
                 s["operation"] = dict(id=rid, kind="feedback-analysis", deadline=row["deadline"])
             else:
                 s["operation"] = None
-            event(row, "PROGRESS", dict(stage=phase or after.lower(), run_id=rid))
+            if phase == "waiting_auth":
+                job = await tx.get(owner, "feedback_jobs", rid) or {}
+                event(
+                    row,
+                    "PROGRESS",
+                    dict(
+                        stage="analysis_waiting_auth",
+                        phase="WAITING_AUTH",
+                        **{k: job.get(k, 0) for k in ("completed_work", "model_calls", "charged_tokens")},
+                    ),
+                )
+            else:
+                event(row, "PROGRESS", dict(stage=phase or after.lower(), run_id=rid))
             await tx.put(owner, "runs", rid, row)
             return row
 
@@ -269,10 +375,16 @@ class Ledger:
         async with self.store.transaction() as tx:
             row = await load(tx, p.owner, rid)
             s = row["snapshot"]
-            if s["status"] != "RUNNING":
+            if s["status"] != "RUNNING" and not (
+                s["status"] == "WAITING_OPERATION" and row.get("phase") == "resuming"
+            ):
                 return
             if datetime.now(UTC) >= datetime.fromisoformat(row["deadline"]):
                 return await finish(tx, p.owner, row, "FAILED", "DEADLINE_EXCEEDED", "DEADLINE_EXCEEDED")
+            if refs := out.meta.get("memoryRefs"):
+                from .memory import validate_refs
+
+                await validate_refs(tx, p.owner, refs)
             row.update(meta=out.meta, tools=out.tools, usage=tokens)
             s.update(
                 route=out.route,
@@ -282,8 +394,12 @@ class Ledger:
                 modelCalls=calls,
                 totalModelCalls=calls,
             )
+            completed = [v["tool"] for v in row.get("toolSpans", []) if "end" in v]
             for tool in out.tools:
-                event(row, "PROGRESS", dict(stage="tool_completed", tool=tool))
+                if tool in completed:
+                    completed.remove(tool)
+                else:
+                    event(row, "PROGRESS", dict(stage="tool_completed", tool=tool))
             if out.clarification:
                 s["clarification"] = out.clarification
                 return await finish(tx, p.owner, row, "NEEDS_INPUT", "CLARIFICATION")
@@ -305,6 +421,16 @@ class Ledger:
                 row["evidence"].append(dict(fact, id=eid, runId=rid, owner=scope))
             s["answer"] = dict(text=out.text, evidenceIds=eids, dataNotes=out.meta.get("dataNotes", []))
             for item in out.artifacts:
+                if item.get("mediaType") == "text/html" and item["id"].startswith("rp_"):
+                    event(
+                        row,
+                        "ARTIFACT_READY",
+                        dict(
+                            artifact_id=item["id"],
+                            media_type="text/html",
+                            url=f"/api/agent/runs/{rid}/reports/{item['id']}",
+                        ),
+                    )
                 if ref := item.get("_private"):
                     await tx.delete("_", "object_gc", ref["key"])
             await tx.put(p.owner, "artifacts", rid, {"items": out.artifacts})

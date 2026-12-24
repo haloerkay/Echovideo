@@ -1,6 +1,7 @@
 """Bind an authorized video to a day, a frozen seven-day range, or a prior receipt."""
 
 import re
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ _CHANGE = re.compile(
     r"(?:昨天|前天|今天|明天|[0-9]{4}-[0-9]{2}-[0-9]{2})(?:呢|怎么样)?[。？?]?"
 )
 _OTHER_TIME = re.compile(
-    r"这两天|这2天|比较|对比|上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
+    r"前两天|前几天|早晨|凌晨|昨夜|前晚|去年|今年|这两天|这2天|比较|对比|上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
 )
 _RECALL = re.compile(
     r"(?:请)?(?:"
@@ -250,6 +251,35 @@ def clarify(hint: str, **meta) -> Outcome:
     return Outcome(clarification=hint, route="CLARIFY", meta={k: v for k, v in meta.items() if v is not None})
 
 
+def listing(rows, more):
+    items = {item["videoId"]: item for item in rows}
+    if not items:
+        return Outcome("未找到匹配的视频。", tools=["search_my_videos"])
+    text = "\n".join(
+        f"{i}. {vid} · {' '.join(r['title'].split())}" for i, (vid, r) in enumerate(items.items(), 1)
+    )
+    if more:
+        text += "\n仍有未展示的候选，请缩小查询范围。"
+    ids = list(items)
+    access = [{"videoId": vid, "readable": False} for vid in ids]
+    return Outcome(text, tools=["search_my_videos"], meta={"candidateIds": ids, "historyAccess": access})
+
+
+def comparison(results, vid):
+    facts = [out.evidence[0] for out in results]
+    first, last = sorted((item["data"] for item in facts), key=lambda d: d["date"])
+    delta = last["value"] - first["value"]
+    change = "持平" if not delta else ("增加" if delta > 0 else "减少") + f"{abs(delta)} 条"
+    return Outcome(
+        f"视频 {vid} 在 {first['date']} 留存弹幕 {first['value']} 条，"
+        f"{last['date']} 为 {last['value']} 条，后一天较前一天{change}（上海时间）。"
+        + ("（演示模拟数据）" if first["demo"] else ""),
+        evidence=facts,
+        tools=["query_video_metrics"] * 2,
+        meta={"videoId": vid, "comparedDates": [first["date"], last["date"]]},
+    )
+
+
 async def execute(svc, task: Task) -> Outcome:
     bridge, p, message = svc.bridge, task.principal, task.message.strip()
     demo = bridge.base_url is None
@@ -287,9 +317,7 @@ async def execute(svc, task: Task) -> Outcome:
         if not values:
             return clarify("未找到匹配的视频。" + _TARGET_HINT, metricPending="弹幕" in message)
         if not dates and "弹幕" not in message:
-            listing = "\n".join(f"{v['videoId']} · {v['title']}" for v in values)
-            access = [{"videoId": v["videoId"], "readable": False} for v in values]
-            return Outcome(listing, tools=["search_my_videos"], meta={"historyAccess": access})
+            return listing(values, result["hasMore"])
         if len(values) != 1 or result["hasMore"] or vid and values[0]["videoId"] != vid:
             pending = _day(dates[0], task.today) if len(dates) == 1 else None
             return clarify(
@@ -300,27 +328,50 @@ async def execute(svc, task: Task) -> Outcome:
             )
         vid = values[0]["videoId"]
 
+    if (
+        not prior
+        and not targets
+        and not vid
+        and date_followup
+        and task.previous.get("status") == "SUCCEEDED"
+        and task.previous.get("evidence")
+        and valid_id(task.previous.get("videoId"))
+        and (task.previous.get("comparedDates") or task.previous["evidence"][0].get("analysis"))
+    ):
+        vid = task.previous["videoId"]
     if prior and not targets:
         if vid and vid != str(prior["videoId"]) and "弹幕" not in message:
             return clarify("当前视频与上轮不一致。" + _TARGET_HINT, metricPending=True)
         vid = vid or str(prior["videoId"])
     if reply:
         vid = vid or task.previous.get("videoId")
+        if not dates and task.previous.get("pendingDates"):
+            dates = task.previous["pendingDates"]
         if not dates and task.previous.get("pendingDate"):
             dates = [task.previous["pendingDate"]]
 
-    if not ("弹幕" in message or prior or reply):
-        return clarify("请说明要查哪个视频的弹幕数和日期。", metricPending=True)
+    compare = (
+        re.search(r"对比|比较|分别|这两天|这2天", message) or reply and task.previous.get("pendingCompare")
+    )
+    if not ("弹幕" in message or prior or reply or date_followup):
+        return clarify("请说明要查哪个视频的弹幕数和日期。", metricPending=True, videoId=vid)
     if not vid:
-        pending = _day(dates[0], task.today) if len(dates) == 1 else None
+        days = [_day(item, task.today) for item in dates]
+        pending = [str(d) for d in days] if days and None not in days else []
+        other = _OTHER_TIME.search(re.sub("比较|对比", "", _DATE.sub("", message)))
+        if other or len(days) > 1 and not compare:
+            pending = []
         return clarify(
             _TARGET_HINT,
             metricPending=True,
-            pendingDate=pending.isoformat() if pending else None,
-            dateRequired=bool(dates and not pending),
+            pendingDate=pending[0] if len(pending) == 1 else None,
+            pendingDates=pending or None,
+            pendingCompare=bool(compare),
+            dateRequired=bool((dates or other) and not pending),
+            pendingOverview=(task.previous.get("pendingOverview") if reply else None)
+            or (task.requested_at.isoformat() if task.requested_at else None),
         )
     await bridge.require(p, vid)
-    compare = re.search(r"对比|比较|分别", message)
     if compare and len(dates) == 2:
         remaining = _DATE.sub("", _VIDEO.sub("", message))
         remaining = re.sub(r"比较|对比", "", remaining)
@@ -330,24 +381,14 @@ async def execute(svc, task: Task) -> Outcome:
             for selected in sorted(days):
                 await bridge.require(p, vid)
                 results.append(await _daily(bridge, task, vid, selected.isoformat(), None))
-            facts = [out.evidence[0] for out in results]
-            first, last = (item["data"] for item in facts)
-            delta = last["value"] - first["value"]
-            change = "持平" if not delta else ("增加" if delta > 0 else "减少") + f"{abs(delta)} 条"
-            return Outcome(
-                f"视频 {vid} 在 {first['date']} 留存弹幕 {first['value']} 条，"
-                f"{last['date']} 为 {last['value']} 条，后一天较前一天{change}（上海时间）。"
-                + ("（演示模拟数据）" if demo else ""),
-                evidence=facts,
-                tools=["query_video_metrics"] * 2,
-                meta={"videoId": vid},
-            )
-    if re.search(r"比较|对比|这两天|这2天", message):
+            return comparison(results, vid)
+    if compare:
         return clarify(
             "请明确要比较的两个已结束的自然日，例如昨天和前天。",
             metricPending=True,
             videoId=vid,
             dateRequired=True,
+            pendingCompare=True,
         )
     if (
         not dates
@@ -355,6 +396,11 @@ async def execute(svc, task: Task) -> Outcome:
         and not _OTHER_TIME.search(_VIDEO.sub("", message))
         and not (reply and task.previous.get("dateRequired"))
     ):
+        if reply and task.previous.get("pendingOverview"):
+            anchor = datetime.fromisoformat(task.previous["pendingOverview"])
+            if not anchor.tzinfo:
+                anchor = anchor.replace(tzinfo=SHANGHAI)
+            task = replace(task, requested_at=anchor)
         return await _overview(bridge, task, vid)
     if recall:
         dates = [prior["date"]]

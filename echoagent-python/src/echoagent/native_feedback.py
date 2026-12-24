@@ -1,5 +1,6 @@
 """Feedback calls share a single verified waiting job; the model never owns its key."""
 
+from dataclasses import replace
 from uuid import uuid4
 
 from .contracts import AgentError
@@ -104,6 +105,17 @@ async def execute(ctx, start):
     owner = task.principal.owner
     if not native:
         job = await svc.store.get(owner, JOBS, task.run_id)
+        if job and job.get("phase") == "WAITING_AUTH":
+            from .native_dialog import strip_scope
+
+            # Never repeat discovery on renewal. A newer upload could change the selected ordinal.
+            vid = str(job["request"]["videoId"])
+            ensure(job["job_id"] == task.run_id and task.context.get("videoId", vid) == vid)
+            if task.previous.get("selectionPending") and task.reply_to:
+                task = replace(task, message=strip_scope(task.previous["message"]) + " " + task.message)
+            elif "《" in task.message and not audience.literal_target(task.message):
+                task = replace(task, message=strip_scope(task.message))
+            task = replace(task, context={**task.context, "videoId": vid})
         if job and job.get("workflow") == "native-feedback-v1":
             if job.get("phase") != "WAITING_AUTH":
                 raise AgentError("OPERATION_RESULT_UNKNOWN")
@@ -121,7 +133,7 @@ async def execute(ctx, start):
         else:
             await native.checkpoint()
             job.update(phase="READY", completed_work=2 + len(job.get("steps", {})), error_code="")
-        await persist(svc.store, owner, job)
+        await persist(svc.store, owner, job, result=result)
         return result
     except AgentError as exc:
         expired = exc.code in {"UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH"}

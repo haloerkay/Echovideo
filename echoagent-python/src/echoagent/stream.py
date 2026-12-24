@@ -1,22 +1,46 @@
 """Read bounded chat-completions SSE, including fragmented tool calls."""
 
 import json
+from time import monotonic
 
 from .contracts import AgentError
 
 
-async def assemble(response):
+async def bounded_lines(response):
+    # Reject a missing line terminator at the byte boundary. HTTPX's line
+    # iterator would otherwise buffer until an entire line arrives.
+    data = bytearray()
+    seen = 0
+    skip_lf = False
+    async for chunk in response.aiter_bytes():
+        seen += len(chunk)
+        if seen > 1024 * 1024:
+            raise AgentError("INVALID_MODEL_RESPONSE")
+        for byte in chunk:
+            if skip_lf and byte == 10:
+                skip_lf = False
+                continue
+            skip_lf = byte == 13
+            if byte in (10, 13):
+                yield data.decode("utf-8")
+                data.clear()
+            else:
+                data.append(byte)
+    if data:
+        yield data.decode("utf-8")
+
+
+async def assemble(response, publish=None):
+    pending = ""
+    emitted = 0
+    last = None
     calls = {}
     content = []
     reasoning = []
     finish = None
     usage = None
-    seen = 0
     ended = False
-    async for line in response.aiter_lines():
-        seen += len(line.encode()) + 1
-        if seen > 1024 * 1024:
-            raise AgentError("INVALID_MODEL_RESPONSE")
+    async for line in bounded_lines(response):
         if not line or line.startswith((":", "event:", "id:")):
             continue
         if not line.startswith("data:"):
@@ -35,8 +59,20 @@ async def assemble(response):
         if len(choices) != 1 or item.get("index", 0) != 0 or finish:
             raise AgentError("INVALID_MODEL_RESPONSE")
         delta = item.get("delta") or {}
-        if delta.get("content"):
-            content.append(delta["content"])
+        if publish and (delta.get("tool_calls") or delta.get("function_call")):
+            raise AgentError("INVALID_TOOL_CALL")
+        if piece := delta.get("content"):
+            if not isinstance(piece, str):
+                raise AgentError("INVALID_MODEL_RESPONSE")
+            content.append(piece)
+            if publish:
+                pending += piece
+                now = monotonic()
+                if emitted < 395 and (last is None or now - last >= 0.075 or len(pending) >= 768):
+                    await publish(pending)
+                    emitted += 1
+                    pending = ""
+                    last = now
         if delta.get("reasoning_content"):
             reasoning.append(delta["reasoning_content"])
         for fragment in delta.get("tool_calls") or []:
@@ -55,6 +91,8 @@ async def assemble(response):
         finish = item.get("finish_reason")
     if not ended or finish not in ("stop", "tool_calls") or bool(calls) != (finish == "tool_calls"):
         raise AgentError("INCOMPLETE_MODEL_RESPONSE")
+    if publish and pending:
+        await publish(pending)
     msg = {"role": "assistant", "content": "".join(content)}
     if reasoning:
         msg["reasoning_content"] = "".join(reasoning)

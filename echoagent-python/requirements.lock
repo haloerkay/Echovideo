@@ -33,6 +33,7 @@ minio==7.2.20
 opentelemetry-api==1.46.2
 ormsgpack==1.13.1
 packaging==26.4
+pillow==12.3.0
 pluggy==1.7.0
 pycparser==3.12
 pycryptodome==4.8.0

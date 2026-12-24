@@ -8,8 +8,8 @@ import httpx
 
 from . import feedback, telemetry, workflow
 from .business import SHANGHAI, Business
-from .contracts import AgentError, Task
-from .ledger import ACTIVE, Ledger, fingerprint
+from .contracts import AgentError, Outcome, Task
+from .ledger import ACTIVE, Ledger, fingerprint, policy
 from .model import Usage, usage
 from .objects import Vault
 from .registry import Registry
@@ -57,6 +57,8 @@ class Service:
 
     async def start(self):
         await self.store.start()
+        if await self.store.get("_rollout", "schema", "origins") is not None:
+            raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
         # A test principal must never acquire live history through a reused database.
         binding = {"site": fingerprint(self.bridge.base_url or "isolated-demo")}
         if not await self.store.replace("_", "schema", "site", None, binding):
@@ -109,6 +111,27 @@ class Service:
                         if e.code != "RUN_NOT_FOUND":
                             raise
 
+    def restore(self, row):
+        model = self.registry.restore(row)
+        accepted = row["snapshot"].get("executionPolicy")
+        if accepted:
+            now = policy(self.settings, row.get("choice"), None, None)
+            if accepted["semanticsVersion"] == "echovideo-python-v2" and not (
+                self.settings.live_chat or self.settings.scoped_preferences
+            ):
+                # Old runs never opted in to immediate text delivery.
+                now["semanticsVersion"] = accepted["semanticsVersion"]
+                now["business"].pop("liveChatEnabled")
+                now["business"].pop("scopedPreferences")
+            if any(
+                accepted.get(k) != now[k]
+                for k in ("semanticsVersion", "foreground", "business", "timeouts", "context")
+            ):
+                raise AgentError("EXECUTION_POLICY_CHANGED", 409)
+        elif self.settings.live_chat or self.settings.scoped_preferences:
+            raise AgentError("EXECUTION_POLICY_CHANGED", 409)
+        return model
+
     async def recover(self):
         demo = {}
         if not self.bridge.base_url:
@@ -123,7 +146,7 @@ class Service:
                 await self.ledger.stop(owner, rid, code="RUNNER_LOST")
                 continue
             try:
-                self.registry.restore(row)
+                self.restore(row)
             except AgentError as exc:
                 await self.ledger.stop(owner, rid, code=exc.code)
                 continue
@@ -140,15 +163,19 @@ class Service:
                 ):
                     await self.ledger.stop(owner, rid, code="INVALID_OPERATION_STATE")
                     continue
-                if (
-                    job
-                    and job.get("job_id") == rid == op.get("id")
-                    and feedback.recoverable(job)
-                    and owner not in demo
-                ):
+                delivery = bool(row.get("deliveryHash"))
+                if delivery and (not job or job.get("phase") not in {"READY", "WAITING_AUTH"}):
+                    await self.ledger.stop(owner, rid, code="INVALID_OPERATION_STATE")
+                    continue
+                if job and (delivery or feedback.recoverable(job)) and owner not in demo:
                     job["phase"] = "WAITING_AUTH"
                     await self.store.put(owner, "feedback_jobs", rid, job)
-                if job and job.get("workflow") == "feedback-v2" and not feedback.recoverable(job):
+                if (
+                    job
+                    and job.get("workflow") == "feedback-v2"
+                    and not feedback.recoverable(job)
+                    and not delivery
+                ):
                     await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
                     continue
                 if job and job.get("job_id") == rid == op.get("id") and job.get("phase") == "WAITING_AUTH":
@@ -159,7 +186,7 @@ class Service:
                             owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "waiting_auth"
                         )
                     continue
-                if owner not in demo or (self.model and not feedback.recoverable(job)):
+                if owner not in demo or (self.model and not feedback.recoverable(job) and not delivery):
                     # No raw business credential is persisted. Never guess a paid call's outcome.
                     await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
                 else:
@@ -179,6 +206,8 @@ class Service:
         if vid := meta.get("videoId"):
             await self.bridge.require(p, str(vid), readable=bool(meta.get("readable")))
 
+        for vid in {r["videoId"] for r in meta.get("memoryRefs", []) if "videoId" in r}:
+            await self.bridge.require(p, vid, readable=True)
         for grant in meta.get("historyAccess", []):
             await self.check_meta(p, grant)
         if meta.get("videoEvidence"):
@@ -264,13 +293,20 @@ class Service:
             created,
         )
 
+    async def tool_event(self, task, name, phase, call_id=None):
+        return await self.ledger.tool(task.principal.owner, task.run_id, name, phase, call_id)
+
     async def work(self, p, rid, resume=False):
         async def checkpoint():
             row = await self.store.get(p.owner, "runs", rid)
             if not row or row["snapshot"]["status"] not in ACTIVE:
                 raise AgentError("RUN_INACTIVE")
 
-        counter = Usage(checkpoint=checkpoint)
+        counter = Usage(
+            checkpoint=checkpoint,
+            publish=lambda chunk: self.ledger.text(p.owner, rid, chunk),
+            audit=lambda meter: self.ledger.audit(p.owner, rid, meter),
+        )
         token = usage.set(counter)
         try:
             await self.run_metered(p, rid, counter, resume)
@@ -283,7 +319,7 @@ class Service:
             row = await self.store.get(p.owner, "runs", rid)
             if not row or row["snapshot"]["status"] not in ACTIVE:
                 return
-            pin = self.registry.pinned.set(self.registry.restore(row))
+            pin = self.registry.pinned.set(self.restore(row))
             remain = (datetime.fromisoformat(row["deadline"]) - datetime.now(UTC)).total_seconds()
             if remain <= 0:
                 raise AgentError("DEADLINE_EXCEEDED")
@@ -330,9 +366,19 @@ class Service:
                     p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "processing"
                 ):
                     return
-                result = await workflow.operation(ctx, state if not resume else None)
+                if resume and row.get("deliveryHash"):
+                    delivery = await self.store.get(p.owner, "pending_delivery", rid)
+                    if not delivery or row["deliveryHash"] != fingerprint([p.owner, rid, delivery]):
+                        raise AgentError("INVALID_OPERATION_STATE")
+                    counter.calls, counter.tokens = delivery["calls"], delivery["tokens"]
+                    counter.observations = row.get("liveMeter", {}).get("observations", [])
+                    result = Outcome(**delivery["outcome"])
+                else:
+                    result = await workflow.operation(ctx, state if not resume else None)
             async with self.slots:
-                if not await self.ledger.transition(p.owner, rid, "WAITING_OPERATION", "RUNNING", "resuming"):
+                if not await self.ledger.transition(
+                    p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "resuming"
+                ):
                     return
                 state = await self.graph.ainvoke({"outcome": result}, context=ctx)
         out = state["outcome"]
