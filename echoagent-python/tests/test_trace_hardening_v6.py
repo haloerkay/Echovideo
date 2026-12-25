@@ -420,6 +420,29 @@ def test_default_access_rechecks_owner_and_current_video_permissions(monkeypatch
             assert client.get(path).status_code == 403
 
 
+@pytest.mark.parametrize("normalized", [False, True])
+@pytest.mark.parametrize("endpoint", ["spans", "records", "detail"])
+def test_deleted_session_cannot_be_served_from_pre_authorization_copy(monkeypatch, endpoint, normalized):
+    with TestClient(build_app(Settings(storage_normalized=normalized)), headers=AUTH) as client:
+        url = client.post("/api/agent/runs", json={"message": "你能做什么"}).headers["location"]
+        assert "event:DONE" in client.get(url + "/events").text
+        snap = client.get(url).json()
+        trace = "/api/agent/traces/" + snap["traceId"]
+        ref = client.get(trace).json()[0]["attributes"]["detail.output_ref"]
+        path = {"spans": trace, "records": trace + "/records", "detail": url + "/trace-payloads/" + ref}
+        svc = client.app.state.service
+        record = svc.record
+
+        async def deleted_while_authorizing(principal, rid):
+            row = await record(principal, rid)
+            await svc.ledger.delete_session(principal.owner, snap["sessionId"])
+            return row
+
+        monkeypatch.setattr(svc, "record", deleted_while_authorizing)
+        response = client.get(path[endpoint])
+        assert response.status_code == 404 and response.json()["code"] == "TRACE_NOT_FOUND"
+
+
 async def test_scan_failure_does_not_stop_dispatch_or_log_original(monkeypatch, caplog):
     calls = []
 

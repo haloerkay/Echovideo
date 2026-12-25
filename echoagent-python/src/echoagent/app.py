@@ -179,6 +179,25 @@ async def metadata(request: Request):
     return await svc.registry.discovery.list(svc.registry)
 
 
+async def _trace_record(svc, principal, rid, expected=None):
+    if not isinstance(rid, str) or not rid:
+        raise AgentError("TRACE_NOT_FOUND", 404)
+    row = await svc.record(principal, rid)
+    snap = row["snapshot"]
+    tid = snap.get("traceId")
+    # Permission checks can suspend on business I/O. Confirm the owner-scoped
+    # mapping still exists afterwards, including for a direct payload URL.
+    if (
+        snap.get("runId") != rid
+        or not isinstance(tid, str)
+        or not re.fullmatch("[0-9a-f]{32}", tid)
+        or (expected is not None and expected != tid)
+        or await svc.store.get(principal.owner, "traces", tid) != {"id": rid}
+    ):
+        raise AgentError("TRACE_NOT_FOUND", 404)
+    return row
+
+
 @router.get("/traces/{traceId}")
 @router.get("/traces/{traceId}/records")
 async def traces(request: Request, traceId: str):
@@ -186,11 +205,9 @@ async def traces(request: Request, traceId: str):
     if not re.fullmatch("[0-9a-f]{32}", traceId):
         raise AgentError("INVALID_REQUEST")
     index = await svc.store.get(p.owner, "traces", traceId)
-    if not index:
+    if not isinstance(index, dict):
         raise AgentError("TRACE_NOT_FOUND", 404)
-    row = await svc.record(p, index["id"])
-    if row["snapshot"]["traceId"] != traceId:
-        raise AgentError("TRACE_NOT_FOUND", 404)
+    row = await _trace_record(svc, p, index.get("id"), traceId)
     spans, _ = telemetry.render(row)
     if request.url.path.endswith("/records"):
         return [telemetry.record(span) for span in spans]
@@ -200,7 +217,7 @@ async def traces(request: Request, traceId: str):
 @router.get("/runs/{runId}/trace-payloads/{spanId}/{direction}/{bytes}/{sha}")
 async def details(request: Request, runId: UUID, spanId: str, direction: str, bytes: int, sha: str):
     svc, p = await actor(request)
-    data = telemetry.detail(await svc.record(p, runId), spanId, direction, bytes, sha)
+    data = telemetry.detail(await _trace_record(svc, p, str(runId)), spanId, direction, bytes, sha)
     return Response(data, media_type="application/json")
 
 
