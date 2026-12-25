@@ -247,7 +247,7 @@ async def _interpret(svc, t, candidate: Target):
             raise
         return clarify
     meter = usage.get()
-    if not plan or not meter:
+    if not plan or not meter or (svc.settings.autonomous and meter.calls):
         return clarify
     instruction = (
         "你只判断意图，不回答用户问题。"

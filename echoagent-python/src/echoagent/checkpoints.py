@@ -12,6 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 from .contracts import AgentError, Outcome
 from .ledger import fingerprint, load
 from .model import usage
+from .task_view import AUTONOMOUS_VERSION
 
 NAMESPACE = "graph_checkpoints"
 READ = "branch:to:domain"
@@ -42,8 +43,26 @@ def binding(owner, row, doc):
             row.get("liveMeter"),
             row.get("streamOpen"),
             row.get("toolSpans"),
+            *(
+                [row.get("planning")]
+                if snap["executionPolicy"].get("semanticsVersion") == AUTONOMOUS_VERSION
+                else []
+            ),
             doc,
         ]
+    )
+
+
+def _sealed_fallback(row):
+    """A metered fallback may resume its frozen deterministic read, never the paid planner."""
+    live = row.get("liveMeter") or {}
+    calls = live.get("observations", [])
+    return (
+        row["snapshot"]["executionPolicy"].get("semanticsVersion") == AUTONOMOUS_VERSION
+        and row.get("planning", {}).get("mode") == "host_fallback"
+        and row["snapshot"]["preparationCalls"] == live.get("calls") == len(calls) == 1
+        and calls[0].get("proposal") == "READY"
+        and "end" in calls[0]
     )
 
 
@@ -160,7 +179,9 @@ class ForegroundSaver(BaseCheckpointSaver):
                 row = await load(tx, owner, rid)
                 if row["snapshot"]["status"] != "RUNNING":
                     raise AgentError("RUN_INACTIVE")
-                if READ in values and (row.get("liveMeter") or row.get("toolSpans")):
+                if READ in values and (
+                    row.get("toolSpans") or (row.get("liveMeter") and not _sealed_fallback(row))
+                ):
                     raise AgentError("INVALID_CHECKPOINT")
                 row["graphHash"] = binding(owner, row, doc)
                 await tx.put(owner, NAMESPACE, rid, doc)

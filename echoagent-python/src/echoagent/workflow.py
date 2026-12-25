@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from . import (
+    autonomous,
     catalog,
     chat_digest,
     constraints,
@@ -52,14 +53,24 @@ class State(TypedDict, total=False):
 
 async def prepare(state: State, runtime: Runtime[Context]):
     svc, t = runtime.context.svc, runtime.context.task
+    enabled = svc.settings.autonomous
     if blocked := preparation.guard(t):
+        if enabled:
+            await svc.ledger.planning(t, "blocked", reason="guard")
         return {"branch": "direct", "outcome": blocked}
     await preparation.check_switch(svc, t)
+    if enabled and memory.learning.split_metric(t.message):
+        await svc.ledger.planning(t, "compound", reason="memory_and_metric")
+        return {"branch": "direct", "outcome": query.clarify("请将记忆保存和指标查询分开提出。")}
     if outcome := await memory.direct(svc, t):
+        if enabled:
+            await svc.ledger.planning(t, "host_fallback", reason="memory")
         return {"branch": "direct", "outcome": outcome}
     if exact := await dialogue.repeat(svc, t):
+        if enabled:
+            await svc.ledger.planning(t, "host_fallback", reason="repeat")
         return {"branch": "direct", "outcome": exact}
-    resolved = await planning.resolve(svc, t)
+    resolved = await (autonomous.resolve(svc, t) if enabled else planning.resolve(svc, t))
     if isinstance(resolved, Outcome):
         return {"branch": "direct", "outcome": resolved}
     runtime.context.task = t = resolved.task

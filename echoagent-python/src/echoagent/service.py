@@ -16,7 +16,7 @@ from .objects import Vault, verify_staged
 from .registry import Registry
 from .store import Store
 from .targets import VideoAccess
-from .task_view import PROJECTED, task_view
+from .task_view import AUTONOMOUS_VERSION, PROJECTED, task_view
 from .video import start_workers, stop_workers
 
 log = logging.getLogger(__name__)
@@ -126,8 +126,24 @@ class Service:
                             raise
 
     def restore(self, row):
-        model = self.registry.restore(row)
         accepted = row["snapshot"].get("executionPolicy")
+        if self.settings.autonomous or (
+            isinstance(accepted, dict) and accepted.get("semanticsVersion") == AUTONOMOUS_VERSION
+        ):
+            # No compatibility downgrade for a paid experiment or upgrade of a legacy queue.
+            current = policy(self.settings, row.get("choice"), None, None)
+            if (
+                not isinstance(accepted, dict)
+                or accepted.keys() != current.keys()
+                or any(accepted[k] != v for k, v in current.items() if v is not None)
+            ):
+                raise AgentError("EXECUTION_POLICY_CHANGED", 409)
+            if row["snapshot"]["status"] == "QUEUED" and (
+                row.get("liveMeter") or row.get("planning") or row.get("toolSpans")
+            ):
+                raise AgentError("RUNNER_LOST", 409)
+            return self.registry.restore(row)
+        model = self.registry.restore(row)
         if isinstance(accepted, dict) and accepted.get("semanticsVersion"):
             now = policy(self.settings, row.get("choice"), None, None)
             # Never plan a queued legacy request with a new intent policy.
@@ -361,7 +377,13 @@ class Service:
                     if (
                         error.code not in {"FORBIDDEN", "VIDEO_VERSION_CHANGED"}
                         or task.reply_to
-                        or (error.code == "FORBIDDEN" and preparation.depends_on_previous(task, prev["meta"]))
+                        or (
+                            error.code == "FORBIDDEN"
+                            and (
+                                self.settings.autonomous
+                                or preparation.depends_on_previous(task, prev["meta"])
+                            )
+                        )
                     ):
                         raise
                 else:
@@ -372,6 +394,8 @@ class Service:
                         "evidence": prev["evidence"],
                         **{k: prev["snapshot"][k] for k in ("status", "answer", "runId", "clarification")},
                     }
+                    if self.settings.autonomous:
+                        task.previous["sessionId"] = prev["snapshot"]["sessionId"]
         return task
 
     async def tool_event(self, task, name, phase, call_id=None, *, skill=None):

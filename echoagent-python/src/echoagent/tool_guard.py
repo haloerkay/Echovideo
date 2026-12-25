@@ -29,6 +29,8 @@ def admit(session, proposals):
             days.add(args["date"])
         elif name == "query_danmaku":
             ensure(args == session.scope)
+        elif name == "search_my_videos" and plan.autonomous:
+            ensure(plan.kind == "catalog" and not session.listings and args == session.scope)
         elif name == "analyze_video_content":
             ensure(not session.vision and args == catalog.video_arguments(session.scope))
         elif name == "create_video_report":

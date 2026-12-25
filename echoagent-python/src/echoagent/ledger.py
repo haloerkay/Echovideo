@@ -11,7 +11,7 @@ from . import chat_window, delivery
 from .catalog import BASELINE, SKILLS, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
-from .task_view import SEMANTICS_VERSION, task_view
+from .task_view import AUTONOMOUS_VERSION, SEMANTICS_VERSION, task_view
 
 ACTIVE = {"QUEUED", "RUNNING", "WAITING_OPERATION"}
 
@@ -61,6 +61,9 @@ def policy(settings, choice, now, deadline):
         limits["foreground"]["structuredOutputs"] = "v1"
     if settings.model_guided:
         limits["foreground"]["guidedTools"] = True
+    if settings.autonomous:
+        limits["semanticsVersion"] = AUTONOMOUS_VERSION
+        limits["foreground"]["planning"] = "plan-v1"
     if settings.share_preferences and settings.memory_embedding_port:
         embedding = [
             settings.memory_embedding_port,
@@ -302,6 +305,21 @@ class Ledger:
                 raise AgentError("RUN_INACTIVE")
             change(row)
             await tx.put(owner, "runs", rid, row)
+
+    async def planning(self, task, mode, *, intent=None, reason=None):
+        """One internal decision per experiment run. No prompts, proposed fields or credentials."""
+
+        def apply(row):
+            if row["snapshot"]["status"] != "RUNNING" or "planning" in row:
+                raise AgentError("INVALID_OPERATION_STATE")
+            row["planning"] = dict(mode=mode, intent=intent, reason=reason)
+            # Model.propose labels the observation after transport metering has finished.
+            if (meter := usage.get()) and meter.calls:
+                row["liveMeter"] = dict(
+                    tokens=meter.tokens, calls=meter.calls, observations=meter.observations
+                )
+
+        await self.update_active(task.principal.owner, task.run_id, apply)
 
     async def audit(self, owner, rid, meter):
         def apply(row):

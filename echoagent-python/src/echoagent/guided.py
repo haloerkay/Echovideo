@@ -101,6 +101,8 @@ def next_step(session):
         return None
     if kind == "overview":
         return Step("query_danmaku", scope)
+    if kind == "catalog" and s.plan.autonomous:
+        return None if s.listings else Step("search_my_videos", scope)
     if kind == "history":
         return Step("read_history", scope if scope["query"] else {})
     if kind == "report" and s.lookup:

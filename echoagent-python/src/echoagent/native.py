@@ -83,7 +83,7 @@ class Session:
         self.corrections = 0
         enabled = getattr(svc.settings, "model_guided", False)
         self.lookup = guided.exact_lookup(plan, task.message) if enabled else None
-        self.guided = bool(enabled and (plan.kind in guided.GUIDED or self.lookup))
+        self.guided = bool(plan.autonomous or enabled and (plan.kind in guided.GUIDED or self.lookup))
         self.feedback = FeedbackRun(svc, task, self.scope, guided=self.guided) if plan.waiting else None
         self.host_skill = None
         self.missing_retries = 0
@@ -563,7 +563,18 @@ class Session:
             raise AgentError("EVIDENCE_REQUIRED")
         if kind in {"chat", "catalog"} and self.listings:
             rows = [r for page in self.listings for r in page["items"]]
-            return query.listing(rows, any(not page["complete"] for page in self.listings))
+            out = query.listing(rows, any(not page["complete"] for page in self.listings))
+            if self.plan.autonomous and rows:
+                (page,) = self.listings
+                out.meta["catalogPage"] = dict(
+                    owner=self.p.owner,
+                    sessionId=self.task.session_id,
+                    runId=self.task.run_id,
+                    filters=dict(self.scope),
+                    nextOffset=page["next_offset"],
+                    complete=page["complete"],
+                )
+            return out
         if kind == "chat":
             native_dialog.verify_text(text)
             if self.corrections or self.active:
@@ -576,7 +587,9 @@ class Session:
             results = [self.metrics[day] for day in self.scope["dates"]]
             if len(results) == 1:
                 return results[0]
-            return query.comparison(results, self.vid, ordered=query.ordered_days(self.task))
+            return query.comparison(
+                results, self.vid, ordered=self.plan.autonomous or query.ordered_days(self.task)
+            )
         if kind == "video" and self.vision and not self.scope["report"]:
             facts = self.facts[self.vision]
             audio = facts["transcript"] or "没有可靠的音频转写，无法确认对白。"

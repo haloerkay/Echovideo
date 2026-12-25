@@ -34,8 +34,15 @@ class Settings:
     memory_embedding_verify_topic: bool = False
     model_guided: bool = False
     model_structured: bool = False
+    autonomous: bool = False
 
     def __post_init__(self):
+        if (
+            type(self.autonomous) is not bool
+            or self.autonomous
+            and not (self.model_structured and (self.model_name or self.model_catalog))
+        ):
+            raise ValueError("ECHO_AUTONOMOUS requires a configured model and ECHO_MODEL_STRUCTURED=1")
         if self.model_structured and not self.model_guided:
             raise ValueError("ECHO_MODEL_STRUCTURED requires ECHO_MODEL_GUIDED=1")
         if self.model_guided and not self.model_first:
@@ -95,6 +102,7 @@ class Settings:
             model_first=get("ECHO_MODEL_FIRST") == "1",
             model_guided=get("ECHO_MODEL_GUIDED") == "1",
             model_structured=get("ECHO_MODEL_STRUCTURED") == "1",
+            autonomous=get("ECHO_AUTONOMOUS") == "1",
             model_stream=get("ECHO_MODEL_STREAM") == "1",
             live_chat=get("ECHO_LIVE_CHAT") == "1",
             feedback_require_visual=get("ECHO_FEEDBACK_REQUIRE_VISUAL") == "1",
