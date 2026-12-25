@@ -1,2 +1,2 @@
 echoagent-python/scripts/fixtures/blind_eval_v1.json text eol=lf
-docs/phase3-planning/blind-v1-*.json text eol=lf
+docs/phase3-planning/blind-v1/*.json text eol=lf
