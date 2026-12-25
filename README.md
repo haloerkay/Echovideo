@@ -6,7 +6,7 @@
 
 从一句「昨天有多少条弹幕？」开始，沿着观众的原话找到值得修改的片段，写好回复，再决定是否发送。
 
-[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[第九轮实测](docs/ROUND9.md)　·　[开发指南](docs/START.md)　·　[工程交接](HANDOFF.md)
+[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[网站与模型实测](docs/PHASE3.md)　·　[开发指南](docs/START.md)　·　[工程交接](HANDOFF.md)
 
 </div>
 
@@ -17,7 +17,7 @@
 想直接和助手对话，准备 Python 3.11+、Node.js 22.13+ 或 24 LTS 和 npm。首次运行会联网安装依赖并构建页面。
 
 ```sh
-git clone --branch haloerkay/round9 https://github.com/haloerkay/Echovideo.git
+git clone --branch main https://github.com/haloerkay/Echovideo.git
 cd Echovideo
 python3 scripts/run_site.py assistant
 ```
@@ -119,7 +119,7 @@ flowchart TB
 | 验证中断后行为 | [进程强制退出实验](docs/CRASHCHECK.md) · [草稿确认与重试](docs/PUBLISH.md) |
 | 复核行为与差异 | [第七轮任务规划、长对话与个人记忆](docs/ROUND7.md) · [多轮对照](docs/ROUND7.md#多轮对照) · [离线评测](docs/EVALUATION.md) · [第六轮验收](docs/ROUND6.md) · [功能差距](docs/PARITY.md) · [灰度与回退](docs/ROLLOUT.md) |
 
-Python 版已对齐 49 条公开路由的方法与路径。两种实现对相对日期、默认统计区间和缺少画面时的处理仍有差别。详见[实测对照与未验证项](docs/ROUND6.md)。
+Python 版对齐了 49 条公开路由的方法与路径。第三阶段第四批在隔离网站完成 17 项浏览器检查，已知规则题正例通过 23/26。本机小模型在 8 道新题上，普通工具严格通过 0 题、结构化分步通过 1 题。当前保留默认规则路径。参见[还原度与验收依据](HANDOFF.md#还原度与验收依据)、[业务数据对照](docs/PHASE3-AGENTS.md)和[模型失败分析](docs/PHASE3-PLANNING.md)。
 
 ## 来源与授权
 

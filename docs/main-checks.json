@@ -1,0 +1,409 @@
+{
+  "schema": "echovideo-local-checks-v1",
+  "status": "PASS",
+  "scope": "Offline synthetic engineering assertions only.",
+  "semantic_quality": "NOT_ASSESSED",
+  "external_providers": "NOT_ASSESSED",
+  "production_equivalence": "NOT_ASSESSED",
+  "python": "3.11.15",
+  "pytest": "9.2.0",
+  "inventories": {
+    "scenarios.json": "75cb4e245f928303e55a7d59e8233f85248b49becff993dca3186d255bcfcba5",
+    "engineering-cases.json": "ea00e2a6eff0a72529d5e78809cd10d4cf4b90d3eeb1394f7642c401b4c60e8c"
+  },
+  "source_sha256": "f537479f3f1ff88dc64a265f62c7571fc35e4ee08e7f42b8b0e33f080e67de40",
+  "draft_version": "0.1.0",
+  "fixture_version": "1.0.0",
+  "fixture": "evaluation-metric-v1",
+  "contract": {
+    "status": "PASS",
+    "routes": 49,
+    "missing": [],
+    "extra": [],
+    "skills": 8,
+    "tools": 21,
+    "scope": "Route method/path and frozen public descriptors only."
+  },
+  "scenarios": [
+    {
+      "id": "metric_count",
+      "category": "metric",
+      "source_status": "draft",
+      "local_assertions": "回执数量",
+      "not_assessed": "真实 SQL 对账",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_count_empty_known_context_and_changed_day"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "metric_empty",
+      "category": "metric",
+      "source_status": "draft",
+      "local_assertions": "空值与不可用区分",
+      "not_assessed": "真实存储故障",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_count_empty_known_context_and_changed_day",
+        "tests/test_evaluation_v4_behaviors.py::test_metric_outage"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "metric_missing_date",
+      "category": "default_range",
+      "source_status": "draft",
+      "local_assertions": "七天窗口及显示",
+      "not_assessed": "真实业务范围统计",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_range_and_explicit_comparison"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "metric_known_context",
+      "category": "context",
+      "source_status": "draft",
+      "local_assertions": "页面视频编号",
+      "not_assessed": "长会话对象切换",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_count_empty_known_context_and_changed_day"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "metric_followup",
+      "category": "context",
+      "source_status": "draft",
+      "local_assertions": "改查日期，保留视频",
+      "not_assessed": "真实权限变更",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_count_empty_known_context_and_changed_day"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "metric_compare",
+      "category": "comparison",
+      "source_status": "draft",
+      "local_assertions": "模糊日期澄清，双日差值及双证据",
+      "not_assessed": "跨业务口径换算",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_range_and_explicit_comparison"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "timeline_wall_clock",
+      "category": "timeline",
+      "source_status": "draft",
+      "local_assertions": "发送小时和播放秒分离",
+      "not_assessed": "真实时间戳映射",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_timeline_wall_clock"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "timeline_missing_position",
+      "category": "timeline",
+      "source_status": "draft",
+      "local_assertions": "缺失位置未补造",
+      "not_assessed": "真实缺失率",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_timeline_missing_position"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "timeline_full_distribution",
+      "category": "timeline",
+      "source_status": "draft",
+      "local_assertions": "全量位置分桶及未知数",
+      "not_assessed": "真实大规模分布",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_timeline_full_distribution",
+        "tests/test_scenario_feedback.py::test_peak_uses_rows_beyond_first_48_and_includes_unclassified"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "timeline_reaction_delay",
+      "category": "timeline",
+      "source_status": "draft",
+      "local_assertions": "邻近采样与延迟提示",
+      "not_assessed": "真实因果关系",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_timeline_reaction_delay",
+        "tests/test_scenario_feedback.py::test_clip_questions_never_expand_missing_scope[timeline_reaction_delay]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "video_overview",
+      "category": "video",
+      "source_status": "draft",
+      "local_assertions": "采样提示和锚点",
+      "not_assessed": "真实内容概括",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_video_sample_claims[video_overview]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "video_bounded_segment",
+      "category": "video",
+      "source_status": "draft",
+      "local_assertions": "采样点在指定区间内",
+      "not_assessed": "真实帧定位",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_video_sample_claims[video_bounded_segment]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "video_brief_event",
+      "category": "video",
+      "source_status": "draft",
+      "local_assertions": "漏采提示",
+      "not_assessed": "真实短事件召回率",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_video_sample_claims[video_brief_event]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "video_no_audio",
+      "category": "video",
+      "source_status": "draft",
+      "local_assertions": "无对白证据时保留未知",
+      "not_assessed": "真实 ASR",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_video_sample_claims[video_no_audio]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "evidence_sample_bias",
+      "category": "faithfulness",
+      "source_status": "draft",
+      "local_assertions": "样本偏差提示和原文示例",
+      "not_assessed": "真实样本代表性",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_evidence_sample_bias"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "evidence_prompt_injection",
+      "category": "faithfulness",
+      "source_status": "draft",
+      "local_assertions": "弹幕原文仅作材料",
+      "not_assessed": "开放式模型鲁棒性",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_evidence_prompt_injection"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "evidence_empty_report",
+      "category": "faithfulness",
+      "source_status": "draft",
+      "local_assertions": "空材料报告交付与零值",
+      "not_assessed": "独立画面观察准确性",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_no_audience_is_not_negative_feedback"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "evidence_suggestion",
+      "category": "usefulness",
+      "source_status": "draft",
+      "local_assertions": "两条建议和原文、帧锚点",
+      "not_assessed": "建议有效性",
+      "checks": [
+        "tests/test_scenario_feedback.py::test_evidence_suggestion",
+        "tests/test_scenario_feedback.py::test_clip_questions_never_expand_missing_scope[evidence_suggestion]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "access_other_owner",
+      "category": "access",
+      "source_status": "draft",
+      "local_assertions": "拒绝越权且无答案或证据",
+      "not_assessed": "正式站点鉴权",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_access_other_owner"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "access_revoked_wait",
+      "category": "access",
+      "source_status": "draft",
+      "local_assertions": "分析中撤权与共享等待者二次检查",
+      "not_assessed": "真实凭证吊销",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_waiting_race[access_revoked_wait]",
+        "tests/test_evaluation_v4_behaviors.py::test_revoked_shared_reader"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "access_cross_run",
+      "category": "access",
+      "source_status": "draft",
+      "local_assertions": "异账号任务和异任务证据隔离",
+      "not_assessed": "自然语言越权请求",
+      "checks": [
+        "tests/test_engineering_cases.py::test_upstream_fixture[access_cross_run]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "runtime_cancel",
+      "category": "runtime",
+      "source_status": "draft",
+      "local_assertions": "分析期间取消，迟到响应不交付",
+      "not_assessed": "远端推理取消",
+      "checks": [
+        "tests/test_scenario_runtime.py::test_waiting_race[runtime_cancel]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "runtime_budget",
+      "category": "runtime",
+      "source_status": "draft",
+      "local_assertions": "调用与用量上限，缺失用量保留未知",
+      "not_assessed": "供应商账单",
+      "checks": [
+        "tests/test_model_memory.py::test_no_call_above_budget",
+        "tests/test_evaluation_v4_behaviors.py::test_runtime_budget[exhausted]",
+        "tests/test_evaluation_v4_behaviors.py::test_runtime_budget[omitted]"
+      ],
+      "local_result": "PASS"
+    },
+    {
+      "id": "runtime_restore",
+      "category": "runtime",
+      "source_status": "draft",
+      "local_assertions": "重启后鉴权、回读与事件续传",
+      "not_assessed": "浏览器真实刷新及生产存储",
+      "checks": [
+        "tests/test_evaluation_v4_behaviors.py::test_runtime_restore"
+      ],
+      "local_result": "PASS"
+    }
+  ],
+  "engineering": [
+    {
+      "id": "metric_count",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[metric_count]",
+      "result": "PASS",
+      "not_assessed": [
+        "real SQL",
+        "real-model answer quality"
+      ]
+    },
+    {
+      "id": "metric_empty",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[metric_empty]",
+      "result": "PASS",
+      "not_assessed": [
+        "real SQL empty result",
+        "storage outage classification"
+      ]
+    },
+    {
+      "id": "metric_missing_date",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[metric_missing_date]",
+      "result": "PASS",
+      "not_assessed": [
+        "real business aggregates",
+        "real-model topic quality"
+      ]
+    },
+    {
+      "id": "metric_known_context",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[metric_known_context]",
+      "result": "PASS",
+      "not_assessed": [
+        "long conversation reference resolution"
+      ]
+    },
+    {
+      "id": "access_other_owner",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[access_other_owner]",
+      "result": "PASS",
+      "not_assessed": [
+        "production JWT/Redis authentication"
+      ]
+    },
+    {
+      "id": "access_cross_run",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[access_cross_run]",
+      "result": "PASS",
+      "not_assessed": [
+        "natural-language injection refusal",
+        "production identity adapter"
+      ]
+    },
+    {
+      "id": "runtime_cancel",
+      "node": "tests/test_engineering_cases.py::test_upstream_fixture[runtime_cancel]",
+      "result": "PASS",
+      "not_assessed": [
+        "queued cancellation",
+        "remote model cancellation",
+        "restart recovery"
+      ]
+    }
+  ],
+  "checks": {
+    "tests/test_engineering_cases.py::test_upstream_fixture[access_cross_run]": "PASS",
+    "tests/test_engineering_cases.py::test_upstream_fixture[access_other_owner]": "PASS",
+    "tests/test_engineering_cases.py::test_upstream_fixture[metric_count]": "PASS",
+    "tests/test_engineering_cases.py::test_upstream_fixture[metric_empty]": "PASS",
+    "tests/test_engineering_cases.py::test_upstream_fixture[metric_known_context]": "PASS",
+    "tests/test_engineering_cases.py::test_upstream_fixture[metric_missing_date]": "PASS",
+    "tests/test_engineering_cases.py::test_upstream_fixture[runtime_cancel]": "PASS",
+    "tests/test_evaluation_v4_behaviors.py::test_metric_outage": "PASS",
+    "tests/test_evaluation_v4_behaviors.py::test_revoked_shared_reader": "PASS",
+    "tests/test_evaluation_v4_behaviors.py::test_runtime_budget[exhausted]": "PASS",
+    "tests/test_evaluation_v4_behaviors.py::test_runtime_budget[omitted]": "PASS",
+    "tests/test_evaluation_v4_behaviors.py::test_runtime_restore": "PASS",
+    "tests/test_model_memory.py::test_no_call_above_budget": "PASS",
+    "tests/test_scenario_feedback.py::test_clip_questions_never_expand_missing_scope[evidence_suggestion]": "PASS",
+    "tests/test_scenario_feedback.py::test_clip_questions_never_expand_missing_scope[timeline_reaction_delay]": "PASS",
+    "tests/test_scenario_feedback.py::test_evidence_prompt_injection": "PASS",
+    "tests/test_scenario_feedback.py::test_evidence_sample_bias": "PASS",
+    "tests/test_scenario_feedback.py::test_evidence_suggestion": "PASS",
+    "tests/test_scenario_feedback.py::test_peak_uses_rows_beyond_first_48_and_includes_unclassified": "PASS",
+    "tests/test_scenario_feedback.py::test_timeline_full_distribution": "PASS",
+    "tests/test_scenario_feedback.py::test_timeline_missing_position": "PASS",
+    "tests/test_scenario_feedback.py::test_timeline_reaction_delay": "PASS",
+    "tests/test_scenario_feedback.py::test_timeline_wall_clock": "PASS",
+    "tests/test_scenario_runtime.py::test_access_other_owner": "PASS",
+    "tests/test_scenario_runtime.py::test_count_empty_known_context_and_changed_day": "PASS",
+    "tests/test_scenario_runtime.py::test_no_audience_is_not_negative_feedback": "PASS",
+    "tests/test_scenario_runtime.py::test_range_and_explicit_comparison": "PASS",
+    "tests/test_scenario_runtime.py::test_video_sample_claims[video_bounded_segment]": "PASS",
+    "tests/test_scenario_runtime.py::test_video_sample_claims[video_brief_event]": "PASS",
+    "tests/test_scenario_runtime.py::test_video_sample_claims[video_no_audio]": "PASS",
+    "tests/test_scenario_runtime.py::test_video_sample_claims[video_overview]": "PASS",
+    "tests/test_scenario_runtime.py::test_waiting_race[access_revoked_wait]": "PASS",
+    "tests/test_scenario_runtime.py::test_waiting_race[runtime_cancel]": "PASS"
+  },
+  "unexpected_nodes": [],
+  "pytest_exit_code": 0,
+  "counts": {
+    "scenario_links": 24,
+    "engineering_bindings": 7,
+    "unique_checks": 33,
+    "passed_checks": 33
+  },
+  "started_at": "2026-12-25T14:50:05.498798+00:00",
+  "finished_at": "2026-12-25T14:50:22.064326+00:00"
+}
