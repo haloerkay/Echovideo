@@ -27,23 +27,29 @@ else:
 RUNNER = Path(__file__).resolve().parents[1] / "browsercheck/metrics.cjs"
 
 
-def application(url, password, dist, secrets):
+def application(url, password, dist, secrets, *, on_login=None, model=None):
     page = (dist / "index.html").read_text(encoding="utf-8")
     if "/static/js/" not in page or "/EchoVideo/static/" in page:
         raise ValueError("Expected the regular Vue build")
     page = re.sub(r'<link[^>]*href="https?://[^"]+"[^>]*>', "", page)
-    api = build_app(Settings(bridge_url=url))
+    api = build_app(Settings(bridge_url=url, **(model or {})))
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
 
     @api.post("/api/user/loginPassword")
     async def login(body: dict):
-        if body != {"account": "user43@example.org", "password": password}:
+        users = (43, 88) if on_login and not model else (43,)
+        uid = next(
+            (u for u in users if body == {"account": f"user{u}@example.org", "password": password}), None
+        )
+        if uid is None:
             raise HTTPException(403)
         async with httpx.AsyncClient(trust_env=False, timeout=15) as client:
             response = await client.post(url + "/user/loginPassword", json=body)
         result = response.raise_for_status().json()
-        assert str(result["data"]["userId"]) == "43"
+        assert str(result["data"]["userId"]) == str(uid)
         secrets.add(result["data"]["token"])
+        if on_login:
+            await on_login(uid, result["data"]["token"])
         return result
 
     @api.get("/agent")
@@ -53,6 +59,8 @@ def application(url, password, dist, secrets):
         )
 
     api.mount("/static", StaticFiles(directory=dist / "static"))
+    if on_login:
+        api.add_api_route("/", entry, methods=["GET"])
     return api
 
 

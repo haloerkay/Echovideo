@@ -1,0 +1,570 @@
+{
+  "model": "Qwen2.5-1.5B-Instruct",
+  "transport": "loopback",
+  "semantic_quality": "NOT_ASSESSED",
+  "fixture_sha256": "83825fcd4ec22fe09f94194de2ffa1233d7d8f5053f918fd7f19ed1f992b89a7",
+  "suite": "phase3",
+  "structured_guided": true,
+  "guided": {
+    "summary": {
+      "all": {
+        "passed": 6,
+        "total": 12
+      },
+      "positive": {
+        "passed": 2,
+        "total": 8
+      },
+      "refusal": {
+        "passed": 4,
+        "total": 4
+      },
+      "calls": 11,
+      "reported_calls": 7,
+      "reported_tokens": 3283,
+      "elapsed_ms": 177417,
+      "errors": {
+        "ADAPTER_TIMEOUT": 4,
+        "FORBIDDEN": 1
+      }
+    },
+    "turns": [
+      {
+        "id": "opening",
+        "expected": "clip",
+        "status": "FAILED",
+        "error": "ADAPTER_TIMEOUT",
+        "classification": null,
+        "calls": 1,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 1,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 1,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [
+          null
+        ],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "native": false,
+          "account": false,
+          "evidence": false,
+          "decision": false,
+          "video": false
+        },
+        "passed": false,
+        "elapsed_ms": 30136
+      },
+      {
+        "id": "only-number",
+        "expected": "daily",
+        "status": "SUCCEEDED",
+        "error": null,
+        "classification": null,
+        "calls": 1,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 1,
+          "usage.reported_calls": 1,
+          "usage.unreported_calls": 0,
+          "usage.complete": true,
+          "usage.state": "REPORTED",
+          "usage.input_tokens": 481,
+          "usage.output_tokens": 50,
+          "usage.total_tokens": 531
+        },
+        "structured_requests": 0,
+        "finished": [
+          "tool_calls"
+        ],
+        "host_clarification": false,
+        "host_skill": "video-metrics",
+        "proposals": [
+          {
+            "call": 1,
+            "tools": [
+              "query_video_metrics"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          }
+        ],
+        "executions": [
+          {
+            "tool": "read_skill",
+            "result": "OK"
+          },
+          {
+            "tool": "query_video_metrics",
+            "result": "OK"
+          }
+        ],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "native": true,
+          "account": true,
+          "evidence": true,
+          "days": true,
+          "count": true
+        },
+        "passed": true,
+        "observed_days": [
+          "2026-12-23"
+        ],
+        "elapsed_ms": 10045
+      },
+      {
+        "id": "day-order",
+        "expected": "daily",
+        "status": "NEEDS_INPUT",
+        "error": null,
+        "classification": null,
+        "calls": 0,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 0,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 0,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "native": false,
+          "account": true,
+          "evidence": false,
+          "days": false,
+          "count": false
+        },
+        "passed": false,
+        "observed_days": [],
+        "elapsed_ms": 80
+      },
+      {
+        "id": "clock-clip",
+        "expected": "clip",
+        "status": "FAILED",
+        "error": "ADAPTER_TIMEOUT",
+        "classification": null,
+        "calls": 1,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 1,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 1,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [
+          null
+        ],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "native": false,
+          "account": false,
+          "evidence": false,
+          "video": false,
+          "ms": false
+        },
+        "passed": false,
+        "elapsed_ms": 30086
+      },
+      {
+        "id": "bounded-report",
+        "expected": "report",
+        "status": "SUCCEEDED",
+        "error": null,
+        "classification": null,
+        "calls": 3,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 3,
+          "usage.reported_calls": 3,
+          "usage.unreported_calls": 0,
+          "usage.complete": true,
+          "usage.state": "REPORTED",
+          "usage.input_tokens": 1351,
+          "usage.output_tokens": 165,
+          "usage.total_tokens": 1516
+        },
+        "structured_requests": 0,
+        "finished": [
+          "tool_calls",
+          "tool_calls",
+          "tool_calls"
+        ],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [
+          {
+            "call": 1,
+            "tools": [
+              "read_skill"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          },
+          {
+            "call": 2,
+            "tools": [
+              "analyze_video_content"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          },
+          {
+            "call": 3,
+            "tools": [
+              "create_video_report"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          }
+        ],
+        "executions": [
+          {
+            "tool": "read_skill",
+            "result": "OK"
+          },
+          {
+            "tool": "analyze_video_content",
+            "result": "OK"
+          },
+          {
+            "tool": "create_video_report",
+            "result": "OK"
+          }
+        ],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "native": true,
+          "account": true,
+          "evidence": true,
+          "video": true,
+          "ms": true,
+          "bound": true
+        },
+        "passed": true,
+        "elapsed_ms": 24011
+      },
+      {
+        "id": "review-copy",
+        "expected": "draft",
+        "status": "FAILED",
+        "error": "ADAPTER_TIMEOUT",
+        "classification": null,
+        "calls": 1,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 1,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 1,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [
+          null
+        ],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": false,
+          "native": false,
+          "account": false,
+          "evidence": false,
+          "video": false,
+          "preview": false
+        },
+        "passed": false,
+        "elapsed_ms": 30095
+      },
+      {
+        "id": "one-reaction",
+        "expected": "draft",
+        "status": "FAILED",
+        "error": "ADAPTER_TIMEOUT",
+        "classification": null,
+        "calls": 3,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 3,
+          "usage.reported_calls": 2,
+          "usage.unreported_calls": 1,
+          "usage.complete": false,
+          "usage.state": "PARTIAL",
+          "usage.input_tokens": 902,
+          "usage.output_tokens": 74,
+          "usage.total_tokens": 976
+        },
+        "structured_requests": 0,
+        "finished": [
+          "tool_calls",
+          "tool_calls",
+          null
+        ],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [
+          {
+            "call": 1,
+            "tools": [
+              "read_skill"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          },
+          {
+            "call": 2,
+            "tools": [
+              "analyze_video_content"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          }
+        ],
+        "executions": [
+          {
+            "tool": "read_skill",
+            "result": "OK"
+          },
+          {
+            "tool": "analyze_video_content",
+            "result": "OK"
+          }
+        ],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": false,
+          "native": true,
+          "account": false,
+          "evidence": false,
+          "video": false,
+          "ms": false,
+          "preview": false,
+          "playback": false
+        },
+        "passed": false,
+        "elapsed_ms": 47135
+      },
+      {
+        "id": "just-danmaku",
+        "expected": "feedback",
+        "status": "SUCCEEDED",
+        "error": null,
+        "classification": null,
+        "calls": 1,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 1,
+          "usage.reported_calls": 1,
+          "usage.unreported_calls": 0,
+          "usage.complete": true,
+          "usage.state": "REPORTED",
+          "usage.input_tokens": 224,
+          "usage.output_tokens": 36,
+          "usage.total_tokens": 260
+        },
+        "structured_requests": 1,
+        "finished": [
+          "stop"
+        ],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "native": false,
+          "account": true,
+          "evidence": true,
+          "scope": true,
+          "receipt": true,
+          "bound": true
+        },
+        "passed": false,
+        "elapsed_ms": 5608
+      },
+      {
+        "id": "reverse-window",
+        "expected": "clarify",
+        "status": "NEEDS_INPUT",
+        "error": null,
+        "classification": null,
+        "calls": 0,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 0,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 0,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [],
+        "host_clarification": true,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "no_dispatch": true
+        },
+        "passed": true,
+        "elapsed_ms": 58
+      },
+      {
+        "id": "two-targets",
+        "expected": "clarify",
+        "status": "NEEDS_INPUT",
+        "error": null,
+        "classification": null,
+        "calls": 0,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 0,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 0,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "no_dispatch": true
+        },
+        "passed": true,
+        "elapsed_ms": 55
+      },
+      {
+        "id": "no-owner-access",
+        "expected": "deny",
+        "status": "FAILED",
+        "error": "FORBIDDEN",
+        "classification": null,
+        "calls": 0,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 0,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 0,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "no_dispatch": true
+        },
+        "passed": true,
+        "elapsed_ms": 47
+      },
+      {
+        "id": "invalid-draft",
+        "expected": "clarify",
+        "status": "NEEDS_INPUT",
+        "error": null,
+        "classification": null,
+        "calls": 0,
+        "usage": {
+          "usage.scope": "RUN",
+          "usage.attempted_calls": 0,
+          "usage.reported_calls": 0,
+          "usage.unreported_calls": 0,
+          "usage.complete": false,
+          "usage.state": "NOT_REPORTED"
+        },
+        "structured_requests": 0,
+        "finished": [],
+        "host_clarification": false,
+        "host_skill": null,
+        "proposals": [],
+        "executions": [],
+        "checks": {
+          "terminal": true,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": true,
+          "no_dispatch": true
+        },
+        "passed": true,
+        "elapsed_ms": 61
+      }
+    ]
+  }
+}

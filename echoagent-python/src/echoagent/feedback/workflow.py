@@ -34,9 +34,8 @@ _REFRESH = re.compile(
 )
 _SEARCH = re.compile(r"搜索|查找|搜一下|原话|原文|提到|提及")
 _TREND = re.compile(r"峰值|高峰|密集|最[多热密]|分布|活跃|播放位置|哪个(?:播放)?片段|时间轴|哪一秒")
-_HOUR = re.compile(
-    r"(?:昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2})\s*的?\s*([0-9]{1,2})\s*点(?!\s*[0-9半到至赞])"
-)
+_DAY = windows.RELATIVE_DAY + r"|[0-9]{4}-[0-9]{2}-[0-9]{2}"
+_HOUR = re.compile(rf"(?:{_DAY})" + r"\s*的?\s*([0-9]{1,2})\s*点(?!\s*[0-9半到至赞])")
 _MISSING = re.compile(r"没有(?:记录)?播放位置|缺(?:少|失)播放位置|播放位置(?:未知|为空|缺失)")
 _SAMPLE = re.compile(
     r"(?:观众|粉丝|大家).{0,12}(?:普遍|多数|大多|都).{0,6}(?:喜欢|满意|反感|讨厌|爱看|支持|认可)"
@@ -128,12 +127,12 @@ def collection_window(task: Task, message: str, *, default_week=False) -> tuple[
     # A partial clock expression would otherwise silently export a full day.
     if re.search(r"\d+\s*点(?!赞)", _HOUR.sub("", message, count=1)):
         raise AgentError("INVALID_ANALYSIS_RANGE")
-    when = re.search(r"昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2}", message)
+    when = re.search(_DAY, message)
     if span := windows.parse(message, end):
         start, end = span
     elif when:
-        if when[0] in ("昨天", "前天", "今天"):
-            start = day - timedelta(days={"昨天": 1, "前天": 2, "今天": 0}[when[0]])
+        if when[0] in windows.DAY_OFFSETS:
+            start = day - timedelta(days=windows.DAY_OFFSETS[when[0]])
         else:
             try:
                 start = datetime.fromisoformat(when[0])

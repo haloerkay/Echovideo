@@ -45,3 +45,11 @@ uv run --no-project --isolated --python 3.11 --with-requirements requirements.lo
 [启动脚本](../echoagent-python/scripts/sessioncheck/check.py)的 `--access-output` 单独运行 A6。可用 `--minio-server $env:MINIO_SERVER` 取代 `--fixture-object-store`，可追加 `--redis-server $env:REDIS_SERVER`。两个环境变量均须指向本机可执行文件，Redis CLI 应与服务端同目录。脚本只启动临时实例，不能提供现成服务地址。未指定对象来源、来源互斥、输出已存在或与日指标模式冲突时拒绝启动。只有全部断言通过才会创建结果文件。
 
 本轮 [A6 夹具测试](../echoagent-python/tests/test_phase3_access.py) 7 项通过。与日指标、Redis 及媒体探针回归合计 28 项通过。以上测试与 36 个 HTTP 状态码检查分开计数。
+
+## 接入真实 Redis 和 MinIO 后复测
+
+2026-12-25，在 `ca3757d` 后的工作树上复测。[本轮脱敏记录](phase3-access-live.json) 与前述[替身记录](phase3-access.json)分开保留。使用本机 Redis 8.12.2、MinIO RELEASE.2025-10-15T17-29-55Z、MySQL 8.0.45、JDK 17 和 FFmpeg。重启 Agent 后命中缓存，未增加图像判断请求。重写同名对象后版本发生变化，原索引由 `READY` 变为 `STALE`。六种状态下的六个入口与上表一致，36/36 符合预期。处理授权撤销接口仍为 401、401、401、200。
+
+本次真实服务实例各自使用新建的数据目录、随机口令和回环端口。Windows 的 MSYS2 Redis 在 `INFO` 中返回虚拟进程号和 `/cygdrive` 目录。[进程检查](../echoagent-python/scripts/sessioncheck/redis_probe.py)在这个环境下以 Windows 原生监听进程号核对实际子进程，继续核对绑定、端口、目录和空库。其他系统仍检查 Redis 自报的进程号。视觉输入是真实抽帧，判色仍使用固定探针，不计算到文本模型的评测。
+
+在上面的 PowerShell 环境中，将命令末尾的 `--fixture-object-store --access-output $report` 改为 `--redis-server $env:REDIS_SERVER --minio-server $env:MINIO_SERVER --access-output $report`，并换一个新文件名。测试 Redis 目录中需有 `redis-cli.exe`。

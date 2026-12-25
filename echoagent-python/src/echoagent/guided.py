@@ -50,12 +50,7 @@ class Step:
     def schemas(self, session):
         if self.name not in catalog.granted(session.active, session.plan.skills, session.plan.tools):
             raise AgentError("TOOL_NOT_AVAILABLE")
-        functions = catalog.definitions({self.name, "ask_clarification"}, session.plan.skills)
-        # Expanding the 2,000-character question into a constrained-decoding
-        # grammar can prevent either tool from loading. The immutable host
-        # schema still bounds the question before it is admitted.
-        clarify = next(f["function"] for f in functions if f["function"]["name"] == "ask_clarification")
-        clarify["parameters"]["properties"]["question"].pop("maxLength", None)
+        functions = catalog.provider_definitions({self.name, "ask_clarification"}, session.plan.skills)
         definition = next(f["function"] for f in functions if f["function"]["name"] == self.name)
         schema = definition["parameters"]
         catalog.bind(schema, self.args, self.fields)

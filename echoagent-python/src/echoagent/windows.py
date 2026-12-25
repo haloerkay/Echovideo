@@ -25,11 +25,14 @@ PERIOD = re.compile(
 _WEEK = re.compile(r"(?:这|本)(?:周|礼拜)(?!\s*(?:一(?!共)|[二三四五六日天末0-9]))")
 _NUMBERS = {k: i for i, k in enumerate("零一二三四五六七八九")}
 _NUMBERS["两"] = 2
-_RELATIVE = r"昨天|前天|今天"
+# Consume the whole day expression. An unsupported prefix such as 大大前天
+# must not leave an otherwise valid 前天 or 大前天 suffix to query.
+RELATIVE_DAY = r"(?<![大前])(?:[大前]\s*)*(?:昨天|前天|今天)"
+DAY_OFFSETS = {"今天": 0, "昨天": 1, "前天": 2, "大前天": 3}
 # Collection windows are positive intervals. Never interpret an excluded
 # endpoint as the requested day, or a negated "全部历史" as an opt-in.
 _TIME_BOUND = (
-    rf"(?:{_DATE}|{_RELATIVE}|{PERIOD.pattern}|{_WEEK.pattern}|{_FULL.pattern}|{_ALL_RETAINED.pattern})"
+    rf"(?:{_DATE}|{RELATIVE_DAY}|{PERIOD.pattern}|{_WEEK.pattern}|{_FULL.pattern}|{_ALL_RETAINED.pattern})"
 )
 EXCLUDED_TIME = re.compile(
     r"(?:排除掉?|除去|除了?|去掉|剔除|跳过|忽略|扣除|"
@@ -61,7 +64,7 @@ SHORT_DAY = rf"(?:{_MONTH_DAY}\s*[日号]|{_WEEK_DAY}|{_SHORT})"
 # interval before consuming a single endpoint, including YYYY-MM-DD HH:MM.
 _SOURCE_DAY = (
     rf"(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}(?:T?[0-9]{{2}}:[0-9]{{2}}(?::[0-9]{{2}})?)?"
-    rf"|{_DAY.pattern}|{_RELATIVE}|{_WEEK_DAY}|{_SHORT})"
+    rf"|{_DAY.pattern}|{RELATIVE_DAY}|{_WEEK_DAY}|{_SHORT})"
 )
 SOURCE_TIME = (
     rf"(?>{_FULL.pattern}|{_SPOKEN_RANGE.pattern}|{_DOT_RANGE.pattern}|{_SOURCE_DAY}(?:{_TO}{_SOURCE_DAY})?)"
@@ -159,7 +162,9 @@ def _parse(text, now):
     bounds = re.sub(r"不包?含今天", "", text) if recent else text
     if EXCLUDED_TIME.search(bounds):
         raise ValueError
-    relative = re.findall(_RELATIVE, bounds)
+    relative = re.findall(RELATIVE_DAY, bounds)
+    if any(raw not in DAY_OFFSETS for raw in relative):
+        raise ValueError
     week = _WEEK.search(text)
     full = _FULL.search(text)
     unparsed = PERIOD.sub("", text)

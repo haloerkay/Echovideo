@@ -162,3 +162,32 @@ async def test_publication_range_is_not_the_metric_date(env):
     result = await run("第一条", skill("video-metrics"), daily, "done", **follow(pending))
     assert result["evidence"][0]["data"]["videoId"] == 1002
     assert result["evidence"][0]["data"]["date"] == str(datetime.now(SHANGHAI).date() - timedelta(days=1))
+
+
+async def test_publication_three_days_ago_and_yesterdays_metric_are_independent(env, monkeypatch):
+    run, svc, _, _ = env
+    searches = []
+
+    async def search(principal, *, query, start, end):
+        searches.append((start, end))
+        return {"items": [{"videoId": "1001"}], "hasMore": False}
+
+    monkeypatch.setattr(svc.bridge, "search", search)
+    row = await run("查我大前天发布的视频昨天的弹幕数", skill("video-metrics"), daily, "完成")
+    today = datetime.fromisoformat(row["snapshot"]["createdAt"]).astimezone(SHANGHAI).date()
+    assert searches == [(today - timedelta(days=3), today - timedelta(days=2))]
+    assert row["evidence"][0]["data"]["date"] == str(today - timedelta(days=1))
+
+
+async def test_unsupported_publication_day_does_not_fall_back_to_a_suffix(env, monkeypatch):
+    run, svc, _, seen = env
+    searches = []
+
+    async def search(*args, **kwargs):
+        searches.append(kwargs)
+        return {"items": [], "hasMore": False}
+
+    monkeypatch.setattr(svc.bridge, "search", search)
+    row = await run("查我大大前天发布的视频昨天的弹幕数")
+    assert row["snapshot"]["status"] == "NEEDS_INPUT"
+    assert not searches and not seen and not row["evidence"]

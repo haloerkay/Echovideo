@@ -117,7 +117,9 @@ class Session:
         items = None
         if self.plan.kind == "draft" and self.vision and bool(self.audience) == self.scope["feedback"]:
             items = self.draft_items()
-        return catalog.definitions(names, self.plan.skills, video_scope=self.scope, items=items)
+        return catalog.provider_definitions(
+            names, self.plan.skills, active=self.active, video_scope=self.scope, items=items
+        )
 
     def _video_plan(self):
         steps = [
@@ -389,6 +391,8 @@ class Session:
             if self.plan.kind == "metric":
                 meta["pendingDates"] = self.scope["dates"]
                 meta["pendingCompare"] = len(self.scope["dates"]) == 2
+                if query.ordered_days(self.task):
+                    meta["pendingDayOrder"] = True
             if self.plan.kind == "overview":
                 meta["pendingRange"] = [self.scope["start"], self.scope["end"]]
             if self.plan.kind == "draft" and t.requested_at:
@@ -572,7 +576,7 @@ class Session:
             results = [self.metrics[day] for day in self.scope["dates"]]
             if len(results) == 1:
                 return results[0]
-            return query.comparison(results, self.vid)
+            return query.comparison(results, self.vid, ordered=query.ordered_days(self.task))
         if kind == "video" and self.vision and not self.scope["report"]:
             facts = self.facts[self.vision]
             audio = facts["transcript"] or "没有可靠的音频转写，无法确认对白。"

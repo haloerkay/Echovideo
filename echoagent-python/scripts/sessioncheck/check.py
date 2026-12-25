@@ -196,7 +196,7 @@ def compile_site(jdk, work, classpath_file=None):
 
 
 @contextmanager
-def website(java, work, port, reader, sql, redis, media=None):
+def website(java, work, port, reader, sql, redis, media=None, *, browser=False):
     password = secrets.token_hex(16)
     subprocess.run(
         [*java, "seed"],
@@ -225,6 +225,7 @@ def website(java, work, port, reader, sql, redis, media=None):
         **os.environ,
         **(redis.site_env() if redis else {}),
         **(media.env if media else {}),
+        **({"SITE_BROWSER": "1"} if browser else {}),
         "SITE_PORT": str(port),
         "SITE_READER_PASSWORD": reader,
         "JWT_SECRET_BASE64": base64.b64encode(secrets.token_bytes(48)).decode(),
@@ -508,11 +509,36 @@ def main():
     parser.add_argument(
         "--browser-dist",
         type=Path,
-        help="Exercise the daily fixture via a local Vue build and Playwright (requires --daily-output)",
+        help="Local Vue build for Playwright (--daily-output or --site-output)",
     )
+    parser.add_argument(
+        "--site-output", type=Path, help="Run the website A1-A5 matrix and write a new sanitized JSON"
+    )
+    parser.add_argument("--site-model-port", type=int, help="Loopback-only provider port for A1")
+    parser.add_argument("--site-model-name", help="Local provider model ID for A1")
+    parser.add_argument("--site-model-followups", action="store_true", help="Continue A1 with two follow-ups")
     args = parser.parse_args()
-    if args.browser_dist and not args.daily_output:
-        parser.error("--browser-dist requires --daily-output")
+    model = None
+    if args.site_model_followups and (args.site_model_port is None or not args.site_model_name):
+        parser.error("--site-model-followups requires --site-model-port and --site-model-name")
+    if args.site_model_port is not None or args.site_model_name is not None:
+        if not args.site_output or args.site_model_port is None or not args.site_model_name:
+            parser.error("--site-model-port and --site-model-name require each other and --site-output")
+        from echoagent.local_provider import demo_options
+
+        try:
+            model = demo_options(args.site_model_port, args.site_model_name, structured=True, web_port=None)
+        except ValueError as error:
+            parser.error(str(error))
+    if sum(bool(p) for p in (args.daily_output, args.access_output, args.site_output)) > 1:
+        parser.error("Select a single check and output path")
+    if args.browser_dist and not (args.daily_output or args.site_output):
+        parser.error("--browser-dist requires --daily-output or --site-output")
+    if args.site_output:
+        if not (args.browser_dist and args.redis_server and args.minio_server and args.ffmpeg):
+            parser.error("--site-output requires --browser-dist, --redis-server, --minio-server and --ffmpeg")
+        if args.site_output.exists() or args.site_output.is_symlink():
+            parser.error("Choose a new --site-output path")
     if args.daily_output:
         if args.minio_server or args.ffmpeg:
             parser.error("Daily checks and media checks use different video fixtures")
@@ -566,7 +592,9 @@ def main():
 
                 media_store = fixture_media(work, args.ffmpeg)
             else:
-                media_store = media(work, args.minio_server, args.ffmpeg, unused_port())
+                media_store = media(
+                    work, args.minio_server, args.ffmpeg, unused_port(), duration=8 if args.site_output else 4
+                )
         java = compile_site(args.jdk_home.resolve(), work, args.site_classpath_file)
         with (
             sessions as redis,
@@ -574,10 +602,30 @@ def main():
             mysql(
                 args.mysql_home.resolve(), work, objects.env["SITE_PROCESSOR_PASSWORD"] if objects else None
             ) as (port, reader, sql),
-            website(java, work, port, reader, sql, redis, objects) as (url, password),
+            website(java, work, port, reader, sql, redis, objects, browser=bool(args.site_output)) as (
+                url,
+                password,
+            ),
         ):
-            if args.daily_output:
-                if args.browser_dist:
+            if output_path := args.site_output or args.daily_output:
+                if args.site_output:
+                    if __package__:
+                        from .site_probe import verify_site
+                    else:
+                        from site_probe import verify_site
+
+                    report = verify_site(
+                        url,
+                        sql,
+                        password,
+                        args.browser_dist,
+                        redis,
+                        objects,
+                        model=model,
+                        followups=args.site_model_followups,
+                    )
+                    total = report["total"]
+                elif args.browser_dist:
                     if __package__:
                         from .browser_probe import verify_browser
                     else:
@@ -595,11 +643,16 @@ def main():
                         url, sql, login(url, 43, password), login(url, 88, password), finish, bool(redis)
                     )
                     total = len(report["turns"])
-                args.daily_output.parent.mkdir(parents=True, exist_ok=True)
-                with args.daily_output.open("x", encoding="utf-8") as output:
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                with output_path.open("x", encoding="utf-8") as output:
                     json.dump(report, output, ensure_ascii=False, indent=2)
                     output.write("\n")
-                print("Daily metric checks:", report["passed"], "/", total)
+                print(
+                    "Site checks:" if args.site_output else "Daily metric checks:",
+                    report["passed"],
+                    "/",
+                    total,
+                )
                 if report["passed"] != total:
                     raise SystemExit(1)
                 return

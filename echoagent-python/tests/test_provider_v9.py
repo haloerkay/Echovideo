@@ -10,13 +10,13 @@ from echoagent.app import build_app
 from echoagent.config import Settings
 
 
-def app_for(handler, **flags):
+def app_for(handler, *, model_guided=True, **flags):
     cfg = Settings(
         model_url="https://provider.invalid/v1",
         model_token="unit-only",
         model_name="local-test",
         model_first=True,
-        model_guided=True,
+        model_guided=model_guided,
         **flags,
     )
     return TestClient(build_app(cfg, httpx.MockTransport(handler)), headers={"Authorization": "Bearer demo"})
@@ -228,7 +228,8 @@ def test_draft_outside_current_schema_is_rejected_before_dispatch(invalid):
         assert client.get("/api/agent/runs/" + snap["runId"] + "/creator-draft").status_code == 400
 
 
-def test_guided_schema_avoids_expanding_long_string_grammar_without_weakening_host_validation():
+@pytest.mark.parametrize("guided,structured", [(False, False), (True, False), (True, True)])
+def test_provider_schema_avoids_long_string_grammar_without_weakening_host_validation(guided, structured):
     from test_guided_v8 import call
 
     from echoagent import catalog
@@ -241,14 +242,35 @@ def test_guided_schema_avoids_expanding_long_string_grammar_without_weakening_ho
         questions.append(fn["parameters"]["properties"]["question"])
         return reply({"tool_calls": [call("ask_clarification", {"question": "问" * 2001})]})
 
-    with app_for(provider, model_structured=True) as client:
+    with app_for(provider, model_guided=guided, model_structured=structured) as client:
         snap, spans = run(client, "帮我查视频1001昨天的弹幕数")
     assert questions and all("maxLength" not in question for question in questions)
     assert all(question["minLength"] == 1 for question in questions)
     schema = catalog.BASELINE["tools"]["ask_clarification"]["inputSchema"]
     assert schema["properties"]["question"]["maxLength"] == 2000
-    assert snap["status"] == "FAILED"
+    assert snap["status"] == "FAILED" and snap["errorCode"] == "TOOL_FAILURE_LIMIT"
     assert all(a.get("tool.name") != "ask_clarification" for a in spans)
+
+
+def test_provider_only_omits_the_clarification_length_limit():
+    from echoagent import catalog
+
+    expected = catalog.definitions(catalog.TOOLS, catalog.SKILLS)
+    clarify = next(t["function"] for t in expected if t["function"]["name"] == "ask_clarification")
+    assert clarify["parameters"]["properties"]["question"].pop("maxLength") == 2000
+    assert catalog.provider_definitions(catalog.TOOLS, catalog.SKILLS) == expected
+
+
+def test_clarification_limit_still_counts_utf16_units():
+    from test_guided_v8 import call
+
+    from echoagent import catalog
+
+    question = "问" * 1998 + "🌙"
+    accepted = call("ask_clarification", {"question": question})
+    assert catalog.validate([accepted], set())[0][2]["question"] == question
+    with pytest.raises(catalog.Rejected):
+        catalog.validate([call("ask_clarification", {"question": question + "？"})], set())
 
 
 def test_bound_steps_are_self_contained_and_still_require_all_three_receipts():

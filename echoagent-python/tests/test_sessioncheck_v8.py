@@ -73,3 +73,27 @@ def test_redis_requires_matching_live_session(fixture, monkeypatch, value, ttl):
 def test_commands_do_not_outlive_redis_child(fixture):
     with pytest.raises(RuntimeError, match="not running"):
         fixture.expire_session(43)
+
+
+@pytest.mark.parametrize(
+    ("listener", "matches"),
+    [
+        (b"TCP 127.0.0.1:24680 0.0.0.0:0 LISTENING 123", True),
+        (b"TCP 127.0.0.1:24680 0.0.0.0:0 LISTENING 9123", False),
+        (b"TCP 0.0.0.0:24680 0.0.0.0:0 LISTENING 123", False),
+        (b"TCP 127.0.0.1:24681 0.0.0.0:0 LISTENING 123", False),
+        (b"TCP 127.0.0.1:24680 127.0.0.1:46000 ESTABLISHED 123", False),
+    ],
+)
+def test_windows_redis_verifies_listener_not_the_virtual_posix_pid(
+    module, monkeypatch, tmp_path, listener, matches
+):
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+
+    def netstat(args, **kwargs):
+        assert args[0] == tmp_path / "System32" / "netstat.exe"
+        assert args[1:] == ["-ano", "-p", "tcp"]
+        return b"Active Connections\r\n\r\n" + listener + b"\r\n"
+
+    monkeypatch.setattr(module.subprocess, "check_output", netstat)
+    assert module._windows_listener("24680", 123) is matches

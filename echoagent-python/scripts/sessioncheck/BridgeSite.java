@@ -4,14 +4,23 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.orangecode.tianmu.agentbridge.*;
 import com.orangecode.tianmu.application.PasswordHashes;
 import com.orangecode.tianmu.application.SessionAuthentication;
+import com.orangecode.tianmu.application.CurrentUser;
+import com.orangecode.tianmu.application.DailyOnlineReward;
 import com.orangecode.tianmu.config.JsonConfig;
+import com.orangecode.tianmu.controller.CategoryController;
+import com.orangecode.tianmu.controller.OnlineRewardController;
 import com.orangecode.tianmu.controller.UserController;
+import com.orangecode.tianmu.controller.VideoController;
 import com.orangecode.tianmu.interceptor.JWTInterceptor;
+import com.orangecode.tianmu.mapper.CategoryMapper;
 import com.orangecode.tianmu.mapper.UserMapper;
 import com.orangecode.tianmu.mapper.UserStatsMapper;
+import com.orangecode.tianmu.mapper.VideoMapper;
 import com.orangecode.tianmu.service.FollowService;
+import com.orangecode.tianmu.service.impl.CategoryServiceImpl;
 import com.orangecode.tianmu.service.impl.UserServiceImpl;
 import com.orangecode.tianmu.service.impl.UserStatsServiceImpl;
+import com.orangecode.tianmu.service.impl.VideoServiceImpl;
 import com.zaxxer.hikari.HikariDataSource;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -26,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
 import org.springframework.context.annotation.*;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -34,16 +44,22 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.http.converter.json.*;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.*;
 import static org.mockito.Mockito.*;
 
-/** Only the login and read-side Spring MVC endpoints are served on loopback. */
+/** Login and read-side endpoints, with optional homepage and online reward, only on loopback. */
 @Configuration
 @EnableWebMvc
 public class BridgeSite implements WebMvcConfigurer {
+    static final boolean BROWSER = "1".equals(System.getenv("SITE_BROWSER"));
+
     @Bean(destroyMethod = "close")
     BusinessReadDatabase reader() throws Exception {
         var config = new HikariDataSource();
@@ -62,7 +78,9 @@ public class BridgeSite implements WebMvcConfigurer {
     @Bean SqlSessionTemplate sessions(BusinessReadDatabase reader) throws Exception {
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(reader.source());
+        if (BROWSER) factory.setMapperLocations(new ClassPathResource("mapper/VideoMapper.xml"));
         var session = factory.getObject();
+        if (BROWSER) session.getConfiguration().addMapper(CategoryMapper.class);
         session.getConfiguration().addMapper(UserMapper.class);
         session.getConfiguration().addMapper(UserStatsMapper.class);
         return new SqlSessionTemplate(session);
@@ -83,6 +101,7 @@ public class BridgeSite implements WebMvcConfigurer {
         registry.addInterceptor(new HandlerInterceptor() {
             public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) {
                 String path = req.getRequestURI();
+                if (BROWSER && Set.of("/api/video/list", "/api/category", "/api/user/online").contains(path)) return true;
                 if (path.startsWith("/api/internal/agent/") ||
                         path.equals("/api/user/loginPassword") || path.equals("/api/user/logout")) return true;
                 res.setStatus(404);
@@ -127,6 +146,8 @@ public class BridgeSite implements WebMvcConfigurer {
         context.register(BridgeSite.class, System.getenv("SITE_REDIS_PORT") == null
                 ? MemorySessions.class : RedisSessions.class);
         if (System.getenv("SITE_MEDIA_PORT") != null) context.register(MediaBridge.class);
+        if (BROWSER) context.register(Homepage.class, OnlineRewardController.class, CurrentUser.class,
+                BrowserTransactions.class);
         var server = factory.getWebServer(sc -> {
             var servlet = sc.addServlet("site", new DispatcherServlet(context));
             servlet.setAsyncSupported(true);
@@ -144,6 +165,42 @@ public class BridgeSite implements WebMvcConfigurer {
             server.stop();
             context.close();
         }
+    }
+}
+
+/** Load just the production list methods, without registering upload or mutation endpoints. */
+@RestController
+class Homepage {
+    private final VideoController videos = new VideoController();
+    private final CategoryController categories = new CategoryController();
+
+    Homepage(SqlSessionTemplate sql) {
+        var service = new VideoServiceImpl();
+        ReflectionTestUtils.setField(service, "videoMapper", sql.getMapper(VideoMapper.class));
+        ReflectionTestUtils.setField(videos, "videoService", service);
+        var category = new CategoryServiceImpl();
+        ReflectionTestUtils.setField(category, "baseMapper", sql.getMapper(CategoryMapper.class));
+        ReflectionTestUtils.setField(categories, "categoryService", category);
+    }
+
+    @GetMapping("/category")
+    public Object category() { return categories.category(); }
+
+    @GetMapping("/video/list")
+    public Object list(@RequestParam Integer current, @RequestParam Integer pageSize) {
+        return videos.videoList(current, pageSize);
+    }
+}
+
+/** The Vue heartbeat grants one coin to each synthetic user in the private database. */
+@Configuration(proxyBeanMethods = false)
+@EnableTransactionManagement
+class BrowserTransactions {
+    @Bean DataSourceTransactionManager transactionManager(HikariDataSource primary) {
+        return new DataSourceTransactionManager(primary);
+    }
+    @Bean DailyOnlineReward rewards(HikariDataSource primary) {
+        return new DailyOnlineReward(new JdbcTemplate(primary));
     }
 }
 

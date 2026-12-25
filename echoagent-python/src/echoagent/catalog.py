@@ -131,6 +131,32 @@ def definitions(names, skills, *, video_scope=None, items=None):
     return result
 
 
+def provider_definitions(names, skills, *, active=None, **options):
+    """Narrow fresh provider schemas without changing host admission or the pinned inventory."""
+    tools = []
+    for entry in definitions(names, skills, **options):
+        function = entry["function"]
+        if function["name"] == "read_skill" and active is not None:
+            # An ordinary plan grants one skill. Guided steps bind their own exact arguments.
+            (skill,) = skills
+            schema = function["parameters"]
+            if skill not in active:
+                function["description"] = "仅用名称启用本轮技能。"
+                bind(schema, {"name": skill})
+            elif resources := REFERENCES.get(skill):
+                function["description"] = "分页读取已启用技能的参考资料。"
+                bind(schema, {"name": skill}, ("resource", "offset", "limit"))
+                schema["properties"]["resource"]["enum"] = sorted(resources)
+                schema["required"].append("resource")
+            else:
+                continue  # A second activation without a reference cannot make progress.
+        elif function["name"] == "ask_clarification":
+            # Avoid llama.cpp grammar expansion. validate() still enforces 2,000 UTF-16 units.
+            function["parameters"]["properties"]["question"].pop("maxLength", None)
+        tools.append(entry)
+    return tools
+
+
 def check_skill(args, active, skills):
     name = args["name"]
     if name not in skills:

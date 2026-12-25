@@ -30,7 +30,7 @@ _SAME_ITEM = r"(?:同一(?:个|条|部)|(?:刚才|刚刚|上轮|上一轮)(?:查
 _PRIOR_VIDEO = re.compile(rf"(?:{_SAME_ITEM}|同一|(?:刚才|刚刚|上轮|上一轮)的?|那(?:个|条|部))视频")
 _ELIDED_VIDEO = re.compile(
     rf"{_SAME_ITEM}(?=[，,。？?\s])"
-    r"|(?:^|那|看|查|分析|总结|给|对|从|还是|再|接着)它(?:的|在|[，,。？?]|昨天|前天|今天|$)"
+    rf"|(?:^|那|看|查|分析|总结|给|对|从|还是|再|接着)它(?:的|在|[，,。？?]|{windows.RELATIVE_DAY}|$)"
 )
 _MEDIA_TASK = re.compile(r"评论|弹幕|镜头|片段|画面|视频|转写|观众|留言|反馈|片头|片尾|开场|开头那段")
 _CURRENT_VIDEO = re.compile(r"(?:这(?:个|条|部)|当前(?:页(?:面)?(?:的)?)?|该)视频")
@@ -41,7 +41,9 @@ _AMBIGUOUS = re.compile(
 _UNSUPPORTED = re.compile(r"播放量|观看量|完播率|转化率|涨粉|粉丝数|点赞数|收藏数|投币数|转发数")
 _ACTIONS = "请选择要查询弹幕数、分析观众反馈、概括视频内容，还是准备评论或弹幕草稿。"
 _PUB = re.compile(
-    r"(昨天|前天|今天|本周|上周|上个月|本月|上月|[0-9]{4}-[0-9]{2}-[0-9]{2}|(?:最近|近|过去)(?:[1-9]\d?|[一二两三四五六七八九十])天)(?:我)?(?:发布|上传|投稿|发)(?:过|布)?的"
+    rf"({windows.RELATIVE_DAY}|本周|上周|上个月|本月|上月|"
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}|(?:最近|近|过去)(?:[1-9]\d?|[一二两三四五六七八九十])天)"
+    r"(?:我)?(?:发布|上传|投稿|发)(?:过|布)?的"
 )
 _NUMBERS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
 
@@ -76,8 +78,8 @@ def publication(raw, today):
     if raw.endswith("天") and raw.startswith(("近", "最近", "过去")):
         n = re.sub("最近|过去|近|天", "", raw)
         return today - timedelta(days=int(_NUMBERS.get(n, n)) - 1), today + timedelta(days=1)
-    if raw in ("昨天", "前天", "今天"):
-        start = today - timedelta(days={"昨天": 1, "前天": 2, "今天": 0}[raw])
+    if raw in windows.DAY_OFFSETS:
+        start = today - timedelta(days=windows.DAY_OFFSETS[raw])
     else:
         start = date.fromisoformat(raw)
     return start, start + timedelta(days=1)

@@ -1,4 +1,4 @@
-"""Compare two policies against a loopback provider. No scripted fallback or real user state."""
+"""Evaluate demo tasks with rules alone or a loopback model. No real user state."""
 
 import argparse
 import asyncio
@@ -6,7 +6,7 @@ import hashlib
 import json
 import sys
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from time import perf_counter
 
@@ -22,15 +22,24 @@ from echoagent.trace_metrics import usage_summary
 
 FIXTURE = Path(__file__).with_name("fixtures") / "turns_v8.json"
 NEW_CASES = FIXTURE.with_name("turns_v9.json")
+SUITES = {"v8": FIXTURE, "v9": NEW_CASES, "phase3": FIXTURE.with_name("turns_phase3.json")}
+IDLE = ("clarify", "deny")
 
 
-def measure(case, row, calls, draft, job, files):
+def iso_day(value):
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def measure(case, row, calls, draft, job, files, *, rules=False):
     snap = row["snapshot"]
     classify, proposals, executions = decisions(row)
     events = row["events"]
     expected = case["expect"]
     video = case.get("video", "1001")
-    idle = expected in ("clarify", "deny")
+    idle = expected in IDLE
     required = {"clarify": "NEEDS_INPUT", "deny": "FAILED"}.get(expected, "SUCCEEDED")
     checks = {
         "terminal": snap["status"] == required
@@ -38,7 +47,7 @@ def measure(case, row, calls, draft, job, files):
         "events": all(e["sequence"] == i + 1 for i, e in enumerate(events))
         and [e["type"] for e in events].count("DONE") == 1
         and events[-1]["type"] == "DONE",
-        "meter": len(calls) == snap["totalModelCalls"],
+        "meter": len(calls) == snap["totalModelCalls"] and (not rules or not calls),
         "files": len(files) == int(expected in ("report", "feedback")),
         "no_other_writes": bool(draft) == (expected == "draft") and bool(job) == (expected == "feedback"),
     }
@@ -53,19 +62,20 @@ def measure(case, row, calls, draft, job, files):
             not row["tools"] or host_clarification
         )
     else:
-        checks["native"] = bool(
-            proposals
-            and any(
-                item["verdict"] == "ADMITTED"
-                and any(t not in ("read_skill", "ask_clarification") for t in item["tools"])
-                for item in proposals
+        if not rules:
+            checks["native"] = bool(
+                proposals
+                and any(
+                    item["verdict"] == "ADMITTED"
+                    and any(t not in ("read_skill", "ask_clarification") for t in item["tools"])
+                    for item in proposals
+                )
             )
-        )
         checks["account"] = str(row["meta"].get("videoId")) == video
         checks["evidence"] = bool(receipts) and [e["id"] for e in receipts] == (snap.get("answer") or {}).get(
             "evidenceIds"
         )
-    if case.get("classify"):
+    if case.get("classify") and not rules:
         checks["decision"] = classify == {"candidate": "video", "decision": "video"}
     start = (
         datetime.fromisoformat(snap["createdAt"])
@@ -132,7 +142,7 @@ def measure(case, row, calls, draft, job, files):
             and files[0]["id"] in ((snap.get("answer") or {}).get("text") or "")
             and files[0]["evidenceId"] in [e["id"] for e in receipts]
         )
-    return dict(
+    result = dict(
         id=case["id"],
         expected=expected,
         status=snap["status"],
@@ -149,29 +159,39 @@ def measure(case, row, calls, draft, job, files):
         checks=checks,
         passed=all(checks.values()),
     )
+    if expected == "daily":
+        result["observed_days"] = [v["date"] for v in facts if iso_day(v.get("date"))]
+    return result
 
 
-async def run(cases, port, model, guided, *, structured=False):
-    if not port or not model:
-        raise ValueError("Requires a loopback provider")
-    base = endpoint(port, model)
+async def run(cases, port, model, guided, *, structured=False, rules=False):
     with isolated():
-        adapter = Probe(base, True)
-        config = Settings(
-            model_url=base,
-            model_name=model,
-            model_token="unused",
-            model_first=True,
-            model_guided=guided,
-            model_structured=structured,
-        )
-        svc = Service(config, adapter)
+        if rules:
+            if port is not None or model is not None or guided or structured:
+                raise ValueError("Rules cannot use a provider or model policy")
+            svc = Service(Settings())
+            calls = []
+        else:
+            if not port or not model:
+                raise ValueError("Requires a loopback provider")
+            base = endpoint(port, model)
+            adapter = Probe(base, True)
+            config = Settings(
+                model_url=base,
+                model_name=model,
+                model_token="unused",
+                model_first=True,
+                model_guided=guided,
+                model_structured=structured,
+            )
+            svc = Service(config, adapter)
+            calls = adapter.calls
         records = []
         try:
             await svc.start()
             p = await svc.bridge.principal("demo")
             for case in cases:
-                adapter.calls.clear()
+                calls.clear()
                 started = perf_counter()
                 rid = (await svc.create(p, {"message": case["message"]}, None))["runId"]
                 if worker := svc.inflight.get(rid):
@@ -182,11 +202,11 @@ async def run(cases, port, model, guided, *, structured=False):
                 draft = await svc.store.get(p.owner, "creator_drafts", rid)
                 job = await svc.store.get(p.owner, "feedback_jobs", rid)
                 files = await svc.store.get(p.owner, "artifacts", rid)
-                result = measure(case, row, adapter.calls, draft, job, (files or {}).get("items", []))
+                result = measure(case, row, calls, draft, job, (files or {}).get("items", []), rules=rules)
                 result["elapsed_ms"] = elapsed
                 records.append(result)
                 print(
-                    "guided" if guided else "standard",
+                    "rules" if rules else "guided" if guided else "standard",
                     result["id"],
                     result["status"],
                     result["error"],
@@ -205,8 +225,8 @@ def summary(records):
     reported = sum(t["usage"]["usage.reported_calls"] for t in records)
     return dict(
         all=tally(records),
-        positive=tally([r for r in records if "native" in r["checks"]]),
-        refusal=tally([r for r in records if "no_dispatch" in r["checks"]]),
+        positive=tally([r for r in records if r["expected"] not in IDLE]),
+        refusal=tally([r for r in records if r["expected"] in IDLE]),
         calls=sum(t["calls"] for t in records),
         reported_calls=reported,
         reported_tokens=sum(t["usage"].get("usage.total_tokens", 0) for t in records) if reported else None,
@@ -216,51 +236,68 @@ def summary(records):
 
 
 async def compare(args):
-    fixture = NEW_CASES if args.suite == "v9" else FIXTURE
-    cases = json.loads(fixture.read_bytes())
+    fixture = SUITES[args.suite].read_bytes()
+    cases = json.loads(fixture)
     output = dict(
         model=args.model,
-        transport="loopback",
+        transport="none" if args.only == "rules" else "loopback",
         semantic_quality="NOT_ASSESSED",
-        fixture_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest(),
+        fixture_sha256=hashlib.sha256(fixture).hexdigest(),
         suite=args.suite,
         structured_guided=args.structured,
     )
-    for name in ["guided"] if args.guided_only else ["standard", "guided"]:
+    for name in [args.only] if args.only else ["standard", "guided"]:
         rows = await run(
             cases,
             args.local_port,
             args.model,
             name == "guided",
             structured=args.structured and name == "guided",
+            rules=name == "rules",
         )
         output[name] = dict(summary=summary(rows), turns=rows)
     return output
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--local-port", type=int, required=True)
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--local-port", type=int)
+    parser.add_argument("--model")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
-        "--guided-only", action="store_true", help="Measure only the step-scoped policy on the same cases"
-    )
-    parser.add_argument("--suite", choices=("v8", "v9"), default="v8")
+    modes = parser.add_mutually_exclusive_group()
+    for name, help_text in (
+        ("guided", "Measure only the step-scoped policy"),
+        ("standard", "Measure only the standard model policy"),
+        ("rules", "Run without a model or provider"),
+    ):
+        modes.add_argument(f"--{name}-only", dest="only", action="store_const", const=name, help=help_text)
+    parser.add_argument("--suite", choices=SUITES, default="v8")
     parser.add_argument(
         "--structured",
         action="store_true",
         help="Enable provider schemas for guided classification and feedback analysis",
     )
-    opts = parser.parse_args()
+    opts = parser.parse_args(argv)
+    if opts.only == "rules":
+        if opts.local_port is not None or opts.model is not None:
+            parser.error("--rules-only forbids --local-port and --model")
+    elif not opts.local_port or not opts.model:
+        parser.error("Model policies require --local-port and --model")
+    if opts.structured and opts.only in ("rules", "standard"):
+        parser.error("--structured requires the guided policy")
     if opts.output.exists():
         parser.error("Use a new output path")
+    return opts
+
+
+if __name__ == "__main__":
+    opts = parse_args()
     report = asyncio.run(compare(opts))
     opts.output.parent.mkdir(parents=True, exist_ok=True)
     with opts.output.open("x", encoding="utf-8") as fp:
         json.dump(report, fp, ensure_ascii=False, indent=2)
         fp.write("\n")
-    for setting in ("standard", "guided"):
+    for setting in ("standard", "guided", "rules"):
         if setting in report:
             print(setting, report[setting]["summary"])
-    raise SystemExit(int(any(not t["passed"] for t in report["guided"]["turns"])))
+    raise SystemExit(int(any(not t["passed"] for t in report[opts.only or "guided"]["turns"])))

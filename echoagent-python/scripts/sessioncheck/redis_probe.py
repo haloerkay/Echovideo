@@ -7,6 +7,19 @@ import time
 from pathlib import Path
 
 HOST = "127.0.0.1"
+FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _windows_listener(port, pid):
+    """MSYS and Cygwin report a POSIX PID. Verify the actual Windows socket owner."""
+    netstat = Path(os.environ["SystemRoot"]) / "System32" / "netstat.exe"
+    sockets = subprocess.check_output([netstat, "-ano", "-p", "tcp"], timeout=5, creationflags=FLAGS)
+    address = f"{HOST}:{port}".encode()
+    return any(
+        len(cols) == 5 and cols[:3] == [b"TCP", address, b"0.0.0.0:0"] and cols[-1] == str(pid).encode()
+        for line in sockets.splitlines()
+        if (cols := line.split())
+    )
 
 
 class SessionRedis:
@@ -51,12 +64,13 @@ class SessionRedis:
         log = self.root / "redis.log"
         with log.open("wb") as output:
             self.process = subprocess.Popen(
-                [self.server, self.config],
+                [self.server, self.config.name],
                 cwd=self.root,
                 env=self.env,
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=subprocess.STDOUT,
+                creationflags=FLAGS,
             )
         try:
             deadline = time.monotonic() + 15
@@ -67,11 +81,17 @@ class SessionRedis:
             info = dict(
                 line.split(":", 1) for line in self.command("INFO", "server").splitlines() if ":" in line
             )
+            directory = self.root.resolve()
+            expected = str(directory)
+            owns_socket = info.get("process_id") == str(self.process.pid)
+            if os.name == "nt" and info.get("os", "").startswith(("MSYS_NT", "CYGWIN_NT")):
+                expected = f"/cygdrive/{directory.drive[0].lower()}{directory.as_posix()[2:]}"
+                owns_socket = _windows_listener(self.port, self.process.pid)
             if (
-                info.get("process_id") != str(self.process.pid)
+                not owns_socket
                 or info.get("tcp_port") != self.port
                 or self.command("CONFIG", "GET", "bind").splitlines() != ["bind", HOST]
-                or self.command("CONFIG", "GET", "dir").splitlines() != ["dir", str(self.root.resolve())]
+                or self.command("CONFIG", "GET", "dir").splitlines() != ["dir", expected]
                 or self.command("DBSIZE") != "0"
             ):
                 raise RuntimeError("Unexpected Redis instance")
@@ -101,6 +121,7 @@ class SessionRedis:
             cwd=self.root,
             capture_output=True,
             timeout=5,
+            creationflags=FLAGS,
         )
         if result.returncode:
             raise RuntimeError("Redis fixture command failed")

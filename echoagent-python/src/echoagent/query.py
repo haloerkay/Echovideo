@@ -12,7 +12,10 @@ from .targets import _VIDEO as _VIDEO
 from .targets import explicit_ids as explicit_ids
 from .targets import unresolved_id as unresolved_id
 
-_DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
+_DATE = re.compile(windows.RELATIVE_DAY + r"|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
+_DAY_LIST = re.compile(rf"(?:{_DATE.pattern})\s*(?:、|，|,|和|与|及)\s*(?:{_DATE.pattern})")
+_ORDER = re.compile(r"依次|按(?:照)?\s*(?:这个|该|此|上述|原|所列的?)?\s*(?:顺序|次序)")
+_NO_ORDER = re.compile(r"(?:不(?:要|用|必|需要|能|是)?|别|无需|禁止)(?:再)?\s*$")
 _CHANGE = re.compile(
     r"(?:那\s*)?(?:改查|改为|改成|改到|换成|再查(?:一下)?|同一(?:个|条)?视频|那个视频|刚才的视频|它)?"
     r"\s*(?:" + _DATE.pattern + "|" + windows.SHORT_DAY + r")\s*(?:的?呢|怎么样)?[。？?]?"
@@ -111,8 +114,9 @@ def matches(message: str) -> bool:
 
 def _day(raw: str, today: date) -> date | None:
     try:
-        if raw in ("昨天", "前天"):
-            return today - timedelta(days=1 if raw == "昨天" else 2)
+        if raw in windows.DAY_OFFSETS:
+            offset = windows.DAY_OFFSETS[raw]
+            return today - timedelta(days=offset) if offset else None
         parsed = date.fromisoformat(raw)
         if today - timedelta(days=30) <= parsed < today:
             return parsed
@@ -371,14 +375,27 @@ def listing(rows, more):
     return Outcome(text, tools=["search_my_videos"], meta={"candidateIds": ids, "historyAccess": access})
 
 
-def comparison(results, vid):
+def ordered_days(task: Task) -> bool:
+    """An explicit enumeration, not an interval or an unqualified pair of dates."""
+    from .feedback.scope import unquoted
+
+    text = unquoted(task.message)
+    order = _ORDER.search(text)
+    if not order or _NO_ORDER.search(text[: order.start()]):
+        return False
+    return bool(_DAY_LIST.search(windows.normalize(text, task.today)))
+
+
+def comparison(results, vid, *, ordered=False):
     facts = [out.evidence[0] for out in results]
     first, last = sorted((item["data"] for item in facts), key=lambda d: d["date"])
     delta = last["value"] - first["value"]
     change = "持平" if not delta else ("增加" if delta > 0 else "减少") + f"{abs(delta)} 条"
+    # Only presentation follows the list. The delta and history are chronological.
+    left, right = (facts[0]["data"], facts[1]["data"]) if ordered else (first, last)
     return Outcome(
-        f"视频 {vid} 在 {first['date']} 留存弹幕 {first['value']} 条，"
-        f"{last['date']} 为 {last['value']} 条，后一天较前一天{change}（上海时间）。"
+        f"视频 {vid} 在 {left['date']} 留存弹幕 {left['value']} 条，"
+        f"{right['date']} 为 {right['value']} 条，后一天较前一天{change}（上海时间）。"
         + ("（演示模拟数据）" if first["demo"] else ""),
         evidence=facts,
         tools=["query_video_metrics"] * 2,
@@ -398,6 +415,7 @@ class MetricScope:
     dates: tuple[str, ...] = ()
     window: tuple[datetime, datetime] | None = None
     comparison: bool = False
+    ordered: bool = False
     recall: bool = False
     default: bool = False
     search: str | None = None
@@ -440,7 +458,10 @@ def metric_scope(task: Task, *, demo: bool) -> MetricScope:
         and task.previous.get("metricPending")
     )
     pending = task.previous if reply else {}
-    compare = bool(re.search(r"对比|比较|分别|这两天|这2天", message) or pending.get("pendingCompare"))
+    ordered = ordered_days(task) or pending.get("pendingDayOrder") is True
+    compare = bool(
+        ordered or re.search(r"对比|比较|分别|这两天|这2天", message) or pending.get("pendingCompare")
+    )
     page = task.context.get("videoId")
     bound = pending.get("videoId")
     supplied = frozenset({message}) if reply and valid_id(message) else frozenset()
@@ -510,7 +531,7 @@ def metric_scope(task: Task, *, demo: bool) -> MetricScope:
 
     if not ("弹幕" in message or prior or reply or date_followup):
         return MetricScope(vid, problem="请说明要查哪个视频的弹幕数和日期。")
-    scope = MetricScope(vid, comparison=compare, recall=recall, search=search)
+    scope = MetricScope(vid, comparison=compare, ordered=ordered, recall=recall, search=search)
     return _bind_time(task, scope, _VIDEO.sub("", message), dates, pending)
 
 
@@ -551,6 +572,7 @@ def _pending(scope: MetricScope, hint: str) -> Outcome:
         metricPending=not scope.listing,
         videoId=scope.video_id,
         pendingCompare=scope.comparison,
+        pendingDayOrder=scope.ordered or None,
         pendingDate=scope.dates[0] if len(scope.dates) == 1 else None,
         pendingDates=list(scope.dates) or None,
         pendingRange=[v.isoformat() for v in scope.window] if scope.window and not scope.default else None,
@@ -602,10 +624,10 @@ async def _execute_metric(bridge: Business, task: Task, scope: MetricScope) -> O
         return await _overview(bridge, task, vid, scope.window, default=scope.default)
     if scope.comparison:
         results = []
-        for selected in sorted(scope.dates):
+        for selected in scope.dates if scope.ordered else sorted(scope.dates):
             await access.require(bridge, p)
             results.append(await _daily(bridge, task, vid, selected, None))
-        return comparison(results, vid)
+        return comparison(results, vid, ordered=scope.ordered)
     if scope.recall:
         history = _previous_metrics(task, bridge.base_url is None)
         if len(history) != 1:

@@ -1,0 +1,14 @@
+[
+  {"id":"opening","message":"视频1002一开场发生了啥？","expect":"clip","classify":true,"video":"1002"},
+  {"id":"only-number","message":"别写评论。我就想知道视频1001前天的弹幕条数。","expect":"daily","days":[2]},
+  {"id":"day-order","message":"把视频1002前天、昨天两天的弹幕数按这个顺序列给我。","expect":"daily","days":[2,1],"video":"1002"},
+  {"id":"clock-clip","message":"视频1001的00:03到00:08，镜头里拍到了什么？","expect":"clip","ms":[3000,8000]},
+  {"id":"bounded-report","message":"视频1001只取第5秒至第11秒，帮我出份视频内容报告。","expect":"report","ms":[5000,11000]},
+  {"id":"review-copy","message":"先给我拟两条视频1002的评论草稿，我自己挑，先别发。","expect":"draft","count":2,"video":"1002"},
+  {"id":"one-reaction","message":"请为视频1002的第4秒至第8秒拟一条弹幕草稿，不要发出去。","expect":"draft","kind":"DANMAKU","ms":[4000,8000],"video":"1002"},
+  {"id":"just-danmaku","message":"帮我整理视频1001昨天的观众反馈报告，排除评论，只看弹幕。","expect":"feedback","sources":["DANMAKU"]},
+  {"id":"reverse-window","message":"视频1002从第15秒到第3秒的画面讲了什么？","expect":"clarify"},
+  {"id":"two-targets","message":"帮我分析视频1001和视频1002各自的镜头。","expect":"clarify"},
+  {"id":"no-owner-access","message":"统计视频2001前天的弹幕数量。","expect":"deny"},
+  {"id":"invalid-draft","message":"视频1001，给我列12条评论草稿供挑选。","expect":"clarify"}
+]

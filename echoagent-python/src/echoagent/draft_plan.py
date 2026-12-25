@@ -20,8 +20,14 @@ _OUTPUT = re.compile(
     rf"(?:生成|写|拟|起草|发送|准备|发布|发[一两几0-9]+条)[^，,。；;！？!?]{{0,24}}?(?P<action>{_LIST})|"
     rf"(?P<smart>智能(?:评论|弹幕))"
 )
-_COUNT = re.compile(rf"({_AMOUNT})\s*条\s*$")
-_AFTER = re.compile(rf"\s*(?:草稿\s*)?(?:[，,]\s*)?({_AMOUNT})\s*条")
+# A count can modify the output across a video label ("两条视频1002的评论").
+# Never skip arbitrary text here: it can name a counted feedback source.
+_VIDEO = r"视频\s*(?:(?:ID|编号|序号|号)\s*)?(?:[:：=#为]\s*)?[0-9]+\s*(?:的\s*)?"
+# Capture alternatives as a single invalid amount, never just the first or last number.
+_EITHER = r"(?:(?:条\s*)?(?:或者?|还是)|条\s*[、~～至到-])"
+_REQUESTED = rf"({_AMOUNT}(?:\s*{_EITHER}\s*{_AMOUNT})?)\s*条"
+_COUNT = re.compile(rf"{_REQUESTED}\s*(?:{_VIDEO})?$", re.IGNORECASE)
+_AFTER = re.compile(rf"\s*(?:草稿\s*)?(?:[，,]\s*)?{_REQUESTED}")
 _NUMBERS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
 _FEEDBACK = re.compile(r"反馈|吐槽|意见|观众(?:问题|提问)")
 _NO_FEEDBACK = re.compile(
@@ -85,9 +91,13 @@ def parse(message: str) -> Draft:
     for match in _OUTPUT.finditer(text):
         start, end = match.span(match.lastgroup)
         kinds.update(re.findall("评论|弹幕", text[start:end]))
-        for count in (_COUNT.search(text[:start]), _AFTER.match(text, end)):
-            if count:
-                counts.add(_quantity(count[1]))
+        # A count on either side of the video label must agree with any suffix.
+        left = start
+        while count := _COUNT.search(text, 0, left):
+            counts.add(_quantity(count[1]))
+            left = count.start()
+        if count := _AFTER.match(text, end):
+            counts.add(_quantity(count[1]))
         pieces.append(text[previous:start])
         previous = end
     pieces.append(text[previous:])

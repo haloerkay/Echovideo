@@ -37,7 +37,7 @@ POINTS = [500, 1500, 2500, 3500]
 RED, BLUE = "红色", "蓝色"
 
 
-def clip(ffmpeg, work, first, last):
+def clip(ffmpeg, work, first, last, duration=4):
     path = work / (first + ".mp4")
     subprocess.run(
         [
@@ -48,7 +48,7 @@ def clip(ffmpeg, work, first, last):
             "-f",
             "lavfi",
             "-i",
-            f"color=c={first}:d=4:s=320x180:r=20,drawbox=color={last}:t=fill:enable='gte(t,2)'",
+            f"color=c={first}:d={duration}:s=320x180:r=20,drawbox=color={last}:t=fill:enable='gte(t,{duration // 2})'",
             "-an",
             "-c:v",
             "mpeg4",
@@ -59,6 +59,7 @@ def clip(ffmpeg, work, first, last):
             path,
         ],
         cwd=work,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         check=True,
         timeout=20,
     )
@@ -92,13 +93,13 @@ def wait_for_storage(proc, data, client):
     raise RuntimeError("Private MinIO failed to initialize")
 
 
-def clips(work, ffmpeg):
+def clips(work, ffmpeg, duration=4):
     bin_dir = work / "tools"
     bin_dir.mkdir()
     binary = bin_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     shutil.copy2(ffmpeg.resolve(strict=True), binary)
-    original = clip(binary, work, "red", "blue")
-    replacement = clip(binary, work, "blue", "red")
+    original = clip(binary, work, "red", "blue", duration)
+    replacement = clip(binary, work, "blue", "red", duration)
     return original, replacement
 
 
@@ -115,8 +116,8 @@ def site_env(work, user, password, port, bucket):
 
 
 @contextmanager
-def media(work, server, ffmpeg, port):
-    original, replacement = clips(work, ffmpeg)
+def media(work, server, ffmpeg, port, *, duration=4):
+    original, replacement = clips(work, ffmpeg, duration)
     store = work / "minio"
     store.mkdir()
     endpoint = f"{HOST}:{port}"
@@ -136,6 +137,7 @@ def media(work, server, ffmpeg, port):
             [server.resolve(strict=True), "server", "--quiet", "--address", endpoint, store],
             env=env,
             cwd=work,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=subprocess.DEVNULL,
             stdout=output,
             stderr=subprocess.STDOUT,
