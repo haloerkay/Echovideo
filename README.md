@@ -110,6 +110,9 @@ flowchart TB
 | --- | --- |
 | 浏览网站实现 | [Vue 前端](EchoVideo/front/) · [Java 业务后端](EchoVideo/src/) · [部署配置](EchoVideo/deploy/) · [演示素材](EchoVideo/materials/) |
 | 了解助手编排 | [Python 服务与开关](echoagent-python/) · [任务约束、工具与恢复](docs/PHASE2.md) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
+| 规划与护栏 · 第 1–2 轮 | [100 题盲测基线](docs/BLIND-EVAL-V1.md) · [双端差异裁决](docs/PARITY-DECISIONS.md) · [规划设计](docs/PHASE4-DESIGN.md) · [只读影子对照](docs/PHASE4-SHADOW.md) |
+| 自主执行 · 第 3–4 轮 | [自主查数与换片](docs/PHASE4-AUTONOMOUS-R3.md) · [视频、反馈报告、草稿与同站对照](docs/PHASE4-AUTONOMOUS-R4.md) |
+| 记忆与运行时 · 第 5–6 轮 | [长对话、记忆与媒体](docs/PHASE5-MEMORY-MEDIA.md) · [SSE、数据库迁移、回退与后台任务](docs/PHASE6-STORAGE-RUNTIME.md) |
 | 复现第九轮 | [模型与工具实测](docs/ROUND9.md) · [多轮对话](docs/ROUND9-DIALOGUE.md) · [偏好召回](docs/ROUND9-RECALL.md) · [媒体授权与联调](docs/ROUND9-BUSINESS.md) |
 | 复现第八轮 | [分步工具与实际模型](docs/ROUND8.md) · [日期、来源与业务数据](docs/ROUND8-PARITY.md) · [偏好盲测](docs/ROUND8-RECALL.md) · [Redis 会话与撤权](docs/ROUND8-BUSINESS.md) |
 | 复现第七轮补强 | [任务、记忆、历史授权与恢复](docs/ROUND7-INTEGRATION.md) · [双端会话与持久化复验](docs/DIALOGUE_EVAL.md) |
@@ -119,7 +122,9 @@ flowchart TB
 | 验证中断后行为 | [进程强制退出实验](docs/CRASHCHECK.md) · [草稿确认与重试](docs/PUBLISH.md) |
 | 复核行为与差异 | [第七轮任务规划、长对话与个人记忆](docs/ROUND7.md) · [多轮对照](docs/ROUND7.md#多轮对照) · [离线评测](docs/EVALUATION.md) · [第六轮验收](docs/ROUND6.md) · [功能差距](docs/PARITY.md) · [灰度与回退](docs/ROLLOUT.md) |
 
-Python 版对齐了 49 条公开路由的方法与路径。第三阶段第四批在隔离网站完成 17 项浏览器检查，已知规则题正例通过 23/26。本机小模型在 8 道新题上，普通工具严格通过 0 题、结构化分步通过 1 题。当前保留默认规则路径。参见[还原度与验收依据](HANDOFF.md#还原度与验收依据)、[业务数据对照](docs/PHASE3-AGENTS.md)和[模型失败分析](docs/PHASE3-PLANNING.md)。
+**2026-12-26 验收**　Python 测试 2,418/2,418，前端助手测试 206/206。49 条公开路由的方法与路径一致，22 个业务桥、21 个工具和 8 项技能的冻结清单通过。
+
+默认沿用规则路径，真实发布关闭。实验模式 `autonomous` 支持九类单目标任务。在 100 题回归集上，确定性模型桩严格交付 53/70 个正例，其中开放范围内为 53/58。五组保护题均为 20/20。真实强模型仍需独立新题验收。参见[验收依据](HANDOFF.md#还原度与验收依据)、[开关与依赖](HANDOFF.md#配置与回退)和[复跑命令](HANDOFF.md#启动和复验)。
 
 ## 来源与授权
 
