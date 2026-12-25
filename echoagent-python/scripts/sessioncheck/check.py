@@ -66,6 +66,8 @@ def mysql(home, work):
         "--innodb-buffer-pool-size=64M",
         "--console",
     ]
+    if os.name == "posix":
+        server.append(f"--socket={work / 'mysql.sock'}")
     client = [
         "--no-defaults",
         "--protocol=TCP",
@@ -145,10 +147,15 @@ def mysql(home, work):
                         process.wait()
 
 
-def compile_site(jdk, work):
+def compile_site(jdk, work, classpath_file=None):
     # Reuse the exact website test classpath. A JDK argument file avoids the Windows command-line limit.
     report = SITE / "target/surefire-reports/TEST-com.orangecode.tianmu.utils.JwtUtilTest.xml"
-    cp = ElementTree.parse(report).find(".//property[@name='surefire.test.class.path']").attrib["value"]
+    if classpath_file:
+        cp = classpath_file.read_text(encoding="utf-8").strip()
+        if not cp or any(char in cp for char in ('"', "\n", "\r")):
+            raise ValueError("Expected one test classpath line")
+    else:
+        cp = ElementTree.parse(report).find(".//property[@name='surefire.test.class.path']").attrib["value"]
     path = (str(work) + os.pathsep + cp).replace("\\", "/")
     (work / "classpath").write_text(f'-cp "{path}"\n', encoding="utf-8")
     subprocess.run(
@@ -382,18 +389,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jdk-home", required=True, type=Path)
     parser.add_argument("--mysql-home", required=True, type=Path)
+    parser.add_argument(
+        "--site-classpath-file",
+        type=Path,
+        help="Optional website test classpath, with compiled website classes and dependencies",
+    )
     args = parser.parse_args()
     for key in list(os.environ):
         if key.startswith(("ECHO_", "MYSQL", "SPRING_", "AGENT_")) or key.lower().endswith("_proxy"):
             del os.environ[key]
     os.environ["NO_PROXY"] = "127.0.0.1"
-    target = (SITE / "target").resolve(strict=True)
-    if target != SITE.resolve() / "target":
-        raise RuntimeError("Expected the website's own Maven output directory")
-    with tempfile.TemporaryDirectory(prefix="sessions-", dir=target) as temp:
+    # A deep checkout may exceed the Unix-domain socket path limit. Always
+    # keep the server socket inside this probe's private directory.
+    if os.name == "posix":
+        parent = Path("/tmp").resolve(strict=True)
+    elif args.site_classpath_file:
+        parent = Path(tempfile.gettempdir()).resolve(strict=True)
+    else:
+        parent = (SITE / "target").resolve(strict=True)
+        if parent != SITE.resolve() / "target":
+            raise RuntimeError("Expected the website's own Maven output directory")
+    with tempfile.TemporaryDirectory(prefix="sessions-", dir=parent) as temp:
         work = Path(temp).resolve(strict=True)
-        assert work.parent == target
-        java = compile_site(args.jdk_home.resolve(), work)
+        assert work.parent == parent
+        java = compile_site(args.jdk_home.resolve(), work, args.site_classpath_file)
         with mysql(args.mysql_home.resolve(), work) as (port, reader, sql):
             with website(java, work, port, reader, sql) as (url, password):
                 verify(work, url, password, sql)

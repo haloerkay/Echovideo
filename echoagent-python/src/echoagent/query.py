@@ -11,7 +11,7 @@ from .contracts import AgentError, Outcome, Task
 
 _VIDEO = re.compile(
     r"(?:/video/|(?:视频|直播间)(?:\s*(?:ID|编号|号|序号))?|编号为|(?<![a-z0-9_])video_?id)"
-    r"\s*[:：=#为]?\s*([0-9]+)(?![0-9.\-/年月秒]|分(?!析))",
+    r"\s*[:：=#为]?\s*([0-9]+)(?![0-9.\-/年月秒]|分(?!析|别))",
     re.IGNORECASE,
 )
 _DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")

@@ -1,6 +1,6 @@
 # EchoVideo 助手功能对照
 
-2026-12-24 · [第七轮开发进展](ROUND7.md) · [启动与环境](START.md) · [第六轮基线](ROUND6.md) · [第五轮对照记录](ROUND5.md) · [离线评测](EVALUATION.md)
+2026-12-25 · [整合复验与已知差异](ROUND7-INTEGRATION.md) · [第七轮开发进展](ROUND7.md) · [启动与环境](START.md) · [第六轮基线](ROUND6.md) · [第五轮对照记录](ROUND5.md) · [离线评测](EVALUATION.md)
 
 **当前能独立演示，能与 Java 业务桥联调，尚未证明可以等价替换整套线上服务。** 视频社区、播放器、业务鉴权、弹幕和真实写入继续使用仓库内的 Java 网站与 Vue 前端。以下只评估 Java Agent 到 Python Agent 的替换。网站原有能力不计入移植成果，设计稿里尚未落地的目标也不计作缺失。
 

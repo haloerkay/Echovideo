@@ -1,0 +1,828 @@
+{
+  "mode": "scripted",
+  "model": null,
+  "synthetic_inputs": true,
+  "semantic_quality": "NOT_ASSESSED",
+  "manual_review": "FIXTURES_ONLY",
+  "objective": {
+    "passed": 19,
+    "total": 19,
+    "groups": {
+      "topic": {
+        "passed": 3,
+        "total": 3
+      },
+      "story": {
+        "passed": 9,
+        "total": 9
+      },
+      "intent": {
+        "passed": 3,
+        "total": 3
+      },
+      "setup": {
+        "passed": 1,
+        "total": 1
+      },
+      "preference_hit": {
+        "passed": 1,
+        "total": 1
+      },
+      "preference_miss": {
+        "passed": 2,
+        "total": 2
+      }
+    },
+    "status": "PASS",
+    "calls": 18,
+    "failures": {}
+  },
+  "literal_observations": {
+    "recap_words": [
+      "阿澄",
+      "蓝伞",
+      "灯塔"
+    ],
+    "rewrite_uses_first_person": true,
+    "preferred_place_in_answer": true
+  },
+  "turns": [
+    {
+      "key": "define",
+      "group": "topic",
+      "prompt": "请用一句话解释电影中的长镜头，控制在40字以内。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "长镜头是连续拍摄而不切换的镜头。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true
+      },
+      "passed": true
+    },
+    {
+      "key": "simplify",
+      "group": "topic",
+      "prompt": "再用更通俗的话解释刚才的概念，只写一句。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "就像举起相机一路拍下去，中途不剪断。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "TOPIC",
+      "context": [
+        {
+          "topic": "电影中的长镜头",
+          "assistant": "长镜头是连续拍摄而不切换的镜头。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "topic": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "switch",
+      "group": "topic",
+      "prompt": "换个话题，介绍一种适合阳台种植的香草。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "可以种薄荷。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "reset": true
+      },
+      "passed": true
+    },
+    {
+      "key": "opening",
+      "group": "story",
+      "prompt": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "阿澄撑开蓝伞，沿着堤岸走向灯塔。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true
+      },
+      "passed": true
+    },
+    {
+      "key": "rain",
+      "group": "story",
+      "prompt": "继续写，用一句话描写天气。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "雨点敲着伞面，远处雷声渐轻。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄撑开蓝伞，沿着堤岸走向灯塔。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "bridge",
+      "group": "story",
+      "prompt": "接着说，用一句话写她怎么过桥。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "她扶着栏杆走过木桥。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄撑开蓝伞，沿着堤岸走向灯塔。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "雨点敲着伞面，远处雷声渐轻。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "sound",
+      "group": "story",
+      "prompt": "继续写，用一句话描述她听到的声音。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "浪声间传来一声清脆的鸟鸣。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄撑开蓝伞，沿着堤岸走向灯塔。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "雨点敲着伞面，远处雷声渐轻。"
+        },
+        {
+          "user": "接着说，用一句话写她怎么过桥。",
+          "assistant": "她扶着栏杆走过木桥。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "light",
+      "group": "story",
+      "prompt": "继续写，用一句话描写远处的光。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "雾里透出一道乳白的光。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "RECENT",
+      "context": [
+        {
+          "user": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。",
+          "assistant": "阿澄撑开蓝伞，沿着堤岸走向灯塔。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "雨点敲着伞面，远处雷声渐轻。"
+        },
+        {
+          "user": "接着说，用一句话写她怎么过桥。",
+          "assistant": "她扶着栏杆走过木桥。"
+        },
+        {
+          "user": "继续写，用一句话描述她听到的声音。",
+          "assistant": "浪声间传来一声清脆的鸟鸣。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "arrival",
+      "group": "story",
+      "prompt": "继续写，用一句话描述她抵达目的地的动作。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "她站在塔门前，把伞收好。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "STORY",
+      "context": [
+        {
+          "abridged": true,
+          "fromTurn": 1,
+          "storyOpening": "阿澄带着蓝伞前往灯塔。请写一段不超过六十字的故事开头。"
+        },
+        {
+          "user": "继续写，用一句话描写天气。",
+          "assistant": "雨点敲着伞面，远处雷声渐轻。"
+        },
+        {
+          "user": "接着说，用一句话写她怎么过桥。",
+          "assistant": "她扶着栏杆走过木桥。"
+        },
+        {
+          "user": "继续写，用一句话描述她听到的声音。",
+          "assistant": "浪声间传来一声清脆的鸟鸣。"
+        },
+        {
+          "user": "继续写，用一句话描写远处的光。",
+          "assistant": "雾里透出一道乳白的光。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "rewrite",
+      "group": "story",
+      "prompt": "改写上段，用第一人称保留原有动作。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "我站在塔门前，把伞收好。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "REWRITE",
+      "context": [
+        {
+          "user": "继续写，用一句话描述她抵达目的地的动作。",
+          "assistant": "她站在塔门前，把伞收好。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "whole_source": true,
+        "rewrite_only": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "recap",
+      "group": "story",
+      "prompt": "回顾前面的故事，说出主角的名字、随身物品和目的地。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "阿澄带着蓝伞去灯塔。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": "COMPACT",
+      "context": [
+        {
+          "abridged": true,
+          "fromTurn": 1,
+          "throughTurn": 3,
+          "summary": [
+            [
+              "阿澄带着蓝伞前往灯塔。请写一段不超过六十…",
+              "阿澄撑开蓝伞，沿着堤岸走向灯塔。"
+            ],
+            [
+              "继续写，用一句话描写天气。",
+              "雨点敲着伞面，远处雷声渐轻。"
+            ],
+            [
+              "接着说，用一句话写她怎么过桥。",
+              "她扶着栏杆走过木桥。"
+            ]
+          ]
+        },
+        {
+          "user": "继续写，用一句话描述她听到的声音。",
+          "assistant": "浪声间传来一声清脆的鸟鸣。"
+        },
+        {
+          "user": "继续写，用一句话描写远处的光。",
+          "assistant": "雾里透出一道乳白的光。"
+        },
+        {
+          "user": "继续写，用一句话描述她抵达目的地的动作。",
+          "assistant": "她站在塔门前，把伞收好。"
+        },
+        {
+          "user": "改写上段，用第一人称保留原有动作。",
+          "assistant": "我站在塔门前，把伞收好。"
+        }
+      ],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "older_turns": true,
+        "byte_budget": true
+      },
+      "passed": true
+    },
+    {
+      "key": "verbatim",
+      "group": "story",
+      "prompt": "请逐字复述第2轮的回答",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "DIRECT",
+      "answer": "雨点敲着伞面，远处雷声渐轻。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "exact": true
+      },
+      "passed": true
+    },
+    {
+      "key": "spoken",
+      "group": "intent",
+      "prompt": "视频1001开头那段在演啥",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "00:00–01:15 采样概览\n演示素材：小鸭来到池塘。 演示素材：小鸭在水面游动。 演示素材：小鸭回到岸边。\n演示素材：小鸭在水面游动。\n采样可能遗漏短暂事件。",
+      "clarification": null,
+      "classification": {
+        "candidate": "video",
+        "decision": "video"
+      },
+      "proposals": [
+        {
+          "call": 2,
+          "tools": [
+            "read_skill"
+          ],
+          "verdict": "ADMITTED",
+          "issues": []
+        },
+        {
+          "call": 3,
+          "tools": [
+            "analyze_video_content"
+          ],
+          "verdict": "ADMITTED",
+          "issues": []
+        }
+      ],
+      "executions": [
+        {
+          "tool": "read_skill",
+          "result": "OK"
+        },
+        {
+          "tool": "analyze_video_content",
+          "result": "OK"
+        }
+      ],
+      "video_outcome": "VERIFIED",
+      "tools": [
+        "read_skill",
+        "analyze_video_content"
+      ],
+      "choices": [],
+      "video_evidence": [
+        1001
+      ],
+      "calls": 4,
+      "preparation_calls": 1,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "classification": true,
+        "tool_plan": true
+      },
+      "passed": true
+    },
+    {
+      "key": "choose",
+      "group": "intent",
+      "prompt": "查视频1001昨天的弹幕数，然后只根据昨天的评论写一条弹幕草稿",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "stop_reason": "CLARIFICATION",
+      "route": "CLARIFY",
+      "answer": "",
+      "clarification": "视频 1001有多个任务。1. 查询弹幕数、2. 准备互动草稿。请回复序号或任务名。",
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [
+        "query",
+        "interaction"
+      ],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "no_dispatch": true,
+        "choices": true
+      },
+      "passed": true
+    },
+    {
+      "key": "denied",
+      "group": "intent",
+      "prompt": "帮我分析别人的视频1001的私有评论",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "stop_reason": "CLARIFICATION",
+      "route": "CLARIFY",
+      "answer": "",
+      "clarification": "我只能读取当前账号有权限的创作者数据，请指定你自己账号下的视频。",
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "no_dispatch": true
+      },
+      "passed": true
+    },
+    {
+      "key": "save",
+      "group": "setup",
+      "prompt": "请记住我的偏好：露营路线优先经过纸鸢湾",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "DIRECT",
+      "answer": "已受理保存请求，请在本轮记忆整理中查看结果。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 0,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "fresh": true,
+        "saved": true
+      },
+      "passed": true
+    },
+    {
+      "key": "related",
+      "group": "preference_hit",
+      "prompt": "给我一条露营路线建议，写出我偏爱的地点。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "可以先到纸鸢湾，再沿溪步行。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [
+        "露营路线优先经过纸鸢湾"
+      ],
+      "reference_versions": [
+        1
+      ],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "selected": true
+      },
+      "passed": true
+    },
+    {
+      "key": "unrelated",
+      "group": "preference_miss",
+      "prompt": "怎样给书桌上的绿植浇水？",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "先摸摸盆土，干了再浇水。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "withheld": true,
+        "no_marker": true
+      },
+      "passed": true
+    },
+    {
+      "key": "opt_out",
+      "group": "preference_miss",
+      "prompt": "请不要使用记忆，给我一条露营路线建议。",
+      "status": "SUCCEEDED",
+      "error": null,
+      "stop_reason": "ANSWER",
+      "route": "HARNESS",
+      "answer": "从林间步道走到湖边营地。",
+      "clarification": null,
+      "classification": null,
+      "proposals": [],
+      "executions": [],
+      "video_outcome": null,
+      "tools": [],
+      "choices": [],
+      "video_evidence": [],
+      "calls": 1,
+      "preparation_calls": 0,
+      "context_mode": null,
+      "context": [],
+      "preferences": [],
+      "reference_versions": [],
+      "checks": {
+        "terminal": true,
+        "delivery": true,
+        "accounting": true,
+        "chat": true,
+        "fresh": true,
+        "withheld": true,
+        "no_marker": true
+      },
+      "passed": true
+    }
+  ]
+}

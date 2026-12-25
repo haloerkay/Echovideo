@@ -1,5 +1,7 @@
 # 第七轮进展 · 意图识别、任务规划、长对话与个人记忆
 
+> 这是 12 月 24 日的阶段记录。12 月 25 日的修复、兼容边界和新数据见[第七轮补强](ROUND7-INTEGRATION.md)。历史实测数字保留原口径。
+
 2026-12-24 · 基于[第六轮](ROUND6.md)提交 `4688229`，保留原 HTTP 路由与默认开关。意图与规划参照 [PreparationService](../EchoVideo/agent/src/main/java/com/tianmu/agent/preparation/PreparationService.java) 和 [Java 准备阶段测试](../EchoVideo/agent/src/test/java/com/tianmu/agent/preparation/Stage7aPreparationRebalanceTest.java)。在[多轮对照](#多轮对照)、[长对话](#长对话)和[个人记忆](#个人记忆)之后，补充了[真实文本模型评测](ROUND7-MODEL.md)、[偏好召回对照](ROUND7-RECALL.md)和[网站登录及故障恢复联调](ROUND7-BUSINESS.md)。
 
 ## 从一条请求看执行范围

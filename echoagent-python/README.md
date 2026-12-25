@@ -1,5 +1,7 @@
 # EchoAgent Python 服务
 
+**0.7.1** · [第七轮整合结果与回归命令](../docs/ROUND7-INTEGRATION.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v7.1`。旧数据升级前先核对执行策略和历史授权。
+
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 
 [第六轮迁移验收](../docs/ROUND6.md) · [中断实验](../docs/CRASHCHECK.md) · [发布与重试](../docs/PUBLISH.md) · [功能差距](../docs/PARITY.md) · [Trace Studio](../docs/TRACE.md) · [离线评测](../docs/EVALUATION.md) · [账号分流与回退](../docs/ROLLOUT.md)

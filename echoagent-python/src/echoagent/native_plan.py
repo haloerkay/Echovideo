@@ -22,6 +22,11 @@ class Plan:
     source_version: str | None = None
 
     @property
+    def skills(self):
+        # Plain conversation can clarify, but cannot activate a business skill.
+        return set() if self.kind == "chat" and not self.tools else {self.skill}
+
+    @property
     def waiting(self):
         return self.kind == "feedback"
 

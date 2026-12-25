@@ -7,6 +7,19 @@ SAVE = re.compile(r"(?:请|帮我|麻烦)?(?:记住|记一下|记下来?|保存�
 SHORT = re.compile(r"(?:请|帮我)?(?:存|保存|存一下|存起来|记下|记住)(?:这一点|这条|刚才说的|刚才的偏好)?")
 YES = re.compile(r"是的?|对的?|好[的啊]?|确认(?:保存)?|可以(?:保存)?")
 NO = re.compile(r"(?:先)?(?:不|别|无需|不用|不要|不必|不想)(?:再)?(?:记|保存到记忆|保存|存一下|存起来)")
+_CANCEL = re.compile(
+    r"(?:拒绝|取消|撤回|不同意|不需要|不要|不必|不用|不再|别|禁止|请勿|不想|不允许|暂不|不)"
+    r".{0,12}(?:记住|记下|记录|保存|存入|存储|记忆|写入|保留|存了)"
+    r"|(?:取消|算了|不(?:打算|想|愿意|希望|要)?(?:存|记)|不要了|不用了|不需要了|不同意)"
+    r"(?:了|吧|啊)?(?:谢谢|[，,。！!]|$)"
+)
+_SHORT_CANCEL = re.compile(
+    r"(?:请|这次|本轮|暂时|先)*(?:否|不|不了|取消|算了|不用|不要|不需要|不必|不同意|拒绝|别记)"
+    r"(?:了|吧|啊|啦)*(?:[，,。.!！].*)?"
+)
+_SEPARATOR = re.compile(
+    r"[；;]|[，,。](?=\s*(?:我(?:叫|在|是|来自|就读|喜欢|偏好|更喜欢|希望你|的|计划)|偏好|个人事实|目标))"
+)
 LABELS = {"偏好": "PREFERENCE", "个人事实": "PROFILE", "目标": "GOAL"}
 SELF = {"type": "USER", "key": "self"}
 _STYLES = {
@@ -76,10 +89,41 @@ def split_metric(message):
         return match[1].strip(), match[2]
 
 
+def declined(text):
+    text = re.sub(r"[\s\u200b-\u200f\ufeff]", "", unicodedata.normalize("NFKC", text))
+    return bool(_CANCEL.search(text) or _SHORT_CANCEL.fullmatch(text))
+
+
+def inline_batch(message):
+    """None means a single declaration. An empty batch must not fall through to a single save."""
+    match = SAVE.fullmatch(message)
+    if not match or not _SEPARATOR.search(match[1]) or split_metric(message):
+        return None
+    parts = _SEPARATOR.split(match[1])
+    if len(parts) > 8 or declined(message):
+        return []
+    facts, seen = [], {}
+    for part in parts:
+        fact = declaration(part)
+        if not fact:
+            return []
+        key = identity(*fact)
+        if key and seen.setdefault(key[0], key[1]) != key[1]:
+            return []
+        facts.append(fact)
+    return facts
+
+
 def declaration(fact, label=None):
     """Accept one user statement. Do not extract facts from quoted conversation."""
     fact = fact.strip()
-    if not fact or _UNSAFE_CLAUSE.search(fact) or re.search(r'[“”「」『』‘’"\x60]|\'[^\']+\'', fact):
+    if (
+        not fact
+        or declined(fact)
+        or _SEPARATOR.search(fact)
+        or _UNSAFE_CLAUSE.search(fact)
+        or re.search(r'[“”「」『』‘’"\x60]|\'[^\']+\'', fact)
+    ):
         return None
     if label:
         return label, fact

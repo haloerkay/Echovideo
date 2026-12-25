@@ -1,5 +1,7 @@
 # 个人记忆接口的兼容性与验证
 
+**2026-12-25 补充**　[本轮修复](ROUND7-INTEGRATION.md)会在检索前识别本次拒用，保存补答可以取消。队列在交付事务内复核模式和版本。视频级偏好授权沿历史副本传播。旧副本缺少引用范围时，会复核同会话此前最多 50 轮的相关偏好。前序更长、记录缺失或已撤权时拒绝回读。
+
 2026-12-24 复核。上游为 EchoVideo `a9fefd4956`。基线来自 [PersonalMemoryController 的 HTTP 边界](../EchoVideo/agent/src/main/java/com/tianmu/agent/api/PersonalMemoryController.java)和本机演示账号的接口响应。Python 对应 [memory.py](../echoagent-python/src/echoagent/memory.py)。
 
 ## 第七轮增量

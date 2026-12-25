@@ -6,7 +6,7 @@
 
 从一句「昨天有多少条弹幕？」开始，沿着观众的原话找到值得修改的片段，写好回复，再决定是否发送。
 
-[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[第七轮进展](docs/ROUND7.md)　·　[开发指南](docs/START.md)　·　[工程交接](HANDOFF.md)
+[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[第七轮补强](docs/ROUND7-INTEGRATION.md)　·　[开发指南](docs/START.md)　·　[工程交接](HANDOFF.md)
 
 </div>
 
@@ -108,6 +108,7 @@ flowchart TB
 | --- | --- |
 | 浏览网站实现 | [Vue 前端](EchoVideo/front/) · [Java 业务后端](EchoVideo/src/) · [部署配置](EchoVideo/deploy/) · [演示素材](EchoVideo/materials/) |
 | 了解助手编排 | [Python 服务与开关](echoagent-python/) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
+| 复现第七轮补强 | [任务、记忆、历史授权与恢复](docs/ROUND7-INTEGRATION.md) · [双端会话与持久化复验](docs/DIALOGUE_EVAL.md) |
 | 复现第七轮专项验证 | [真实模型的 19 轮对照](docs/ROUND7-MODEL.md) · [偏好召回与误带](docs/ROUND7-RECALL.md) · [网站登录、撤权及进程恢复](docs/ROUND7-BUSINESS.md) |
 | 追踪一份报告 | [视频分析与笔记](echoagent-python/src/echoagent/video/README.md) · [反馈分析与恢复](echoagent-python/src/echoagent/feedback/README.md) |
 | 对照两种实现 | [Java Agent](EchoVideo/agent/) · [Java 版指南](EchoVideo/README.md) · [迁移设计](docs/echoagent-python/README.md) |

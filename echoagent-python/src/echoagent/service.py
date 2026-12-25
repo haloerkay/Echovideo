@@ -2,21 +2,20 @@
 
 import asyncio
 import logging
-from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
 
-from . import feedback, memory_queue, telemetry, workflow
+from . import feedback, history, memory_queue, telemetry, workflow
 from .business import SHANGHAI, Business
 from .checkpoints import ForegroundSaver, graph_config
 from .contracts import AgentError, Task
-from .ledger import ACTIVE, Ledger, fingerprint, policy
+from .ledger import ACTIVE, Ledger, fingerprint, policy, scope_fingerprint
 from .model import Usage, usage
 from .objects import Vault
 from .registry import Registry
 from .store import Store
-from .task_view import task_view
+from .task_view import SEMANTICS_VERSION, task_view
 from .video import start_workers, stop_workers
 
 log = logging.getLogger(__name__)
@@ -135,12 +134,13 @@ class Service:
                 "echovideo-python-v2",
                 "echovideo-python-v3",
                 "echovideo-python-v4",
+                "echovideo-python-v7",
             )
             if legacy and row["snapshot"]["status"] == "QUEUED":
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
             if legacy and row["snapshot"]["status"] == "WAITING_OPERATION" and not row.get("feedbackHash"):
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
-            if accepted["semanticsVersion"] == "echovideo-python-v4":
+            if accepted["semanticsVersion"] in ("echovideo-python-v4", "echovideo-python-v7"):
                 now["semanticsVersion"] = accepted["semanticsVersion"]
             # A completed projection is not re-executed when a sealed job or
             # checkpoint resumes. Never silently upgrade a queued chat.
@@ -246,19 +246,23 @@ class Service:
         row = await self.store.get(p.owner, "runs", str(rid))
         if row is None:
             raise AgentError("RUN_NOT_FOUND", 404)
-        await self.check_meta(p, row["meta"])
+        row["meta"] = await history.authorized_meta(self, p, row)
         # Older accepted runs predate the task projection. Never rewrite their snapshots.
         if (
             row["snapshot"]["status"] == "SUCCEEDED"
             and not row["snapshot"].get("task")
             and row["snapshot"].get("executionPolicy", {}).get("semanticsVersion")
-            not in ("echovideo-python-v4", "echovideo-python-v7")
+            not in ("echovideo-python-v4", "echovideo-python-v7", SEMANTICS_VERSION)
         ):
             row["snapshot"]["task"] = await task_view(self.store, p, row)
         return row
 
     async def owned(self, p, run_id):
-        return (await self.record(p, run_id))["snapshot"]
+        row = await self.record(p, run_id)
+        snap = row["snapshot"]
+        if not snap.get("task") and row["meta"].get("plainChat"):
+            return {**snap, "task": await task_view(self.store, p, row, display=True)}
+        return snap
 
     async def artifact(self, p, run_id, artifact_id):
         snap = await self.owned(p, run_id)
@@ -277,7 +281,7 @@ class Service:
         if fresh:
             self.schedule(p, row["snapshot"]["runId"])
         else:
-            await self.check_meta(p, row["meta"])
+            await history.authorized_meta(self, p, row)
             self.reconnect(p, row, retry=True)
         return row["snapshot"]
 
@@ -308,13 +312,13 @@ class Service:
                 and prev["snapshot"]["turnSeq"] + 1 == s["turnSeq"]
             ):
                 try:
-                    await self.check_meta(p, prev["meta"])
+                    meta = await history.authorized_meta(self, p, prev)
                 except AgentError as error:
                     if error.code not in {"FORBIDDEN", "VIDEO_VERSION_CHANGED"} or req.get("replyToRunId"):
                         raise
                 else:
                     previous = {
-                        **prev["meta"],
+                        **meta,
                         "message": prev["request"]["message"],
                         "context": prev["request"].get("context", {}),
                         "evidence": prev["evidence"],
@@ -397,14 +401,9 @@ class Service:
             task = await self.prepare(p, row)
             if resume and ("waitingScope" in row or "waitingScopeHash" in row):
                 scope = row.get("waitingScope")
-                if (
-                    not isinstance(scope, dict)
-                    or scope.keys() != {"message", "context", "reply_to"}
-                    or row.get("waitingScopeHash")
-                    != fingerprint([p.owner, rid, row["request"], row["previous"], scope])
-                ):
+                if row.get("waitingScopeHash") != scope_fingerprint(p.owner, rid, row, scope):
                     raise AgentError("INVALID_OPERATION_STATE")
-                task = replace(task, **scope)
+                task = task.with_read_scope(scope)
             elif (
                 resume and task.reply_to and task.previous.get("taskChoices") and not row.get("feedbackHash")
             ):

@@ -414,7 +414,7 @@ async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
 # Only complete, unquoted requests can take the private DIRECT path.
 _OVERVIEW = re.compile(
     r"(?:请)?(?:你(?:还)?(?:了解我吗|对我了解多少|知道我是谁吗|记得我吗|记得我(?:的)?(?:什么|哪些)(?:信息|事情|偏好|目标)?|记住了我(?:的)?(?:什么|哪些)(?:信息|偏好|目标)?)"
-    r"|我的信息你知道多少|我是谁|(?:查看|看看|显示|列出)(?:一下)?我的(?:个人)?(?:记忆|信息|偏好|目标)|我的(?:偏好|目标)是什么)"
+    r"|我的信息你知道多少|关于我你知道什么|我是谁|(?:查看|看看|显示|列出)(?:一下)?我的(?:个人)?(?:记忆|信息|偏好|目标)|我的(?:偏好|目标)(?:是什么|有哪些))"
 )
 _MANAGE = re.compile(
     r"(?:请|帮我|麻烦)?(?:删除|清空|修改|忘记|忘掉|更改|更正|更新)(?:我(?:的)?)?(?:全部|所有|关于我的)?"
@@ -483,6 +483,7 @@ async def _direct(svc, task):
     invite = (
         not task.context
         and (not task.reply_to or pending == "confirm")
+        and not _OVERVIEW.fullmatch(q)
         and learning.standalone(message)
         and not sensitive(message)
         and not svc.model
@@ -508,7 +509,7 @@ async def _direct(svc, task):
                 return query.clarify(
                     "请补充一条希望保存的个人记忆原文。回复「取消」可放弃保存。", memoryPending=kind
                 )
-            if pending and q in {"否", "不", "不了", "取消", "算了", "不用", "不用了", "不要", "不需要"}:
+            if pending and learning.declined(message):
                 return Outcome("已取消，本轮未保存记忆。", route="DIRECT")
             if invite and (not save or pending == "confirm"):
                 return query.clarify(
@@ -635,7 +636,7 @@ async def validate_refs(tx, owner, refs):
 async def for_chat(svc, task):
     # Existing deployments share only self-scoped preferences. The separate
     # switch admits an exact named topic or an authorized current video.
-    if not enabled() or not svc.settings.share_preferences:
+    if not enabled() or not svc.settings.share_preferences or memory_recall.declined(task.message):
         return [], []
     p = task.principal
     scoped = svc.settings.scoped_preferences
@@ -658,7 +659,7 @@ async def for_chat(svc, task):
         task.message, page, topics, candidates, svc.settings, contextual=bool(task.context or task.reply_to)
     )
     preferences, refs = [], []
-    for priority, item in selected:
+    for _, item in selected:
         ref = dict(
             id=item["id"],
             version=item["version"],
@@ -666,8 +667,11 @@ async def for_chat(svc, task):
             snapshotSequence=snapshot,
             consentEpoch=conf["consentEpoch"],
         )
-        if priority == 1:
-            ref["videoId"] = page
+        scope = item["content"]["scope"]
+        if scope["type"] == "VIDEO":
+            if not page or scope["key"] != page:
+                raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+            ref["videoId"] = scope["key"]
         preferences.append(item["content"]["text"])
         refs.append(ref)
     return preferences, refs

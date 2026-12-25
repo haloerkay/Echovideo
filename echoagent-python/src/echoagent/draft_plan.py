@@ -9,20 +9,35 @@ from .feedback.workflow import _range
 
 _KINDS = {"评论": "COMMENT", "弹幕": "DANMAKU"}
 _KIND = r"(?:智能)?(?:评论|弹幕)"
-_LIST = rf"{_KIND}(?:\s*(?:和|与|及|、|/|以及|还是|或)\s*{_KIND})*"
+_DIGITS = r"[0-9０-９零一二两三四五六七八九十百千万负点+＋\-−－.．~～至到/]+"
+_AMOUNT = rf"{_DIGITS}(?:\s+{_DIGITS})*"
+_LIST = (
+    rf"{_KIND}(?:\s*(?:草稿\s*)?(?:(?:和|与|及|、|/|以及|还是|或)\s*(?:{_AMOUNT}\s*条\s*)?"
+    rf"|[，,]\s*{_AMOUNT}\s*条\s*){_KIND})*"
+)
 _OUTPUT = re.compile(
     rf"(?P<target>{_LIST})(?=\s*草稿)|"
     rf"(?:生成|写|拟|起草|发送|准备|发布|发[一两几0-9]+条)[^，,。；;！？!?]{{0,24}}?(?P<action>{_LIST})|"
     rf"(?P<smart>智能(?:评论|弹幕))"
 )
-_COUNT = re.compile(r"([0-9]{1,4}|[零一二两三四五六七八九十]+)\s*条\s*$")
+_COUNT = re.compile(rf"({_AMOUNT})\s*条\s*$")
+_AFTER = re.compile(rf"\s*(?:草稿\s*)?(?:[，,]\s*)?({_AMOUNT})\s*条")
 _NUMBERS = dict(zip("一二三四五六七八九十", range(1, 11))) | {"两": 2}
 _FEEDBACK = re.compile(r"反馈|吐槽|意见|观众(?:问题|提问)")
 _NO_FEEDBACK = re.compile(
-    r"(?:不(?:用|要)?|别|排除|忽略)(?:看|参考|结合|分析|读取|使用|根据|用)?(?:观众)?(?:反馈|吐槽|意见)"
+    rf"(?:不(?:用|要)?|{scope.PROHIBIT}|排除|忽略)(?:看|参考|结合|分析|读取|使用|根据|用)?(?:观众)?(?:反馈|吐槽|意见)"
 )
-_NO_DRAFT = re.compile(r"(?:不(?:要|用|必)?|无需|别)(?:再)?(?:[给为]视频\d+|帮我)?(?:写|生成|准备|拟|起草)")
+_NO_DRAFT = re.compile(
+    rf"(?:不(?:要|用|必)?|无需|{scope.PROHIBIT})(?:再)?(?:[给为]视频\d+|帮我)?(?:写|生成|准备|拟|起草)"
+)
 _SOURCES = {"COMMENT": re.compile("评论|热评|留言"), "DANMAKU": re.compile("弹幕")}
+
+
+def _quantity(raw: str) -> int:
+    # A malformed number must never fall through to a suffix or the default.
+    if re.fullmatch(r"[1-9]|10", raw):
+        return int(raw)
+    return _NUMBERS.get(raw, 0)
 
 
 @dataclass(frozen=True)
@@ -70,9 +85,9 @@ def parse(message: str) -> Draft:
     for match in _OUTPUT.finditer(text):
         start, end = match.span(match.lastgroup)
         kinds.update(re.findall("评论|弹幕", text[start:end]))
-        if count := _COUNT.search(text[:start]):
-            raw = count[1]
-            counts.add(int(raw) if raw.isdecimal() else _NUMBERS.get(raw, 0))
+        for count in (_COUNT.search(text[:start]), _AFTER.match(text, end)):
+            if count:
+                counts.add(_quantity(count[1]))
         pieces.append(text[previous:start])
         previous = end
     pieces.append(text[previous:])

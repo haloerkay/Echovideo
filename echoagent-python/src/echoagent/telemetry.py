@@ -107,7 +107,7 @@ def render(row):
             schemaVersion="1.1",
             eventId=str(uuid5(NAMESPACE_URL, tid + sid)),
             serviceName="echoagent-python",
-            serviceVersion="0.6.0",
+            serviceVersion="0.7.1",
             traceId=tid,
             spanId=sid,
             parentSpanId=root if index else "0" * 16,
@@ -149,7 +149,8 @@ def render(row):
         budgetTokens=live.get("tokens", row.get("usage", 0)),
         errorCode=s["errorCode"],
     )
-    body = _envelope(public)
+    plan = row["meta"].get("responsePlan")
+    body = _envelope({**public, "responsePlan": plan} if plan else public)
     status = "UNSET" if s["status"] in ACTIVE else "ERROR" if s["errorCode"] else "OK"
     start = ns(s["createdAt"])
     stop = max(ns(row["events"][-1]["at"]), *(obj.get("end", obj["start"]) for obj in items + tools), start)

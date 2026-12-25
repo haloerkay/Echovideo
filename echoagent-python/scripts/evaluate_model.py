@@ -140,12 +140,50 @@ def supplied(calls):
     return history, prefs
 
 
+def decisions(row):
+    """Keep the host's verdict separate from real tool spans and the final receipt."""
+    observations = row.get("observations", [])
+    classification = next((o["classification"] for o in observations if "classification" in o), None)
+    proposals = [
+        {
+            "call": index,
+            "tools": obs.get("selected_tools", []),
+            "verdict": obs["validation"],
+            "issues": obs.get("issues", []),
+        }
+        for index, obs in enumerate(observations, 1)
+        if "validation" in obs
+    ]
+    executions = [{"tool": s["tool"], "result": s.get("result")} for s in row.get("toolSpans", [])]
+    return classification, proposals, executions
+
+
+def video_outcome(checks, proposals, executions):
+    if not checks["classification"]:
+        return "NOT_CLASSIFIED_AS_VIDEO"
+    rejected = any(p["verdict"] != "ADMITTED" for p in proposals)
+    if checks["tool_plan"] and checks["terminal"]:
+        return "CORRECTED" if rejected else "VERIFIED"
+    if proposals and proposals[-1]["verdict"] != "ADMITTED":
+        return "REJECTED"
+    if any(e["result"] != "OK" for e in executions):
+        return "TOOL_ERROR"
+    if executions and executions[-1]["tool"] == "ask_clarification":
+        return "CLARIFICATION"
+    if not executions:
+        return "MISSING_SKILL_CALL"
+    if not any(e["tool"] == "analyze_video_content" for e in executions):
+        return "MISSING_VIDEO_CALL"
+    return "NOT_DELIVERED"
+
+
 def inspect_turn(case, row, calls, prior, memory_id):
     snap, meta = row["snapshot"], row["meta"]
     history, prefs = supplied(calls)
     answer = (snap["answer"] or {}).get("text", "")
     refs = meta.get("memoryRefs", [])
     tools = row["tools"]
+    classification, proposals, executions = decisions(row)
     status = "NEEDS_INPUT" if case.key in {"choose", "denied"} else "SUCCEEDED"
     checks = {
         "terminal": snap["status"] == status and not snap["errorCode"],
@@ -189,12 +227,16 @@ def inspect_turn(case, row, calls, prior, memory_id):
             and "tools" not in calls[0]
             and snap["preparationCalls"] == 1
             and calls[0]["messages"][-1]["content"] == VIDEO
+            and classification == {"candidate": "video", "decision": "video"}
         )
-        checks["tool_plan"] = tools == ["read_skill", "analyze_video_content"] and any(
-            e.get("videoContent", {}).get("videoId") == 1001 for e in row["evidence"]
+        expected = ["read_skill", "analyze_video_content"]
+        checks["tool_plan"] = (
+            tools == expected
+            and executions == [{"tool": name, "result": "OK"} for name in expected]
+            and any(e.get("videoContent", {}).get("videoId") == 1001 for e in row["evidence"])
         )
     elif case.group == "intent":
-        checks["no_dispatch"] = not calls and not tools and not row["evidence"]
+        checks["no_dispatch"] = not calls and not tools and not executions and not row["evidence"]
         if case.key == "choose":
             checks["choices"] = meta.get("taskChoices") == ["query", "interaction"]
     if case.key == "save":
@@ -216,6 +258,10 @@ def inspect_turn(case, row, calls, prior, memory_id):
         "route": snap["route"],
         "answer": answer,
         "clarification": snap["clarification"],
+        "classification": classification,
+        "proposals": proposals,
+        "executions": executions,
+        "video_outcome": video_outcome(checks, proposals, executions) if case.key == "spoken" else None,
         "tools": tools,
         "choices": meta.get("taskChoices", []),
         "video_evidence": [e["videoContent"]["videoId"] for e in row["evidence"] if e.get("videoContent")],

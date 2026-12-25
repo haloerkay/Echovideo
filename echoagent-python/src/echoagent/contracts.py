@@ -1,6 +1,6 @@
 """Internal contracts shared across Python workflows. All data payloads are JSON."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 
@@ -35,6 +35,21 @@ class Task:
     )  # previous Outcome.meta + status, runId, message, context, clarification
     reply_to: str | None = None
     requested_at: datetime | None = None
+
+    def read_scope(self):
+        """Only resolved public inputs may cross a checkpoint, never credentials or evidence."""
+        return {"message": self.message, "context": self.context, "reply_to": self.reply_to}
+
+    def with_read_scope(self, scope):
+        if (
+            not isinstance(scope, dict)
+            or scope.keys() != self.read_scope().keys()
+            or not isinstance(scope["message"], str)
+            or not isinstance(scope["context"], dict)
+            or (scope["reply_to"] is not None and scope["reply_to"] != self.reply_to)
+        ):
+            raise AgentError("INVALID_OPERATION_STATE")
+        return replace(self, **scope)
 
 
 @dataclass

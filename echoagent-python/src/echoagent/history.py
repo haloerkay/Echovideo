@@ -12,6 +12,7 @@ from .feedback.stores import JOBS, load_chunks
 from .query import clarify, explicit_ids
 
 _WINDOW = 50
+GRANT_VERSION = 2
 _MESSAGES = re.compile(
     r"(?:查看|回读|读取|回看|查找|搜索|查|看看)(?:本次|本会话|当前会话|我的)?(?:聊天|对话)(?:历史|记录)"
 )
@@ -47,6 +48,43 @@ async def latest_job(svc, task: Task, report: bool) -> dict | None:
         if (await svc.owned(task.principal, rid))["status"] == "SUCCEEDED":
             return job
     return None
+
+
+def _memory_grants(meta, grants):
+    for ref in meta.get("memoryRefs", []):
+        if "videoId" in ref:
+            grant = {"videoId": ref["videoId"], "readable": True}
+            grants[compact(grant)] = grant
+
+
+async def authorized_meta(svc, principal, row):
+    """Recheck the complete dependency set, including pre-upgrade history copies."""
+    meta = row["meta"]
+    snap = row["snapshot"]
+    if (
+        snap["status"] == "SUCCEEDED"
+        and "read_history" in row.get("tools", [])
+        and meta.get("historyGrantVersion") != GRANT_VERSION
+    ):
+        # Older copies did not persist the cursor or which messages were quoted.
+        # Conservatively require all scoped preferences in the same session prefix.
+        # Reject incomplete or oversized lineages rather than guess from answer text.
+        sid = snap["sessionId"]
+        n = snap["turnSeq"] - 1
+        grants = {compact(g): g for g in meta.get("historyAccess", [])}
+        async with svc.store.transaction() as tx:
+            session = await tx.get(principal.owner, "sessions", sid)
+            if not session or not 1 <= n <= _WINDOW or session["runs"][n : n + 1] != [snap["runId"]]:
+                raise AgentError("FORBIDDEN", 403)
+            for i, rid in enumerate(session["runs"][:n], 1):
+                source = await tx.get(principal.owner, "runs", rid)
+                s = source["snapshot"] if source else {}
+                if (s.get("runId"), s.get("sessionId"), s.get("turnSeq")) != (rid, sid, i):
+                    raise AgentError("FORBIDDEN", 403)
+                _memory_grants(source["meta"], grants)
+        meta = {**meta, "historyAccess": list(grants.values())}
+    await svc.check_meta(principal, meta)
+    return meta
 
 
 async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, floor=0, grants=None) -> dict:
@@ -113,6 +151,7 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
             }
         )
         if grants is not None:
+            _memory_grants(meta, grants)
             for grant in meta.get("historyAccess", []):
                 grants[compact(grant)] = grant
             if meta.get("videoId"):
@@ -317,7 +356,13 @@ async def execute(svc, task: Task) -> Outcome:
         )
         access = list(grants.values())
         return Outcome(
-            text, tools=["read_history"], meta={"historyAccess": access, "nextBefore": data["next_before"]}
+            text,
+            tools=["read_history"],
+            meta={
+                "historyGrantVersion": GRANT_VERSION,
+                "historyAccess": access,
+                "nextBefore": data["next_before"],
+            },
         )
 
     # Resolve by delivered job, never by scanning user-provided URLs or replaying a model.

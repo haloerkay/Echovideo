@@ -40,8 +40,18 @@ def _source(owner, row):
 
 
 async def enqueue(tx, owner, row):
+    from .memory import settings
+
     source = _source(owner, row)
     if not source:
+        return
+    # Admission is not sufficient: OFF -> ON and reset also invalidate the source.
+    conf = await settings(tx, owner)
+    if (
+        conf["mode"] != "ON"
+        or not conf["autoExtract"]
+        or row["memoryEpochs"] != [conf["consentEpoch"], conf["eraseEpoch"]]
+    ):
         return
     snap = row["snapshot"]
     rid = snap["runId"]

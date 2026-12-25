@@ -16,6 +16,7 @@ from . import draft_plan
 from .business import MAX_LONG, SHANGHAI, java_length, valid_id
 from .contracts import AgentError, Outcome, Task
 from .draft_plan import draft_conditions as draft_conditions
+from .feedback.workflow import playback_reply
 from .ledger import load
 from .query import clarify, explicit_ids
 
@@ -220,11 +221,15 @@ async def execute(svc, task: Task) -> Outcome:
     conditions = draft.conditions(task, vid)
     if not conditions:
         return clarify("草稿需要视频画面。请确认反馈来源、单一时间范围和草稿条数（1 至 10 条）。")
-    if correction and (frozen := old.get("draftConditions")):
+    if correction:
         # The correction prompt asks only for playback times. Do not accept
         # other substitutions or silently ignore new sourcing constraints.
-        if conditions != {"kind": frozen["kind"], "feedback": False} or re.search(
-            r"评论|留言|反馈|弹幕|昨天|今天|前天|最近|过去|[0-9]+[年月日号]|\d{4}-\d", task.message
+        frozen = old.get("draftConditions")
+        if (
+            not frozen
+            or vid != old.get("videoId")
+            or conditions != {"kind": frozen["kind"], "feedback": False}
+            or not playback_reply(task.message)
         ):
             return clarify("如需修改取材条件，请重新说明视频、草稿类型和取材范围。")
         conditions = frozen

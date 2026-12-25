@@ -6,14 +6,31 @@ The browser uses this for display. Actual draft writes reauthorize separately.
 
 from .contracts import AgentError
 
+SEMANTICS_VERSION = "echovideo-python-v7.1"
 _DRAFT_TOOLS = {"prepare_creator_interactions", "prepare_comment_draft", "prepare_danmaku_draft"}
 
 
-async def task_view(store, p, row):
+async def task_view(store, p, row, *, display=False):
     snap = row["snapshot"]
     rid = snap["runId"]
     video = row["meta"].get("videoId")
     evidence = row["evidence"]
+    current = snap.get("executionPolicy", {}).get("semanticsVersion") == SEMANTICS_VERSION
+    if (
+        display
+        and current
+        and snap["status"] == "SUCCEEDED"
+        and row["meta"].get("plainChat")
+        and not video
+        and not evidence
+        and not row["tools"]
+    ):
+        return dict(
+            runId=rid,
+            originalQuery=row["request"]["message"],
+            timezone="Asia/Shanghai",
+            specification=dict(type="conversation", conditions={}),
+        )
     if not video or not evidence:
         return None
     conditions = {"video_id": int(video)}
@@ -74,8 +91,23 @@ async def task_view(store, p, row):
             frozenset(["DANMAKU"]): "danmaku.report",
             frozenset(["COMMENT", "DANMAKU"]): "audience.report",
         }.get(frozenset(request.get("sources", [])))
-        if not kind or not any(e.get("feedback", {}).get("url") for e in evidence):
+        receipt = next((e for e in evidence if e.get("id") == job.get("evidence_id")), None)
+        feedback = (receipt or {}).get("feedback") or {}
+        if not kind or (
+            current
+            and (
+                job.get("job_id") != rid or feedback.get("jobId") != rid or feedback.get("request") != request
+            )
+        ):
             return None
+        if not feedback.get("url"):
+            # An analysis can be delivered without an HTML report. Only infer a
+            # display type from a single-source receipt belonging to this job.
+            if not current or job.get("artifact_id"):
+                return None
+            kind = {"comments.analysis": "comments.analysis", "danmaku.report": "danmaku.overview"}.get(kind)
+            if not kind:
+                return None
         conditions.update(start=request["start"], end=request["end"])
     else:
         return None

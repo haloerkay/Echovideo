@@ -1,5 +1,7 @@
 # 第七轮 · 网站登录、业务读取与重启恢复
 
+> macOS 复验见[整合记录](ROUND7-INTEGRATION.md)。`sessioncheck/check.py` 现在可用 `--site-classpath-file` 指定一行网站测试类路径，默认仍读取 Surefire 结果。Unix 版 MySQL 使用单独的临时 socket。
+
 2026-12-24 在 Windows 上完成本机隔离联调。Python 使用网站签发的 JWT 读取 MySQL 中的合成反馈。任务取数后退出进程，重启时要重新确认身份和视频权限。有效授权可继续交付，视频被删除后停止交付。
 
 ## 实测结果

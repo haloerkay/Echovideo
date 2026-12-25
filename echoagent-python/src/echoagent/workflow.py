@@ -1,6 +1,6 @@
 """LangGraph controls branching. Authorization and final commit live outside the graph."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -63,7 +63,7 @@ async def prepare(state: State, runtime: Runtime[Context]):
             # only that resolution, never the Task, principal or visible history.
             return {
                 "branch": target,
-                "read_scope": {"message": t.message, "context": t.context, "reply_to": t.reply_to},
+                "read_scope": t.read_scope(),
             }
         return {"branch": target}
     runtime.context.native = native = Session(svc, t, plan)
@@ -87,7 +87,7 @@ async def domain(state: State, runtime: Runtime[Context]):
         return {"action": "await"}
     handler = {"history": history, "query": query, "interaction": interaction, "video": video}[target]
     ctx = runtime.context
-    task = replace(ctx.task, **state["read_scope"]) if target in {"query", "history"} else ctx.task
+    task = ctx.task.with_read_scope(state["read_scope"]) if target in {"query", "history"} else ctx.task
     return {"outcome": await handler.execute(ctx.svc, task)}
 
 

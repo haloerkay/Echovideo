@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 
 _TEXT = ("COMMENT", "DANMAKU")
-_QUOTED = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|《[^》]*》|"[^"]*"')
+_QUOTED = re.compile(r"""“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|《[^》]*》|"[^"]*"|'[^'\n]*'""")
 _SOURCE = re.compile(
     r"(?P<COMMENT>评论区?|热评|留言)|(?P<DANMAKU>弹幕)"
     r"|(?P<VIDEO>视频(?:\d+)?的?(?:画面|内容)|画面|镜头|原片|原视频|片子"
@@ -12,20 +12,33 @@ _SOURCE = re.compile(
 )
 _BREAK = re.compile(r"[，,。；;！？!?\n]|但是?|而是")
 _JOIN = re.compile(r"(?:和|与|及|以及|、|或|跟|/|加上)?")
-_VERB = r"(?:查看|读取|分析|使用|统计|参考|结合|对照|考虑|纳入|包含|采集|查询|看|查|管|读|用|算)"
+_VERB = (
+    r"(?:查看|读取|分析|使用|统计|参考|根据|依据|结合|对照|考虑|纳入|计入|列入|包含|含|采集|查询|看|查|管|读|用"
+    r"|算(?:进去|在内|上)?)"
+)
+# A lexical ending as in “分别分析” is not the command “别分析”.
+PROHIBIT = r"(?<![分特区识类个差级性告辨])别"
 _NEGATIVE = (
-    rf"(?:(?:不是|不要|不用|不能|不必|不想|不需要|不准|无需|禁止|别|不)(?:再|去|额外|专门)*{_VERB}"
-    r"|不要|不用|无需|排除|去掉|剔除|跳过|略过|忽略|排掉)"
+    rf"(?:(?:不是|不要|不用|不能|不必|不想|不需要|不准|无需|禁止|{PROHIBIT}|不)(?:再|去|额外|专门)*{_VERB}"
+    r"|不要|不用|无需|排除掉?|去掉|剔除|跳过|略过|忽略|排掉)"
 )
-_EXCLUDE = re.compile(
-    _NEGATIVE + r"(?:任何|这段|这条|这期|本期|该|当前|视频\d*|所有|全部|的|昨天|今天|前天)*$"
+_TIME = (
+    r"(?:所有|全部|昨天|今天|前天|本周|这周|\d{4}-\d{2}-\d{2}|"
+    r"(?:最近|过去|近)(?:这)?[0-9零一二两三四五六七八九十半]+个?[天周月]|\d{1,2}点)"
 )
-_TRAILING = re.compile(r"(?:也|全?都)?(?:先|暂时|就)?" + _NEGATIVE + r"[了吧啊]?(?=$|[，,。；;！？!?\n])")
+_MODIFIERS = rf"(?:任何|这段|这条|这期|本期|该|当前|视频\d*|的|{_TIME})*"
+_EXCLUDE = re.compile(_NEGATIVE + _MODIFIERS + "$")
+_TRAILING = re.compile(
+    rf"(?:也|全部|全|都|一概|一律|统统|均|先|暂时|就){{0,3}}(?:{_NEGATIVE}|除外)[了吧啊]?(?=$|[，,。；;！？!?\n])"
+)
+_VISUAL_QUESTION = re.compile(
+    r"(?:片头|片尾|镜头|画面|剧情).{0,24}(?:长啥样|长什么样|什么样|什么颜色|什么形状)"
+)
 _ONLY = re.compile(r"(?:只|仅|单)(?:想?看|要|用|读取|分析|依据|根据|参考|使用|查|读|统计|从)|仅限|限于")
 _REQUEST = re.compile(_VERB + r"|加上|连同|带上|看着|讲讲|描述|根据|依据")
 _ADD_VIDEO = re.compile(r"(?:参考|结合|连同|加上|带上|对照|看看)(?:该|这期|这条|当前|本期|这段|原)?$")
 _MENTION = re.compile(r"(?:提到|提及|吐槽|抱怨|说|反映|讨论|认为|觉得)[^，。！？]{0,10}$")
-_AMBIGUOUS = re.compile(r"(?:不是|并非|不要|不能|不需要)(?:不|别)|(?:别|不要|不用)只看")
+_AMBIGUOUS = re.compile(rf"(?:不是|并非|不要|不能|不需要)(?:不|别)|(?:{PROHIBIT}|不要|不用)只看")
 _NO_FEEDBACK = re.compile(r"没(?:有)?(?:评论|弹幕|留言)(?:了)?(?:帮我|请)?(?:看|分析|讲讲)(?:视频)?画面")
 
 
@@ -39,9 +52,44 @@ class Scope:
     exclusion_only: bool = False
 
 
-def unquoted(message: str) -> str:
+def unquoted(message: str, marker=" ") -> str:
     """Titles and quoted audience text cannot select sources or collection dates."""
-    return _QUOTED.sub(" ", message)
+    return _QUOTED.sub(lambda _: marker, message)
+
+
+def restore_quotes(original: str, masked: str, marker: str) -> str | None:
+    """Reinsert literal spans only if the rewrite preserved every placeholder."""
+    matches = list(_QUOTED.finditer(original))
+    if not marker or marker in original or masked.count(marker) != len(matches):
+        return None
+    literals = iter(matches)
+    return re.sub(re.escape(marker), lambda _: next(literals)[0], masked)
+
+
+def collection_text(message: str) -> str:
+    """An excluded source's qualifiers cannot widen or move the collection window."""
+    text = unquoted(message)
+    # Keep whitespace in datetime pairs. Mark excluded modifiers in the compact
+    # string and map back to the source offsets for the wall-clock parser.
+    positions = [i for i, c in enumerate(text) if not c.isspace()]
+    simple = "".join(text[i] for i in positions)
+    positions.append(len(text))
+    spans = []
+    last = 0
+    for _, start, end in _groups(simple):
+        prefix = _BREAK.split(simple[last:start])[-1]
+        last = end
+        neg = _EXCLUDE.search(prefix)
+        if neg and not re.fullmatch(r"不包?含今天的?", neg[0]):
+            spans.append((start - len(neg[0]), start))
+        if suffix := _TRAILING.match(simple, end):
+            if not neg and (qualifier := re.search(rf"{_TIME}的?$", prefix)):
+                spans.append((start - len(qualifier[0]), start))
+            # “全部” in “弹幕全部排除” quantifies the excluded source, not the date range.
+            spans.append(suffix.span())
+    for start, end in reversed(spans):
+        text = text[: positions[start]] + " " + text[positions[end] :]
+    return text
 
 
 def _groups(text):
@@ -74,6 +122,7 @@ def parse(message: str) -> Scope:
     text = re.sub(r"\s+", "", unquoted(message))
     # "没评论帮我看画面" requests video. "是不是没人评论" still asks about comments.
     text = _NO_FEEDBACK.sub("只看画面", text)
+    text = re.sub(r"(?<=天)不包?含今天", "", text)
     text = re.sub(r"不(?:只|仅|光)(?:是)?", "", text)
     positive, excluded, requested = set(), set(), set()
     only = set()
@@ -100,6 +149,7 @@ def parse(message: str) -> Scope:
     selected = only or positive
     if "VIDEO" in excluded or (only and "VIDEO" not in only):
         visual = False
+        conflict |= bool(_VISUAL_QUESTION.search(text))
     elif "VIDEO" in selected:
         visual = True
     else:

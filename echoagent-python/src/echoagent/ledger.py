@@ -10,7 +10,7 @@ from . import chat_window
 from .catalog import BASELINE, SKILLS, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
-from .task_view import task_view
+from .task_view import SEMANTICS_VERSION, task_view
 
 ACTIVE = {"QUEUED", "RUNNING", "WAITING_OPERATION"}
 
@@ -25,12 +25,16 @@ def fingerprint(value):
     ).hexdigest()
 
 
+def scope_fingerprint(owner, rid, row, scope):
+    return fingerprint([owner, rid, row["request"], row["previous"], scope])
+
+
 def policy(settings, choice, now, deadline):
     # Publish the limits actually enforced by the Python adapter. The hash
     # deliberately excludes credentials, per-request timestamps and user input.
     limits = {
         "schemaVersion": "1",
-        "semanticsVersion": "echovideo-python-v7",
+        "semanticsVersion": SEMANTICS_VERSION,
         "foreground": {
             "maxCalls": MAX_CALLS,
             "tokenLimit": TOKEN_LIMIT,
@@ -362,9 +366,9 @@ class Ledger:
                     raise AgentError("INVALID_OPERATION_STATE")
                 # Persist the selected clause and public inputs, never the Task,
                 # principal, previous evidence or model conversation.
-                scope = dict(message=resolved.message, context=resolved.context, reply_to=resolved.reply_to)
+                scope = resolved.read_scope()
                 row["waitingScope"] = scope
-                row["waitingScopeHash"] = fingerprint([owner, rid, row["request"], row["previous"], scope])
+                row["waitingScopeHash"] = scope_fingerprint(owner, rid, row, scope)
             s["status"] = after
             row["phase"] = phase
             if phase == "waiting_auth":

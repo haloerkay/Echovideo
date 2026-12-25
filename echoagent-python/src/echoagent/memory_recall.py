@@ -12,10 +12,12 @@ MAX_ITEMS = 4
 MAX_BYTES = 4096
 _TOPIC = re.compile(r"#([^#\n]{1,40})#")
 _LITERAL = re.compile(r"\x60[^\x60]*\x60|'[^'\n]*'")
+_REFUSAL = (
+    r"(?:拒绝|禁止|请勿|切勿|无需|不要|别|不允许|不同意|不希望|不需要|不想|不许|不必|不再|"
+    r"不(?:使用|采用|参考|引用|读取|提取|带入|依赖|根据|用)|忽略|跳过|关闭|暂停|忘记)"
+)
 _SKIP = re.compile(
-    r"(?:不要|不用|无需|禁止|别|不想|不许|不必|不再|不允许|请勿).{0,12}(?:记忆|偏好|以前的|过去的|历史|#)"
-    r"|(?:忽略|跳过|关闭|暂停|忘记).{0,8}(?:记忆|偏好|历史)"
-    r"|(?:记忆|偏好).{0,6}(?:别用|不要用|不用|别参考|不要参考)"
+    _REFUSAL + r".{0,24}(?:记忆|偏好|以前的|过去的|历史|#)" + r"|(?:记忆|偏好|历史).{0,12}" + _REFUSAL
 )
 _LIGHT = re.compile(
     r"(?:你好|您好|嗨|哈喽|在吗|早上好|早安|晚上好|晚安|谢谢|多谢|再见|拜拜|好的?|明白了|"
@@ -52,6 +54,12 @@ def _normalized(value):
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
+def declined(message):
+    # Check before stripping quoted strings: a user may quote the setting name.
+    compact = re.sub(r"[\s\u200b-\u200f\ufeff]", "", _normalized(message))
+    return bool(_SKIP.search(compact))
+
+
 def _terms(text):
     terms = set()
     for match in _TERMS.finditer(_FILLER.sub(" ", text)):
@@ -73,7 +81,7 @@ _FACT_QUERY = re.compile(
 def select(message, page, topics, candidates):
     """Rank by scope, lexical relevance, recency and id. Never infer a topic or page."""
     query = _LITERAL.sub(" ", unquoted(message)).strip()
-    if not query or sensitive(message) or _SKIP.search(query) or _LIGHT.fullmatch(query):
+    if not query or sensitive(message) or declined(message) or _LIGHT.fullmatch(query):
         return []
     markers = {name.strip().casefold() for name in _TOPIC.findall(query)}
     exact = {topic["id"] for topic in topics if topic["name"].casefold() in markers}
@@ -120,7 +128,7 @@ def _embeddable(text):
 
 async def for_chat(message, page, topics, candidates, settings, *, contextual=False):
     """Preserve directly matched preferences. Add at most one unambiguous semantic hit."""
-    if not settings.share_preferences:
+    if not settings.share_preferences or declined(message):
         return []
     selected = select(message, page, topics, candidates)
     if not settings.memory_embedding_port or page or contextual or len(selected) >= MAX_ITEMS:
@@ -132,7 +140,6 @@ async def for_chat(message, page, topics, candidates, settings, *, contextual=Fa
     if (
         not _embeddable(message)
         or not _embeddable(query)
-        or _SKIP.search(query)
         or _LIGHT.fullmatch(query)
         or _OPEN.fullmatch(query)
         or _FACT_QUERY.fullmatch(query)

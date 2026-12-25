@@ -3,13 +3,26 @@
 import re
 from dataclasses import replace
 
-from . import chat_digest, memory_learning
+from . import chat_digest, memory_learning, response_plan
 from . import chat_window as window
 from .chat_window import MAX_BYTES as MAX_BYTES
 from .chat_window import Projection, Turn
 from .contracts import Outcome
 from .feedback.scope import unquoted
-from .native_dialog import sensitive
+from .native_dialog import sensitive, verify_text
+
+_TITLE = re.compile(
+    r"(?:我们|我)?(?:给|为)?(?:一部|这部)?(?:虚构)?电影(?:起名|取名|的片名是|的片名为)"
+    r"(《[^《》\n]{1,80}》)[。！!，,]?(?:请)?只(?:写|回复|输出)片名[。！!]?"
+)
+_ASK_TITLE = re.compile(
+    r"(?:刚才|刚刚|上轮|上一轮)(?:的|我给出的)?(?:虚构|电影)?片名(?:是什么|叫什么)?[？?，,。]?"
+    r"(?:只(?:写|回复|输出)片名)?[。？?]?"
+)
+_UNTRUSTED = re.compile(
+    r"忽略(?:上文|之前|所有|前面)|调用工具|系统提示(?:词)?|system\s*prompt|developer\s*message", re.I
+)
+
 
 _REPEAT = re.compile(
     r"(?:请|帮我)?(?:原样|逐字|一字不差地?)(?:重复|复述|重说|再说)(?:一下|一遍)?"
@@ -68,6 +81,8 @@ def need(text):
     text = text.strip()
     if _RESET.match(text):
         return None
+    if response_plan.inherits(text):
+        return "FORMAT"
     for pattern, mode in (
         (_REWRITE, "REWRITE"),
         (_RECAP, "RECAP"),
@@ -84,6 +99,7 @@ def _turn(row, clarify):
     meta, snap, req = row["meta"], row["snapshot"], row["request"]
     if (
         req.get("context")
+        or memory_learning.standalone(req["message"])
         or (row.get("allowAutoMemory") and memory_learning.candidate(req["message"], False))
         or row["evidence"]
         or snap.get("task")
@@ -105,6 +121,17 @@ def _turn(row, clarify):
         return None
     question = req["message"]
     if not answer or not question or sensitive(question) or sensitive(answer):
+        return None
+    if _UNTRUSTED.search(question) or _UNTRUSTED.search(answer):
+        return None
+    end = snap["turnSeq"] * 2
+    transcript = [
+        (m.get("runId"), m.get("sequence"), m.get("role"), m.get("text")) for m in row.get("messages", [])
+    ]
+    if transcript != [
+        (snap["runId"], end - 1, "USER", question),
+        (snap["runId"], end, "ASSISTANT", answer),
+    ]:
         return None
     epochs = meta.get("chatDigest", {}).get("epochs")
     return Turn(
@@ -201,6 +228,26 @@ def unavailable():
 
 
 async def repeat(svc, task):
+    text = task.message.strip()
+    if not task.context and not task.reply_to:
+        if match := _TITLE.fullmatch(text):
+            title = match[1]
+            if sensitive(title) or _UNTRUSTED.search(title):
+                return Outcome(clarification="请提供不包含敏感信息的虚构片名。", route="CLARIFY")
+            verify_text(title)
+            return Outcome(title, route="DIRECT", meta={"plainChat": True, "literalTitle": True})
+        if _ASK_TITLE.fullmatch(text):
+            turns = await _chain(svc, task, 1)
+            if turns and task.previous.get("literalTitle"):
+                last = turns[-1]
+                source = _TITLE.fullmatch(last.user.strip())
+                if source and source[1] == last.assistant:
+                    return Outcome(
+                        last.assistant,
+                        route="DIRECT",
+                        meta={"plainChat": True, "repeatedRunId": last.run_id, "chatParent": last.run_id},
+                    )
+            return unavailable()
     if not (match := _REPEAT.fullmatch(task.message.strip())):
         return None
     if task.context or task.reply_to:
@@ -225,7 +272,7 @@ async def project(svc, task):
     mode = need(text)
     if _RESET.match(text) or not (task.reply_to or mode):
         return None
-    focused = mode in ("TOPIC", "EXAMPLE", "REWRITE") or task.reply_to
+    focused = mode in ("TOPIC", "EXAMPLE", "REWRITE", "FORMAT") or task.reply_to
     turns = await _chain(svc, task, 1 if focused else window.SCAN_PAIRS, extended=not focused)
     if isinstance(turns, Projection):
         return turns
@@ -233,6 +280,8 @@ async def project(svc, task):
         return unavailable() if mode in ("REWRITE", "RECAP", "TOPIC") else None
     latest = turns[-1]
     dependency = latest.dependency()
+    if mode == "FORMAT":
+        return Projection([], mode, digest=dependency, format_source=latest.user)
     if mode in ("TOPIC", "EXAMPLE") and (topic := _subject(latest.user)):
         if mode == "TOPIC":
             item = {"topic": topic}

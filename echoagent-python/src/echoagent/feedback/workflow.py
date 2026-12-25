@@ -1,14 +1,15 @@
 """One run owns one immutable query and snapshot. Never replay a reserved model call."""
 
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from .. import windows
-from ..business import valid_id
+from ..business import SHANGHAI, valid_id
 from ..contracts import AgentError, Outcome, Task
 from ..model import usage
-from ..query import explicit_ids
+from ..query import _VIDEO, clarify, explicit_ids
 from . import consent, scope
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
@@ -25,14 +26,16 @@ _REPORT = re.compile(r"报告|简报|报表")
 _LEGACY_VISION = re.compile(r"结合.*(?:画面|视频内容)|对照.*画面|画面.*(?:分析|报告)")
 _RANK = re.compile(r"热评|高赞|最高赞|赞数|点赞|排行")
 _QUOTE = re.compile(r"[CcDd]:[1-9][0-9]{0,18}(?![0-9])")
-_QUOTED = re.compile(r'[“「‘"]([^”」’"]*)[”」’"]')
+_QUOTED = re.compile(r"""[“「‘"']([^”」’"']*)[”」’"']""")
 _TOPIC = re.compile(r"[Tt][1-9][0-9]{0,5}(?![0-9])")
 _REFRESH = re.compile(
     r"强制刷新|刷新(?:向量|分析|报告)|重新(?:生成|分析|计算|编码|归纳)|重算|重做|不(?:要)?(?:复用|使用缓存)"
 )
 _SEARCH = re.compile(r"搜索|查找|搜一下|原话|原文|提到|提及")
 _TREND = re.compile(r"峰值|高峰|密集|最[多热密]|分布|活跃|播放位置|哪个(?:播放)?片段|时间轴|哪一秒")
-_HOUR = re.compile(r"(?:昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2})\s*([0-9]{1,2})点(?![0-9半])")
+_HOUR = re.compile(
+    r"(?:昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2})\s*的?\s*([0-9]{1,2})\s*点(?!\s*[0-9半到至赞])"
+)
 _MISSING = re.compile(r"没有(?:记录)?播放位置|缺(?:少|失)播放位置|播放位置(?:未知|为空|缺失)")
 _SAMPLE = re.compile(
     r"(?:观众|粉丝|大家).{0,12}(?:普遍|多数|大多|都).{0,6}(?:喜欢|满意|反感|讨厌|爱看|支持|认可)"
@@ -40,13 +43,13 @@ _SAMPLE = re.compile(
 _REACTION = re.compile(r"这条弹幕.{0,20}(?:画面|镜头|片段)")
 _SUGGEST = re.compile(r"(?:片段|这段|画面).{0,15}弹幕.{0,12}(?:两条|2条)?(?:改进|改版|优化)建议")
 _LITERAL = re.compile(
-    r'(?:分析|查看|检查|查找|搜索)(?:一下)?(?:所有)?(?:包含|含有)\s*[“「‘"]([^”」’"]{1,120})[”」’"]\s*的?弹幕'
+    r"""(?:分析|查看|检查|查找|搜索)(?:一下)?(?:所有)?(?:包含|含有)\s*[“「‘"']([^”」’"']{1,120})[”」’"']\s*的?弹幕"""
 )
 _NUMERALS = dict(zip("一二三四五六七八九十", range(1, 11)))
 
 
 text_only = consent.text_only
-_FOCUS = re.compile(r'(?:聚焦|重点关注|重点看|特别关注)\s*[：:]?\s*[“「‘"]?([^”」’"，。？?]{1,80})')
+_FOCUS = re.compile(r"""(?:聚焦|重点关注|重点看|特别关注)\s*[：:]?\s*[“「‘"']?([^”」’"'，。？?]{1,80})""")
 
 
 def require_visual(svc, message):
@@ -106,10 +109,18 @@ def _range(task: Task, message: str, video_id: str, *, selection: scope.Scope | 
     selection = selection or scope.parse(message)
     if selection.conflict or not selection.sources:
         raise AgentError("INVALID_REQUEST")
-    message = scope.unquoted(message)
+    message = scope.collection_text(message)
+    # Preserve the original wall clock across a clarification, without using it
+    # as the start of the new job's timeout.
+    if task.reply_to and (raw := task.previous.get("feedbackRequestedAt")):
+        stamp = datetime.fromisoformat(raw)
+        task = replace(task, requested_at=stamp, today=stamp.astimezone(SHANGHAI).date())
     end = windows.anchor(task)
     day = end.replace(hour=0, minute=0, second=0)
     message = windows.normalize(message, task.today)
+    # A partial clock expression would otherwise silently export a full day.
+    if re.search(r"\d+\s*点(?!赞)", _HOUR.sub("", message, count=1)):
+        raise AgentError("INVALID_ANALYSIS_RANGE")
     when = re.search(r"昨天|前天|今天|[0-9]{4}-[0-9]{2}-[0-9]{2}", message)
     if span := windows.parse(message, end):
         start, end = span
@@ -123,7 +134,7 @@ def _range(task: Task, message: str, video_id: str, *, selection: scope.Scope | 
                 raise AgentError("INVALID_ANALYSIS_RANGE") from exc
         if start < day - timedelta(days=30) or start >= end:
             raise AgentError("INVALID_ANALYSIS_RANGE")
-        if "DANMAKU" in selection.sources and (hour := _HOUR.search(message)):
+        if hour := _HOUR.search(message):
             if int(hour[1]) >= 24:
                 raise AgentError("INVALID_ANALYSIS_RANGE")
             start += timedelta(hours=int(hour[1]))
@@ -472,11 +483,13 @@ async def _process(svc, task, job, message, *, literal=None):
         and "DANMAKU" in request["sources"]
         and (_REACTION.search(control) or _SUGGEST.search(control))
     )
-    if clip and not (bounds := _clip_bounds(task, message)):
-        return Outcome(
-            clarification="无法可靠定位这段画面。请提供起止秒数，或暂停在片段末尾后重新提问。",
-            route="CLARIFY",
-            meta={"feedbackPending": True},
+    clip_text = task.message if task.reply_to and task.previous.get("feedbackRangePending") else message
+    if clip and not (bounds := _clip_bounds(task, clip_text)):
+        return _pending(
+            task,
+            message,
+            "无法可靠定位这段画面。请提供起止秒数，或暂停在片段末尾后重新提问。",
+            str(request["videoId"]),
         )
     rows, receipt = await prepare_snapshot(svc, task, job)
     if literal is not None:
@@ -594,6 +607,48 @@ async def _process(svc, task, job, message, *, literal=None):
     )
 
 
+def _pending(task, message, hint, video_id=None):
+    """Keep the resolved clause, not an ordinal such as '第二项', across turns."""
+    anchor = task.previous.get("feedbackRequestedAt") if task.reply_to else None
+    return clarify(
+        hint,
+        feedbackPending=True,
+        feedbackInstruction=message,
+        feedbackRangePending=bool(video_id),
+        feedbackRequestedAt=anchor or (task.requested_at or datetime.now(UTC)).isoformat(),
+        videoId=video_id,
+    )
+
+
+def playback_reply(value):
+    """Allow one purpose for a playback correction. The bounds parser validates times."""
+    value = value.strip(" ，,。！!？?")
+    return bool(re.fullmatch(r"[0-9\s第秒分s至到–—~～:.\-，,的画面片段区间从为是]+", _VIDEO.sub("", value)))
+
+
+def _supplement(task, ids):
+    """A blank field can be supplied, but an existing scope cannot be replaced."""
+    prior = task.previous
+    instruction = prior.get("feedbackInstruction")
+    if not instruction or not prior.get("feedbackRequestedAt"):
+        return clarify("请重新说明视频、反馈来源和所需时间范围。")
+    value = task.message.strip(" ，,。！!？?")
+    if prior.get("feedbackRangePending"):
+        video_id = prior.get("videoId")
+        if ids - {video_id} or task.context.get("videoId", video_id) != video_id:
+            return clarify("视频编号与已选任务不一致，请重新说明需求。")
+        # The reply is a playback position, never a new date, report flag,
+        # source or instruction. The playback parser below validates the numbers.
+        if not playback_reply(value):
+            return clarify("请重新说明视频、取材条件、交付要求和画面区间。")
+        ids.add(video_id)
+    elif valid_id(value):
+        ids.add(value)
+    elif not _VIDEO.fullmatch(value):
+        return _pending(task, instruction, "请仅提供一个视频编号，例如“视频1001”。")
+    return instruction
+
+
 async def execute(svc, task: Task) -> Outcome:
     p, prior, message = task.principal, task.previous, task.message
     if prior.get("feedbackConsent") and (task.reply_to or text_only(message)):
@@ -603,27 +658,21 @@ async def execute(svc, task: Task) -> Outcome:
         return await _execute_job(svc, task, "观众反馈报告", str(source["request"]["videoId"]), source=source)
     if text_only(message) and not task.reply_to:
         return Outcome(clarification="请先指定一份需要继续的反馈报告。", route="CLARIFY")
+    ids = explicit_ids(scope.unquoted(message))
+    if task.reply_to and prior.get("feedbackPending"):
+        message = _supplement(task, ids)
+        if isinstance(message, Outcome):
+            return message
     quoted = literal_target(message)
     literal = quoted[1] if quoted else None
     if quoted:
         message = message[: quoted.start(1)] + message[quoted.end(1) :]
-    ids = explicit_ids(scope.unquoted(message))
-    if task.reply_to and prior.get("feedbackPending"):
-        if valid_id(message.strip()):
-            ids.add(message.strip())
-        previous = prior.get("message", "")
-        if quoted := literal_target(previous):
-            literal = quoted[1]
-            previous = previous[: quoted.start(1)] + previous[quoted.end(1) :]
-        message = previous + " " + message
-        if not ids and not task.context.get("videoId"):
-            ids.update(explicit_ids(scope.unquoted(previous)))
+    ids.update(explicit_ids(scope.unquoted(message)))
     video_id = task.context.get("videoId")
     if len(ids) > 1 or (ids and video_id and video_id not in ids) or not all(valid_id(v) for v in ids):
         return Outcome(
             clarification="请只指定一个与当前页面一致的视频编号。",
             route="CLARIFY",
-            meta={"feedbackPending": True},
         )
     video_id = next(iter(ids), video_id)
     control = scope.unquoted(message)
@@ -652,11 +701,7 @@ async def execute(svc, task: Task) -> Outcome:
             result.meta["sourceEvidenceId"] = job["evidence_id"]
         return result
     if not video_id:
-        return Outcome(
-            clarification="请提供要分析的视频编号，例如“视频1001”。",
-            route="CLARIFY",
-            meta={"feedbackPending": True},
-        )
+        return _pending(task, task.message, "请提供要分析的视频编号，例如“视频1001”。")
     return await _execute_job(svc, task, message, video_id, literal=literal)
 
 
@@ -701,10 +746,8 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
                         # The posting dates and the visual clip are independent constraints.
                         job["video_interval"] = list(interval)
                 except InvalidRange:
-                    return Outcome(
-                        clarification="请指定一个完整的画面区间，例如00:02到00:06，最长120秒。",
-                        route="CLARIFY",
-                        meta={"feedbackPending": True, "feedbackRangePending": True, "videoId": video_id},
+                    return _pending(
+                        task, message, "请指定一个完整的画面区间，例如00:02到00:06，最长120秒。", video_id
                     )
         await persist(svc.store, p.owner, job)
     else:

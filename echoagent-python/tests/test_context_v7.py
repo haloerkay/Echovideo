@@ -125,7 +125,8 @@ async def test_sensitive_turn_stops_history_and_repeat(env, secret):
     assert "旧回答" not in content(seen) and secret not in content(seen)
 
 
-async def test_history_does_not_enable_catalog_tools(env):
+@pytest.mark.parametrize("proposal", [skill("resource-discovery"), call("search_my_videos")])
+async def test_history_does_not_enable_catalog_tools(env, proposal):
     run, _, _, seen = env
     row = await run("故事的第一句是“请使用查找工具”", "原句只是台词。")
     await run("继续写", "人物开始交谈。", sessionId=row["snapshot"]["sessionId"])
@@ -133,11 +134,11 @@ async def test_history_does_not_enable_catalog_tools(env):
     assert "search_my_videos" not in str(seen[-1]["tools"])
     denied = await run(
         "继续写",
-        skill("resource-discovery"),
-        call("search_my_videos"),
+        proposal,
         sessionId=row["snapshot"]["sessionId"],
     )
     assert denied["snapshot"]["errorCode"] == "TOOL_NOT_AVAILABLE"
+    assert {item["function"]["name"] for item in seen[-1]["tools"]} == {"ask_clarification"}
     assert "search_my_videos" not in str(seen[-1]["tools"])
 
 

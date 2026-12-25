@@ -82,6 +82,11 @@ async def _previous(tx, owner, row, *, earlier=False):
 async def source(tx, owner, row):
     """A source fingerprint, never its text, goes into delivery metadata."""
     msg = row["request"]["message"].strip()
+    inline = learning.inline_batch(msg)
+    if inline is not None:
+        if not inline or row["request"].get("replyToRunId"):
+            return None, None
+        return inline, fingerprint([row["snapshot"]["runId"], msg, inline])
     if batch := _BATCH.fullmatch(msg.rstrip("。！! ")):
         count = int(batch[1].translate(str.maketrans("二两三四", "2234")))
         cursor = row

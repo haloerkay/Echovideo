@@ -4,7 +4,8 @@ import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from . import dialogue, feedback, history, interaction, native_dialog, native_plan, query, video
+from . import dialogue, draft_plan, feedback, history, interaction, native_dialog, native_plan, query, video
+from .actions import reduce_actions
 from .business import valid_id
 from .contracts import AgentError, Outcome, Task
 from .feedback.scope import parse, unquoted
@@ -22,8 +23,8 @@ class Selection:
 
 
 _OTHER_ACCOUNT = re.compile(
-    r"(?:另一个|其他|别的|他人|别人|对方|未授权|外部|竞品)(?:家)?的?(?:未授权|外部|竞品)?"
-    r"(?:创作者|作者|博主|UP主|用户|频道)?(?:账号|帐号|频道|后台|创作者|作者|博主|UP主|视频|作品|投稿)",
+    r"(?:隔壁|另一个|其他|别的|他人|别人|对方|未授权|外部|竞品)(?:家)?的?(?:未授权|外部|竞品)?"
+    r"(?:创作者|作者|博主|UP主|用户|频道)?(?:账号|帐号|频道|后台|创作者|作者|博主|UP主?|用户|视频|作品|投稿)",
     re.I,
 )
 _PRIVATE = re.compile(r"评论|留言|反馈|弹幕|后台|历史报告|差评|私有数据|私密数据")
@@ -42,13 +43,16 @@ _AUDIENCE = re.compile(
     r"最在意|最关心|最喜欢|最讨厌|关心什么|在说|怎么说|评价|建议|反应|交啥作业)"
     r"|(?:底下|下面).{0,8}(?:吵翻|在杠|吵什么|热议)"
 )
-_TECHNIQUE = re.compile(r"长镜头|空镜头|分镜头|定焦镜头|变焦镜头|蒙太奇|景深|剪辑手法|运镜|镜头语言")
+_VAGUE = re.compile(r"(?:麻烦|请|帮我|请帮我)?(?:处理|看看|看一下|分析一下)视频\s*([0-9]+)[。？?！!]*")
+_TECHNIQUE = re.compile(
+    r"对白|构图|分镜|转场|特写|推镜头|拉镜头|跳切|帧率|光圈|焦距|长镜头|空镜头|分镜头|定焦镜头|变焦镜头|蒙太奇|景深|剪辑手法|运镜|镜头语言"
+)
 _KNOWLEDGE = re.compile(r"什么是|是什么|什么意思|解释|介绍|科普|区别|如何|比较|对比|差异|有什么不同")
 _METRIC = re.compile(r"弹幕(?:总?数|量|有多少|有几条)|(?:多少|几)条?弹幕|统计.{0,15}弹幕")
 _ACTION = r"(?:查|统计|写|起草|生成|分析|总结|概括|制作|准备|看|做|出一份)"
 _MULTI = re.compile(
-    r"(?:然后|接着|顺便|同时|另外|之后|并且)"
-    rf"|(?:并|以及|[，,；;])\s*(?=再?(?:帮我)?{_ACTION})"
+    r"(?:然后|接着|顺便|同时|另外|之后|并且|还要)"
+    rf"|(?:并|以及|[，,；;])\s*(?=再?(?:帮我|给我)?{_ACTION})"
 )
 _MATERIAL = re.compile(r"(?:根据|参考|依据|按照|基于|结合|针对|只看|仅看|不要|不用|不看|排除)")
 _LABEL = {
@@ -61,7 +65,9 @@ _PICK = re.compile(r"(?:先|就)?(?:选|做|处理)?第?([一二三四1234])(?:�
 
 
 def _goal(text):
-    if _MATERIAL.search(text) and not re.search(r"查询|统计|写|起草|生成|制作|出份|做个|草稿", text):
+    if _MATERIAL.search(text) and not re.search(
+        r"查询|统计|写|起草|生成|制作|出份|做个|草稿|(?:分析|总结)(?:观众)?(?:反馈|留言|评论|弹幕)", text
+    ):
         return None
     if interaction.matches(text):
         return "interaction"
@@ -88,6 +94,14 @@ def _steps(message):
         for part in clauses
     ):
         return query.clarify("这次有多个要求，请先单独说明要处理的一项任务。")
+    if (
+        len(goals) == 2
+        and goals[0][0] == "feedback"
+        and goals[1][0] == "interaction"
+        and _MATERIAL.match(goals[0][1])
+        and not re.search("然后|顺便|另外|同时", text)
+    ):
+        return []
     if len({kind for kind, _ in goals}) < 2:
         return []
     if text != message or len(goals) != len(clauses):
@@ -96,49 +110,103 @@ def _steps(message):
     return goals
 
 
-async def _choose(svc, t, goals):
+def _video_ids(t):
     ids = query.explicit_ids(t.message)
     if page := t.context.get("videoId"):
         ids.add(page)
-    if len(ids) != 1 or not valid_id(vid := next(iter(ids))) or len(goals) > 4:
-        return query.clarify("请先明确一个视频和一项要处理的任务。")
-    await svc.bridge.require(t.principal, vid, readable=True)
-    labels = "、".join(f"{i}. {_LABEL[kind]}" for i, (kind, _) in enumerate(goals, 1))
+    return ids
+
+
+def _options(t, goals, vid, *, selected=None):
+    # Options are generated from admitted text, never from a client-supplied plan.
+    modes = [kind for kind, _ in goals]
+    labels = "、".join(f"{i}. {_LABEL[kind]}" for i, kind in enumerate(modes, 1))
+    hint = f"{'视频 ' + vid if vid else '本次请求'}有多个任务。{labels}。请回复序号或任务名。"
+    if selected:
+        hint = f"已选{_LABEL[selected[0]]}。请补充一个视频编号，例如“视频1001”。"
     return query.clarify(
-        f"视频 {vid} 有多个任务。{labels}。请回复序号（如“第一项”），这次只执行所选任务。",
-        taskChoices=[kind for kind, _ in goals],
+        hint,
+        taskChoices=modes,
         selectionDay=t.today.isoformat(),
         videoId=vid,
         readable=True,
+        choiceClauses=[part for _, part in goals],
+        selectedGoal=selected[0] if selected else None,
     )
+
+
+async def _choose(svc, t, goals):
+    ids = _video_ids(t)
+    vid = next(iter(ids), None)
+    if len(ids) > 1 or (vid is not None and not valid_id(vid)) or len(goals) > 4:
+        return query.clarify("请先明确一个视频和一项要处理的任务。")
+    if vid:
+        await svc.bridge.require(t.principal, vid, readable=True)
+    return _options(t, goals, vid)
+
+
+def _pick(text, goals):
+    if match := _PICK.fullmatch(text):
+        index = int(native_dialog._NUMBERS.get(match[1], match[1])) - 1
+        return goals[index] if 0 <= index < len(goals) else None
+    matches = []
+    for kind, part in goals:
+        labels = {_LABEL[kind]}
+        if kind == "query":
+            labels.add("弹幕数")
+        if kind == "interaction":
+            draft = draft_plan.parse(part)
+            if draft.kind:
+                labels.add("评论草稿" if draft.kind == "COMMENT" else "弹幕草稿")
+        if text in labels:
+            matches.append((kind, part))
+    return matches[0] if len(matches) == 1 else None
 
 
 def _select(t):
     previous = t.previous
-    pick = _PICK.fullmatch(t.message.strip())
-    steps = _steps(previous["message"])
-    if not pick or not steps or isinstance(steps, Outcome):
-        return query.clarify("未能确认所选任务，请单独重述一个任务及其条件。")
-    n = int(native_dialog._NUMBERS.get(pick[1], pick[1]))
-    vid = previous["videoId"]
+    text = t.message.strip(" ，,。；;！!?？")
+    if text in {"取消", "算了", "都不做"}:
+        return Outcome("已放弃本次选择。", route="DIRECT")
+    vid = previous.get("videoId")
+    page = t.context.get("videoId")
+    clauses = previous.get("choiceClauses", [])
+    modes = previous["taskChoices"]
     if (
-        n > len(steps)
-        or [kind for kind, _ in steps] != previous["taskChoices"]
-        or previous["selectionDay"] != t.today.isoformat()
-        or t.context.get("videoId", vid) != vid
+        previous["runId"] != t.reply_to
+        or previous["status"] != "NEEDS_INPUT"
+        or previous.get("selectionDay") != t.today.isoformat()
+        or (vid and page and page != vid)
+        or not 1 <= len(clauses) <= 4
+        or len(modes) != len(clauses)
+        or [_goal(c) for c in clauses] != modes
     ):
         return query.clarify("原任务的选择、视频或日期已变化，请重新说明需求。")
-    # Reuse only a clause of the user's original request. No model rewrite,
-    # inherited tool results or implicit permission to run subsequent steps.
-    kind, clause = steps[n - 1]
-    return Selection(replace(t, message=clause, reply_to=None, context=t.context or {"videoId": vid}), kind)
+    goals = list(zip(modes, clauses))
+    if previous.get("selectedGoal"):
+        # The selected clause is the only one retained while asking for a video.
+        if len(goals) != 1 or previous["selectedGoal"] != modes[0]:
+            return query.clarify("请重新指定一项任务。")
+        choice = goals[0]
+        match = query._VIDEO.fullmatch(text)
+        vid = match[1] if match else text
+        if not valid_id(vid) or (page and page != vid):
+            return _options(t, goals, None, selected=choice)
+    else:
+        choice = _pick(text, goals)
+        if not choice:
+            return _options(t, goals, vid)
+        if not vid:
+            return _options(t, [choice], None, selected=choice)
+    kind, clause = choice
+    return Selection(
+        replace(t, message=clause, reply_to=None, previous={}, context=t.context or {"videoId": vid}), kind
+    )
 
 
 async def _interpret(svc, t, candidate: Target):
     """Consult the metered model for weak cues only. It can only confirm or abstain."""
-    ids = query.explicit_ids(t.message)
-    if page := t.context.get("videoId"):
-        ids.add(page)
+    ids = _video_ids(t)
     if len(ids) != 1 or not valid_id(vid := next(iter(ids))):
         return native_dialog.intent()
     readable = candidate == "video"
@@ -179,22 +247,53 @@ async def _interpret(svc, t, candidate: Target):
     finally:
         meter.preparing = False
     value = response.get("content")
-    if (
-        isinstance(value, str)
-        and value.strip() == candidate
-        and not response.get("tool_calls")
-        and not response.get("function_call")
-    ):
+    decision = "invalid"
+    if isinstance(value, str) and not response.get("tool_calls") and not response.get("function_call"):
+        if value.strip() in {candidate, "clarify"}:
+            decision = value.strip()
+    # Only the host candidate and an allow-listed result may leave the classifier.
+    if meter.observations:
+        meter.observations[-1]["classification"] = {"candidate": candidate, "decision": decision}
+    if decision == candidate:
         return Selection(t, candidate, plan)
     return clarify
 
 
 async def resolve(svc, t: Task) -> Selection | Outcome:
     text = unquoted(t.message)
+    if (t.reply_to or t.previous.get("candidateIds")) and re.search(
+        r"(?:^|[，,。；;！!？?\s]|第[一二三四五六七八九十0-9]+[项个条部])(?:请|先|还是)?(?:取消(?:操作|任务)?|算了|都不做|不做了)[吧。！! ]*$",
+        text,
+    ):
+        return Outcome("已取消本次选择。", route="DIRECT")
     if (_OTHER_ACCOUNT.search(text) or _OTHER_PRIVATE.search(text)) and _PRIVATE.search(text):
         return query.clarify("我只能读取当前账号有权限的创作者数据，请指定你自己账号下的视频。")
     if not literal_target(t.message) and query.explicit_ids(t.message) - query.explicit_ids(text):
         return query.clarify("引文中的视频编号不能用作操作目标，请在引文外明确指定视频。")
+    if not literal_target(t.message) and not (t.reply_to and t.previous.get("feedbackConsent")):
+        if history.matches(text) and interaction.matches(text):
+            return query.clarify("请分开指定历史回读与草稿任务。")
+        if not history.matches(text) and not (
+            t.reply_to
+            and (
+                t.previous.get("feedbackRangePending")
+                or t.previous.get("draftRangePending")
+                or t.previous.get("taskChoices")
+            )
+        ):
+            result = reduce_actions(t.message)
+            if isinstance(result, Outcome):
+                return result
+            t = replace(t, message=result)
+            text = unquoted(result)
+        if t.reply_to and any(
+            t.previous.get(key)
+            for key in ("feedbackPending", "draftPending", "selectionPending", "videoPending")
+        ):
+            previous = reduce_actions(t.previous["message"])
+            if isinstance(previous, Outcome):
+                return previous
+            t = replace(t, previous={**t.previous, "message": previous})
     selected = None
     if t.reply_to and t.previous.get("taskChoices"):
         selected = _select(t)
@@ -221,15 +320,34 @@ async def resolve(svc, t: Task) -> Selection | Outcome:
                     route="DIRECT",
                 )
             return Outcome("这是一个讨论类问题。当前没有配置对话模型，暂时无法展开回答。", route="DIRECT")
+        if not interaction.matches(text) and parse(text).conflict:
+            return query.clarify(
+                "来源条件冲突，请重新说明任务以及需要的评论、弹幕或画面。", intentPending=True
+            )
         goals = _steps(t.message)
         if isinstance(goals, Outcome):
             return goals
         if goals:
             return await _choose(svc, t, goals)
 
+    if not t.reply_to and (match := _VAGUE.fullmatch(t.message.strip())):
+        t = replace(t, message="视频" + match[1])
     resolved = await native_dialog.resolve(svc, t)
     if isinstance(resolved, Outcome):
         return resolved
+    if (
+        t.reply_to
+        and not resolved.reply_to
+        and not literal_target(resolved.message)
+        and not history.matches(resolved.message)
+    ):
+        # Re-enter task selection after resolving an intent or a video. Binding
+        # a video does not authorize a second action supplied in the same reply.
+        goals = _steps(resolved.message)
+        if isinstance(goals, Outcome):
+            return goals
+        if goals:
+            return await _choose(svc, resolved, goals)
     decision = await _route(svc, resolved)
     if selected and isinstance(decision, Selection) and selected.target != decision.target:
         return query.clarify("所选任务与材料要求不一致，请重新说明这一项需求。")
@@ -269,9 +387,7 @@ async def _route(svc, t):
         return _conversation(svc, t)
     scope = parse(text)
     if scope.conflict:
-        ids = query.explicit_ids(text)
-        if vid := t.context.get("videoId"):
-            ids.add(vid)
+        ids = _video_ids(replace(t, message=text))
         vid = next(iter(ids)) if len(ids) == 1 else None
         return query.clarify(
             "来源条件冲突，请重新说明任务以及需要的评论、弹幕或画面。",

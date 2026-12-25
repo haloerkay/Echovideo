@@ -1,4 +1,19 @@
-# EchoVideo 工程交接 · 2026-12-24
+# EchoVideo 工程交接 · 2026-12-25
+
+**最新接手点**　分支 `haloerkay/round7-integration`，Python 0.7.1。请先读[补强内容、复验与下一步](docs/ROUND7-INTEGRATION.md)，再读[双端对照](docs/DIALOGUE_EVAL.md)。可直接克隆本分支，Java 网站、Java Agent、Vue 与 Python 服务均在仓库内。尚未切换线上流量。
+
+```sh
+git clone --branch haloerkay/round7-integration https://github.com/haloerkay/Echovideo.git
+cd Echovideo
+git log -1 --oneline
+git diff --stat be19ba1..HEAD
+```
+
+新受理和恢复请区分 `echovideo-python-v7.1` 与两份旧 v7 策略。避免把两套实验库互相覆盖。当前优先验证真实提供商的视频工具调用、授权回读以及逐轮业务证据差异。
+
+## 12 月 24 日原始交接
+
+以下内容保留原版本的启动方式、源码定位和实测记录。涉及版本和后续行动时，以顶部整合记录为准。
 
 **接手点为第七轮代码 [3ba45e3](https://github.com/haloerkay/Echovideo/commit/3ba45e3e0d420a1a8beb19ec28d39547600c2cb9)，分支 `haloerkay/docs-project-handoff-review`。** 写交接时，远程 `main` 仍在第六轮 `4688229`。这份交接随单独的文档提交入库。尚未合并、部署或切换用户流量。本文日期和下文的“昨天”均以 `Asia/Shanghai` 为准。
 

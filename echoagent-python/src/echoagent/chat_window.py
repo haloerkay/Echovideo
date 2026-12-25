@@ -54,6 +54,7 @@ class Projection:
     mode: str
     summarized: int = 0
     digest: dict | None = None
+    format_source: str | None = None
 
     def metadata(self):
         return {
