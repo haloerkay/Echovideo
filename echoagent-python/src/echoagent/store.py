@@ -59,6 +59,15 @@ class Tx:
             await self.execute(select(docs.c.body).where(self.scope(owner, ns, key)))
         ).scalar_one_or_none()
 
+    async def get_many(self, owner, ns, keys):
+        """Recheck a bounded set of previously selected documents in one round trip."""
+        rows = await self.execute(
+            select(docs.c.name, docs.c.body).where(
+                docs.c.owner == owner, docs.c.namespace == ns, docs.c.name.in_(keys)
+            )
+        )
+        return dict(rows.all())
+
     async def put(self, owner, ns, key, value):
         if await self.get(owner, ns, key) is None:
             await self.execute(insert(docs).values(owner=owner, namespace=ns, name=key, body=value))

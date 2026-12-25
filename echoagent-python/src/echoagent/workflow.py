@@ -135,7 +135,8 @@ async def model(state: State, runtime: Runtime[Context]):
     await native.checkpoint()
     refs = state.get("refs")
     digest = native.chat_meta.get("chatDigest")
-    if refs or digest:
+
+    async def verify_chat():
         svc = runtime.context.svc
         p = runtime.context.task.principal
         await svc.check_meta(p, {"memoryRefs": refs or []})
@@ -144,6 +145,9 @@ async def model(state: State, runtime: Runtime[Context]):
                 await memory.validate_refs(tx, p.owner, refs)
             if digest:
                 await chat_digest.validate(tx, p.owner, native.task.session_id, digest)
+
+    if refs or digest:
+        await verify_chat()
     meter = usage.get()
     before = (meter.calls, meter.tokens) if meter else (0, 0)
     adapter = runtime.context.svc.model
@@ -170,6 +174,9 @@ async def model(state: State, runtime: Runtime[Context]):
             msg = await native.feedback.plan(adapter, messages, available, native.planning_usage)
         elif step:
             msg = await adapter.invoke(messages, available, required=True)
+        elif refs or digest:
+            # The durable budget reservation can race a deletion or opt-out.
+            msg = await adapter.invoke(messages, available, recheck=verify_chat)
         else:
             msg = await adapter.invoke(messages, available)
     finally:

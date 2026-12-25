@@ -31,6 +31,10 @@ async def authorized(tx, owner, epochs):
     return conf["mode"] == "ON" and epochs == [conf["consentEpoch"], conf["eraseEpoch"]]
 
 
+def chain_hash(turns):
+    return fingerprint([(t.run_id, t.sequence, t.pair(), t.clarification, t.digest_epochs) for t in turns])
+
+
 async def validate(tx, owner, sid, guard):
     if not await authorized(tx, owner, guard["epochs"]):
         raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
@@ -38,6 +42,12 @@ async def validate(tx, owner, sid, guard):
         saved = await tx.get(owner, NAMESPACE, sid)
         if not saved or saved.get("version") != VERSION or fingerprint(saved) != guard["id"]:
             raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+        if "chain" in guard:
+            from .dialogue import verified_chain
+
+            turns = await verified_chain(tx, owner, sid, guard["epochs"], guard.get("pairs"))
+            if not turns or chain_hash(turns) != guard["chain"]:
+                raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
 
 
 def _sample(turns):

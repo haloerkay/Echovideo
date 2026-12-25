@@ -77,6 +77,10 @@ def policy(settings, choice, now, deadline):
         from .chat_digest import policy as digest_policy
 
         limits["context"]["digest"] = digest_policy()
+        if settings.generative_digest:
+            from .generative_digest import policy as generative_policy
+
+            limits["context"]["generative"] = generative_policy()
     if settings.background_memory:
         limits["business"]["backgroundMemory"] = True
     return {

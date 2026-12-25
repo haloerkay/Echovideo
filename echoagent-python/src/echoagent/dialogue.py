@@ -3,7 +3,7 @@
 import re
 from dataclasses import replace
 
-from . import chat_digest, memory_learning, response_plan
+from . import chat_digest, memory_learning, memory_recall, response_plan
 from . import chat_window as window
 from .chat_window import MAX_BYTES as MAX_BYTES
 from .chat_window import Projection, Turn
@@ -150,7 +150,8 @@ async def _chain(svc, task, limit=window.SCAN_PAIRS, *, extended=False):
     parent = task.previous.get("runId")
     if not parent or task.context:
         return []
-    turns = []
+    if svc.settings.generative_digest and memory_recall.declined(task.message):
+        return []
     async with svc.store.transaction() as tx:
         current = await tx.get(owner, "runs", task.run_id)
         session = await tx.get(owner, "sessions", sid)
@@ -174,38 +175,83 @@ async def _chain(svc, task, limit=window.SCAN_PAIRS, *, extended=False):
         cap = chat_digest.SOURCE_BYTES if persist else window.SOURCE_BYTES
         if persist:
             limit = chat_digest.SCAN_PAIRS
-        used = 2
-        normal = 0
-        while parent and index and len(turns) < limit:
-            if parent != runs[index - 1]:
-                break
-            old = await tx.get(owner, "runs", parent)
-            if not old:
-                break
-            snap = old["snapshot"]
-            if (snap["sessionId"], snap["runId"], snap["turnSeq"]) != (sid, parent, index):
-                break
-            dependency = old["meta"].get("chatDigest")
-            if dependency and (not summaries or dependency.get("epochs") != epochs):
-                break
-            if (summaries or old["meta"].get("chatDigest")) and old.get("memoryEpochs") != epochs:
-                break
-            turn = _turn(old, current["request"].get("replyToRunId") == parent)
-            if not turn:
-                break
-            used += window.size(turn.pair()) + bool(turns)
-            if used > cap and turns:
-                break
-            turns.append(turn)
-            if (used <= window.SOURCE_BYTES or len(turns) == 1) and len(turns) <= window.SCAN_PAIRS:
-                normal = len(turns)
-            parent = old["meta"].get("chatParent")
-            if parent != old.get("previous") or used >= cap:
-                break
-            current, index = old, index - 1
-        if persist and (digest := await chat_digest.project(tx, owner, sid, epochs, turns[::-1])):
-            return digest
-    return turns[:normal][::-1]
+        turns, normal = await _collect(tx, owner, sid, current, runs, epochs, summaries, cap, limit)
+        local = await chat_digest.project(tx, owner, sid, epochs, turns[::-1]) if persist else None
+        if persist and svc.settings.generative_digest and not local:
+            # Do not retain an unreachable prefix after a gap in the original transcript.
+            if await tx.get(owner, chat_digest.NAMESPACE, sid):
+                await tx.delete(owner, chat_digest.NAMESPACE, sid)
+        if not local or not svc.settings.generative_digest:
+            return local or turns[:normal][::-1]
+        saved = await tx.get(owner, chat_digest.NAMESPACE, sid)
+    # Model reservations and audits need their own transactions.
+    from .generative_digest import project as generate
+
+    return await generate(svc, task, current, turns[::-1], local, saved)
+
+
+async def _collect(tx, owner, sid, current, runs, epochs, summaries, cap, limit, batch=None):
+    turns = []
+    parent, index = current["previous"], len(runs) - 1
+    used = 2
+    normal = 0
+    while parent and index and len(turns) < limit:
+        if parent != runs[index - 1]:
+            break
+        old = await tx.get(owner, "runs", parent) if batch is None else batch.get(parent)
+        if not old:
+            break
+        snap = old["snapshot"]
+        if (snap["sessionId"], snap["runId"], snap["turnSeq"]) != (sid, parent, index):
+            break
+        dependency = old["meta"].get("chatDigest")
+        if dependency and (not summaries or dependency.get("epochs") != epochs):
+            break
+        if (summaries or old["meta"].get("chatDigest")) and old.get("memoryEpochs") != epochs:
+            break
+        turn = _turn(old, current["request"].get("replyToRunId") == parent)
+        if not turn:
+            break
+        used += window.size(turn.pair()) + bool(turns)
+        if used > cap and turns:
+            break
+        turns.append(turn)
+        if (used <= window.SOURCE_BYTES or len(turns) == 1) and len(turns) <= window.SCAN_PAIRS:
+            normal = len(turns)
+        parent = old["meta"].get("chatParent")
+        if parent != old.get("previous") or used >= cap:
+            break
+        current, index = old, index - 1
+    return turns, normal
+
+
+async def verified_chain(tx, owner, sid, epochs, pairs):
+    """Rebuild the authorized suffix from originals, including any gap in the chain."""
+    session = await tx.get(owner, "sessions", sid)
+    if (
+        not session
+        or not session["runs"]
+        or type(pairs) is not int
+        or not 1 <= pairs <= chat_digest.SCAN_PAIRS
+    ):
+        return []
+    runs = session["runs"]
+    current = await tx.get(owner, "runs", runs[-1])
+    if not current or current.get("memoryEpochs") != epochs:
+        return []
+    snap = current["snapshot"]
+    if (snap["sessionId"], snap["runId"], snap["turnSeq"], snap["status"]) != (
+        sid,
+        runs[-1],
+        len(runs),
+        "RUNNING",
+    ):
+        return []
+    batch = await tx.get_many(owner, "runs", runs[-pairs - 1 : -1])
+    turns, _ = await _collect(
+        tx, owner, sid, current, runs, epochs, True, chat_digest.SOURCE_BYTES, pairs, batch
+    )
+    return turns[::-1]
 
 
 def _number(raw):

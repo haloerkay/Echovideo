@@ -64,13 +64,14 @@ def model_attributes(item):
         "node.type": "MODEL",
         "node.status": {"ERROR": "FAILED", "OK": "SUCCEEDED", "UNSET": "RUNNING"}[result],
         "model.name": item["model"],
-        "model.dispatched": True,
+        "model.dispatched": item.get("dispatched", True),
         "model.usage_state": item["state"],
         "model.input_tokens": item.get("prompt_tokens"),
         "model.output_tokens": item.get("completion_tokens"),
         "model.total_tokens": item.get("total"),
     }
     for key in (
+        "digest",
         "streaming",
         "cache_hit_tokens",
         "cache_miss_tokens",

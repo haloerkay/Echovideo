@@ -95,8 +95,29 @@ class Model:
             if len(meter.observations) == index + 1:
                 meter.observations[index]["proposal"] = decision
 
+    async def summarize(self, messages, schema, recheck):
+        """One optional structured call on the current run, with room left for its answer."""
+        meter = usage.get()
+        if not meter or meter.preparing or meter.proposal_active or meter.active_requests:
+            raise AgentError("DIGEST_UNAVAILABLE")
+        meter.active_requests += 1
+        try:
+            return await self._invoke(
+                meter, messages, response_format=schema, limit=768, digest=True, recheck=recheck
+            )
+        finally:
+            meter.active_requests -= 1
+
     async def invoke(
-        self, messages, tools=None, *, live=False, required=False, response_format=None, limit=None
+        self,
+        messages,
+        tools=None,
+        *,
+        live=False,
+        required=False,
+        response_format=None,
+        limit=None,
+        recheck=None,
     ):
         # A checkpoint or audit can yield before the first observation has been recorded.
         # Reserve the entire request to prevent a parallel proposal sharing its Usage.
@@ -113,6 +134,7 @@ class Model:
                 required=required,
                 response_format=response_format,
                 limit=limit,
+                recheck=recheck,
             )
         finally:
             count.active_requests -= 1
@@ -128,6 +150,8 @@ class Model:
         response_format=None,
         limit=None,
         _proposal=False,
+        digest=False,
+        recheck=None,
     ):
         if live and (tools is not None or not self.stream or not self.live_chat):
             raise AgentError("INVALID_LIVE_REQUEST")
@@ -136,10 +160,10 @@ class Model:
             "model": self.name,
             "messages": messages,
             "max_tokens": reserved,
-            "stream": self.stream and not _proposal,
+            "stream": self.stream and not (_proposal or digest),
         }
         if response_format:
-            if not self.structured or tools or live:
+            if not (self.structured or digest) or tools or live:
                 raise AgentError("INVALID_MODEL_RESPONSE")
             payload["response_format"] = response_format
         if required:
@@ -151,6 +175,9 @@ class Model:
         if tools:
             payload["tools"] = tools
         cost = len(json.dumps(payload, ensure_ascii=False).encode()) + reserved
+        # Reserve the pinned model's completion limit as well as the chat input.
+        if digest and (count.calls + 2 > MAX_CALLS or count.tokens + cost + 32000 + self.limit > TOKEN_LIMIT):
+            raise AgentError("DIGEST_UNAVAILABLE")
         if count.calls >= MAX_CALLS:
             raise AgentError("MODEL_CALL_BUDGET_EXCEEDED")
         if count.tokens + cost > TOKEN_LIMIT:
@@ -159,6 +186,10 @@ class Model:
             await count.checkpoint()
         count.final_stream = None
         span = {"model": self.name, "start": time_ns(), "state": "UNKNOWN", "result": "ERROR"}
+        if digest:
+            span["digest"] = True
+        if recheck:
+            span["dispatched"] = False
         count.observations.append(span)
         count.calls += 1
         count.tokens += cost
@@ -188,6 +219,10 @@ class Model:
                     raise AgentError("MODEL_TOKEN_BUDGET_EXCEEDED")
 
         try:
+            if recheck:
+                await recheck()
+                started = monotonic_ns()
+                span["dispatched"] = True
             async with self.client.stream(
                 "POST",
                 self.url,
@@ -213,13 +248,25 @@ class Model:
                         data.extend(chunk)
                         if len(data) > 1024 * 1024:
                             raise AgentError("INVALID_MODEL_RESPONSE")
-                    raw = structured.decode_object(data) if _proposal else json.loads(data)
+                    raw = structured.decode_object(data) if _proposal or digest else json.loads(data)
                     on_finish(raw["choices"][0].get("finish_reason"), raw.get("usage"))
+                    if digest and len(raw["choices"]) != 1:
+                        raise AgentError("INVALID_MODEL_RESPONSE")
                     if _proposal and len(raw["choices"]) != 1:
                         raise AgentError("INVALID_PLAN_PROPOSAL")
             span["response_ms"] = (monotonic_ns() - started) / 1e6
             choice = raw["choices"][0]
             msg = choice.get("message")
+            if digest and (
+                choice.get("finish_reason") != "stop"
+                or not isinstance(msg, dict)
+                or any(
+                    part.get(field) is not None
+                    for part in (raw, choice, msg)
+                    for field in ("refusal", "tool_calls", "function_call")
+                )
+            ):
+                raise AgentError("INVALID_MODEL_RESPONSE")
             if _proposal and choice.get("finish_reason") == "content_filter":
                 raise AgentError("MODEL_REFUSAL")
             if (

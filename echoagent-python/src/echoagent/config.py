@@ -35,8 +35,13 @@ class Settings:
     model_guided: bool = False
     model_structured: bool = False
     autonomous: bool = False
+    generative_digest: bool = False
 
     def __post_init__(self):
+        if type(self.generative_digest) is not bool:
+            raise ValueError("Invalid digest option")
+        if self.generative_digest and not (self.chat_summaries and (self.model_name or self.model_catalog)):
+            raise ValueError("ECHO_GENERATIVE_DIGEST requires ECHO_CHAT_SUMMARIES=1 and a model")
         if (
             type(self.autonomous) is not bool
             or self.autonomous
@@ -119,5 +124,6 @@ class Settings:
             memory_embedding_min_cosine=float(get("ECHO_MEMORY_EMBEDDING_MIN_COSINE", "0.90")),
             memory_embedding_verify_topic=get("ECHO_MEMORY_EMBEDDING_VERIFY_TOPIC") == "1",
             chat_summaries=get("ECHO_CHAT_SUMMARIES") == "1",
+            generative_digest=get("ECHO_GENERATIVE_DIGEST") == "1",
             background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )
