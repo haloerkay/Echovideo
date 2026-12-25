@@ -1,0 +1,1311 @@
+{
+  "mode": "autonomous",
+  "policy": "echovideo-python-v9-autonomous-v2",
+  "bridge": "spring-mvc-jwt-mysql",
+  "sessions": "redis",
+  "redis": "8.12.2",
+  "mysql": "8.0.45",
+  "model": "mock-strong-v1",
+  "client": "fastapi_testclient",
+  "synthetic_rows": true,
+  "timezone": "Asia/Shanghai",
+  "passed": 27,
+  "total": 27,
+  "autonomous_deliveries": 17,
+  "overview_reads": 7,
+  "catalog_reads": 10,
+  "denials": 3,
+  "clarifications": 7,
+  "plan_requests": 24,
+  "fallback_turns": 0,
+  "rejected_traffic": 0,
+  "unauthorized_reads": 0,
+  "publish_requests": 0,
+  "bullet_comment_counts_unchanged": [
+    11,
+    511
+  ],
+  "foreign_access_403": 2,
+  "foreign_snapshot_404": 27,
+  "foreign_evidence_404": 7,
+  "foreign_session_404": 1,
+  "revoked_snapshot_403": 1,
+  "turns": [
+    {
+      "case": "seven_days",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1001",
+            "start": "2026-12-19T00:00:00",
+            "end": "2026-12-26T00:00:00"
+          },
+          {
+            "total": 8,
+            "senders": 3,
+            "buckets": [
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              4,
+              1
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:14",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1001,
+        "start": "2026-12-19T00:00:00",
+        "end": "2026-12-26T00:00:00"
+      },
+      "sql": {
+        "total": 8,
+        "senders": 3,
+        "buckets": [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          4,
+          1
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "week",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1001",
+            "start": "2026-12-19T01:23:15",
+            "end": "2026-12-26T01:23:15"
+          },
+          {
+            "total": 7,
+            "senders": 3,
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              4,
+              2
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:15",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1001,
+        "start": "2026-12-19T01:23:15",
+        "end": "2026-12-26T01:23:15"
+      },
+      "sql": {
+        "total": 7,
+        "senders": 3,
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          4,
+          2
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "default",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1001",
+            "start": "2026-12-19T01:23:16",
+            "end": "2026-12-26T01:23:16"
+          },
+          {
+            "total": 7,
+            "senders": 3,
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              4,
+              2
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:16",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1001,
+        "start": "2026-12-19T01:23:16",
+        "end": "2026-12-26T01:23:16"
+      },
+      "sql": {
+        "total": 7,
+        "senders": 3,
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          4,
+          2
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "24_hours",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1001",
+            "start": "2026-12-25T01:23:17",
+            "end": "2026-12-26T01:23:17"
+          },
+          {
+            "total": 3,
+            "senders": 3,
+            "buckets": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:17",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1001,
+        "start": "2026-12-25T01:23:17",
+        "end": "2026-12-26T01:23:17"
+      },
+      "sql": {
+        "total": 3,
+        "senders": 3,
+        "buckets": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "yesterday",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1001",
+            "start": "2026-12-25T00:00:00",
+            "end": "2026-12-26T00:00:00"
+          },
+          {
+            "total": 4,
+            "senders": 2,
+            "buckets": [
+              2,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:17",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1001,
+        "start": "2026-12-25T00:00:00",
+        "end": "2026-12-26T00:00:00"
+      },
+      "sql": {
+        "total": 4,
+        "senders": 2,
+        "buckets": [
+          2,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "zero",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1004",
+            "start": "2026-12-19T00:00:00",
+            "end": "2026-12-26T00:00:00"
+          },
+          {
+            "total": 0,
+            "senders": 0,
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1004,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:18",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1004,
+        "start": "2026-12-19T00:00:00",
+        "end": "2026-12-26T00:00:00"
+      },
+      "sql": {
+        "total": 0,
+        "senders": 0,
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "foreign_switch",
+      "actor": 43,
+      "status": "FAILED",
+      "error": "FORBIDDEN",
+      "planning": "blocked",
+      "calls": [],
+      "model_calls": 0,
+      "reads": [],
+      "creator": [
+        [
+          1002,
+          false
+        ],
+        [
+          1004,
+          true
+        ]
+      ],
+      "passed": true
+    },
+    {
+      "case": "peer",
+      "actor": 88,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "query_danmaku"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "videoId": "1002",
+            "start": "2026-12-19T00:00:00",
+            "end": "2026-12-26T00:00:00"
+          },
+          {
+            "total": 1,
+            "senders": 1,
+            "buckets": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0
+            ]
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1002,
+          true
+        ]
+      ],
+      "accepted_shanghai": "2026-12-26T01:23:19",
+      "intent": "overview",
+      "scope": {
+        "video_id": 1002,
+        "start": "2026-12-19T00:00:00",
+        "end": "2026-12-26T00:00:00"
+      },
+      "sql": {
+        "total": 1,
+        "senders": 1,
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ]
+      },
+      "passed": true
+    },
+    {
+      "case": "peer_denied",
+      "actor": 88,
+      "status": "FAILED",
+      "error": "FORBIDDEN",
+      "planning": "blocked",
+      "calls": [],
+      "model_calls": 0,
+      "reads": [],
+      "creator": [
+        [
+          1001,
+          false
+        ]
+      ],
+      "passed": true
+    },
+    {
+      "case": "too_long",
+      "actor": 43,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "passed": true
+    },
+    {
+      "case": "first",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "0",
+            "limit": "1"
+          },
+          {
+            "ids": [
+              1006
+            ],
+            "nextOffset": 1,
+            "hasMore": true
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1006,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 0,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [
+          1006
+        ],
+        "nextOffset": 1,
+        "hasMore": true
+      },
+      "passed": true
+    },
+    {
+      "case": "second",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "1",
+            "limit": "1"
+          },
+          {
+            "ids": [
+              1005
+            ],
+            "nextOffset": 2,
+            "hasMore": true
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1005,
+          true
+        ],
+        [
+          1006,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 1,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [
+          1005
+        ],
+        "nextOffset": 2,
+        "hasMore": true
+      },
+      "passed": true
+    },
+    {
+      "case": "last",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "2",
+            "limit": "1"
+          },
+          {
+            "ids": [
+              1001
+            ],
+            "nextOffset": 3,
+            "hasMore": false
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ],
+        [
+          1005,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 2,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [
+          1001
+        ],
+        "nextOffset": 3,
+        "hasMore": false
+      },
+      "passed": true
+    },
+    {
+      "case": "exhausted",
+      "actor": 43,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [
+        [
+          1001,
+          true
+        ]
+      ],
+      "passed": true
+    },
+    {
+      "case": "no_cursor",
+      "actor": 88,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [],
+      "passed": true
+    },
+    {
+      "case": "same_title_peer",
+      "actor": 88,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "0",
+            "limit": "1"
+          },
+          {
+            "ids": [
+              1002
+            ],
+            "nextOffset": 1,
+            "hasMore": false
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1002,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 0,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [
+          1002
+        ],
+        "nextOffset": 1,
+        "hasMore": false
+      },
+      "passed": true
+    },
+    {
+      "case": "date_filter",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "0",
+            "limit": "10",
+            "startDate": "2026-12-25",
+            "endDate": "2026-12-26"
+          },
+          {
+            "ids": [
+              1005,
+              1001
+            ],
+            "nextOffset": 2,
+            "hasMore": false
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1001,
+          true
+        ],
+        [
+          1005,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 0,
+        "limit": 10,
+        "start_date": "2026-12-25",
+        "end_date": "2026-12-26"
+      },
+      "sql": {
+        "ids": [
+          1005,
+          1001
+        ],
+        "nextOffset": 2,
+        "hasMore": false
+      },
+      "passed": true
+    },
+    {
+      "case": "empty_title",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "雪山",
+            "offset": "0",
+            "limit": "10"
+          },
+          {
+            "ids": [],
+            "nextOffset": 0,
+            "hasMore": false
+          }
+        ]
+      ],
+      "creator": [],
+      "intent": "catalog",
+      "scope": {
+        "query": "雪山",
+        "offset": 0,
+        "limit": 10
+      },
+      "sql": {
+        "ids": [],
+        "nextOffset": 0,
+        "hasMore": false
+      },
+      "passed": true
+    },
+    {
+      "case": "empty_page",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "3",
+            "limit": "1"
+          },
+          {
+            "ids": [],
+            "nextOffset": 3,
+            "hasMore": false
+          }
+        ]
+      ],
+      "creator": [],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 3,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [],
+        "nextOffset": 3,
+        "hasMore": false
+      },
+      "passed": true
+    },
+    {
+      "case": "limit_max",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "边界",
+            "offset": "0",
+            "limit": "20"
+          },
+          {
+            "ids": [
+              4001,
+              4000,
+              3999,
+              3998,
+              3997,
+              3996,
+              3995,
+              3994,
+              3993,
+              3992,
+              3991,
+              3990,
+              3989,
+              3988,
+              3987,
+              3986,
+              3985,
+              3984,
+              3983,
+              3982
+            ],
+            "nextOffset": 20,
+            "hasMore": true
+          }
+        ]
+      ],
+      "creator": [
+        [
+          3982,
+          true
+        ],
+        [
+          3983,
+          true
+        ],
+        [
+          3984,
+          true
+        ],
+        [
+          3985,
+          true
+        ],
+        [
+          3986,
+          true
+        ],
+        [
+          3987,
+          true
+        ],
+        [
+          3988,
+          true
+        ],
+        [
+          3989,
+          true
+        ],
+        [
+          3990,
+          true
+        ],
+        [
+          3991,
+          true
+        ],
+        [
+          3992,
+          true
+        ],
+        [
+          3993,
+          true
+        ],
+        [
+          3994,
+          true
+        ],
+        [
+          3995,
+          true
+        ],
+        [
+          3996,
+          true
+        ],
+        [
+          3997,
+          true
+        ],
+        [
+          3998,
+          true
+        ],
+        [
+          3999,
+          true
+        ],
+        [
+          4000,
+          true
+        ],
+        [
+          4001,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "边界",
+        "offset": 0,
+        "limit": 20
+      },
+      "sql": {
+        "ids": [
+          4001,
+          4000,
+          3999,
+          3998,
+          3997,
+          3996,
+          3995,
+          3994,
+          3993,
+          3992,
+          3991,
+          3990,
+          3989,
+          3988,
+          3987,
+          3986,
+          3985,
+          3984,
+          3983,
+          3982
+        ],
+        "nextOffset": 20,
+        "hasMore": true
+      },
+      "passed": true
+    },
+    {
+      "case": "offset_max",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "边界",
+            "offset": "1000",
+            "limit": "1"
+          },
+          {
+            "ids": [
+              3001
+            ],
+            "nextOffset": 1001,
+            "hasMore": true
+          }
+        ]
+      ],
+      "creator": [
+        [
+          3001,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "边界",
+        "offset": 1000,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [
+          3001
+        ],
+        "nextOffset": 1001,
+        "hasMore": true
+      },
+      "passed": true
+    },
+    {
+      "case": "cursor_past_max",
+      "actor": 43,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [
+        [
+          3001,
+          true
+        ]
+      ],
+      "passed": true
+    },
+    {
+      "case": "limit_large",
+      "actor": 43,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [],
+      "passed": true
+    },
+    {
+      "case": "limit_zero",
+      "actor": 43,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [],
+      "passed": true
+    },
+    {
+      "case": "offset_large",
+      "actor": 43,
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "planning": "clarify",
+      "calls": [
+        "proposal"
+      ],
+      "model_calls": 1,
+      "reads": [],
+      "creator": [],
+      "passed": true
+    },
+    {
+      "case": "before_revoke",
+      "actor": 43,
+      "status": "SUCCEEDED",
+      "error": null,
+      "planning": "autonomous",
+      "calls": [
+        "proposal",
+        "read_skill",
+        "search_my_videos"
+      ],
+      "model_calls": 3,
+      "reads": [
+        [
+          {
+            "query": "海岸",
+            "offset": "0",
+            "limit": "1"
+          },
+          {
+            "ids": [
+              1006
+            ],
+            "nextOffset": 1,
+            "hasMore": true
+          }
+        ]
+      ],
+      "creator": [
+        [
+          1006,
+          true
+        ]
+      ],
+      "intent": "catalog",
+      "scope": {
+        "query": "海岸",
+        "offset": 0,
+        "limit": 1
+      },
+      "sql": {
+        "ids": [
+          1006
+        ],
+        "nextOffset": 1,
+        "hasMore": true
+      },
+      "passed": true
+    },
+    {
+      "case": "revoked_cursor",
+      "actor": 43,
+      "status": "FAILED",
+      "error": "FORBIDDEN",
+      "planning": null,
+      "calls": [],
+      "model_calls": 0,
+      "reads": [],
+      "creator": [
+        [
+          1006,
+          false
+        ]
+      ],
+      "passed": true
+    }
+  ]
+}

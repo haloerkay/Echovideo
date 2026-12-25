@@ -1,0 +1,1062 @@
+{
+  "mode": "site-business",
+  "synthetic": true,
+  "mysql": "8.0.45",
+  "redis": "8.12.2",
+  "sql": {
+    "comments": 2,
+    "danmakuPlaybackMs": [
+      1000,
+      2000,
+      5500,
+      6000
+    ],
+    "clipMs": [
+      2000,
+      6000
+    ],
+    "timezone": "Asia/Shanghai"
+  },
+  "pythonModel": "MockStrongModel",
+  "vision": "fixture-jpeg-colour",
+  "day": "2026-12-25",
+  "javaProfiles": [
+    "demo",
+    "business"
+  ],
+  "jar_sha256": "f069b76a6e4b79f7c7a3ebdb708e183919796faeba43f9e631517cb542922252",
+  "policy": "echovideo-python-v9-autonomous-v2",
+  "python": {
+    "passed": 9,
+    "total": 9,
+    "turns": [
+      {
+        "case": "comments",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT"
+        ],
+        "expectedRows": 2,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT"
+            ],
+            "rows": 2,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "range": true,
+          "report": true,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "planning": "autonomous",
+        "intent": "report",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "prepare_feedback_materials",
+          "generate_feedback_report",
+          "feedback_topics"
+        ],
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 200,
+          "checks": {
+            "html": true,
+            "json": true,
+            "scope": true,
+            "snapshot": true,
+            "originals": true,
+            "grounded": true,
+            "stable": true,
+            "artifact": true,
+            "quotes": true,
+            "range": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": true
+      },
+      {
+        "case": "history",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "history": true,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "planning": "autonomous",
+        "intent": "history",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "read_report",
+          "read_result"
+        ],
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403
+        },
+        "passed": true
+      },
+      {
+        "case": "danmaku",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "DANMAKU"
+        ],
+        "expectedRows": 4,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "DANMAKU"
+            ],
+            "rows": 4,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "range": true,
+          "report": true,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "planning": "autonomous",
+        "intent": "report",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "prepare_feedback_materials",
+          "generate_feedback_report",
+          "feedback_topics"
+        ],
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 200,
+          "checks": {
+            "html": true,
+            "json": true,
+            "scope": true,
+            "snapshot": true,
+            "originals": true,
+            "grounded": true,
+            "stable": true,
+            "artifact": true,
+            "quotes": true,
+            "range": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": true
+      },
+      {
+        "case": "both",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "range": true,
+          "report": true,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "planning": "autonomous",
+        "intent": "report",
+        "calls": [
+          "plan_v1",
+          "prepare_feedback_materials",
+          "generate_feedback_report",
+          "feedback_topics"
+        ],
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 200,
+          "checks": {
+            "html": true,
+            "json": true,
+            "scope": true,
+            "snapshot": true,
+            "originals": true,
+            "grounded": true,
+            "stable": true,
+            "artifact": true,
+            "quotes": true,
+            "range": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": true
+      },
+      {
+        "case": "textOnly",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "range": true,
+          "report": true,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "planning": "autonomous",
+        "intent": "report",
+        "calls": [
+          "plan_v1",
+          "prepare_feedback_materials",
+          "generate_feedback_report",
+          "feedback_topics"
+        ],
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 200,
+          "checks": {
+            "html": true,
+            "json": true,
+            "scope": true,
+            "snapshot": true,
+            "originals": true,
+            "grounded": true,
+            "stable": true,
+            "artifact": true,
+            "quotes": true,
+            "range": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": true
+      },
+      {
+        "case": "grounded",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [
+          [
+            2000,
+            6000
+          ]
+        ],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "range": true,
+          "report": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": true
+        },
+        "planning": "autonomous",
+        "intent": "report",
+        "calls": [
+          "plan_v1",
+          "analyze_video_content",
+          "prepare_feedback_materials",
+          "generate_feedback_report",
+          "feedback_topics"
+        ],
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 200,
+          "checks": {
+            "html": true,
+            "json": true,
+            "scope": true,
+            "snapshot": true,
+            "originals": true,
+            "grounded": true,
+            "stable": true,
+            "artifact": true,
+            "quotes": true,
+            "range": true,
+            "clip": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "objectChanged": {
+          "run": 409,
+          "evidence0": 409,
+          "html": 409,
+          "json": 409
+        },
+        "passed": true
+      },
+      {
+        "case": "quick",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "range": true,
+          "analysisOnly": true,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "planning": "autonomous",
+        "intent": "feedback",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "analyze_feedback",
+          "feedback_topics"
+        ],
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403
+        },
+        "passed": true
+      },
+      {
+        "case": "commentPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": true
+        },
+        "planning": "autonomous",
+        "intent": "draft",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "analyze_video_content",
+          "prepare_comment_draft"
+        ],
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "COMMENT",
+          "items": 2,
+          "positionsMs": [
+            null,
+            null
+          ],
+          "topicLinks": 0,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 409,
+          "evidence0": 409,
+          "preview": 409
+        },
+        "passed": true
+      },
+      {
+        "case": "danmakuPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT"
+        ],
+        "expectedRows": 2,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT"
+            ],
+            "rows": 2,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": true
+        },
+        "planning": "autonomous",
+        "intent": "draft",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "analyze_video_content",
+          "analyze_feedback",
+          "prepare_danmaku_draft"
+        ],
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "DANMAKU",
+          "items": 3,
+          "positionsMs": [
+            2000,
+            2001,
+            2002
+          ],
+          "topicLinks": 3,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "evidence1": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "evidence1": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 409,
+          "evidence0": 409,
+          "evidence1": 409,
+          "preview": 409
+        },
+        "passed": true
+      }
+    ],
+    "renewal": {
+      "paused": "WAITING_OPERATION",
+      "authGeneration": 1,
+      "expiredJWT": 401,
+      "renewal": "RESUMED",
+      "status": "SUCCEEDED",
+      "replaySameRun": true,
+      "snapshotExports": 1,
+      "artifacts": 1,
+      "calls": [
+        "plan_v1",
+        "prepare_feedback_materials",
+        "generate_feedback_report",
+        "feedback_topics"
+      ],
+      "additionalModelCalls": 0
+    },
+    "visionCalls": 1,
+    "publicationCalls": 0,
+    "rejectedCalls": 0,
+    "sqlUnchanged": true
+  },
+  "java": {
+    "passed": 0,
+    "total": 9,
+    "turns": [
+      {
+        "case": "comments",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT"
+        ],
+        "expectedRows": 2,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT"
+            ],
+            "rows": 2,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "receipt": true,
+          "report": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 404,
+          "checks": {
+            "html": true,
+            "json": false
+          },
+          "jsonError": "RESULT_NOT_FOUND"
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "history",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT"
+            ],
+            "rows": 3,
+            "scope": false,
+            "originals": false,
+            "receipt": false
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": false,
+          "history": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 404,
+          "checks": {
+            "html": true,
+            "json": false
+          },
+          "jsonError": "RESULT_NOT_FOUND"
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "danmaku",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "DANMAKU"
+        ],
+        "expectedRows": 4,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "DANMAKU"
+            ],
+            "rows": 4,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "receipt": true,
+          "report": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 404,
+          "checks": {
+            "html": true,
+            "json": false
+          },
+          "jsonError": "RESULT_NOT_FOUND"
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "both",
+        "status": "NEEDS_INPUT",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": false,
+          "snapshot": true,
+          "report": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "otherAccount": {
+          "run": 404
+        },
+        "withdrawn": {
+          "run": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "textOnly",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "receipt": true,
+          "report": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 404,
+          "checks": {
+            "html": true,
+            "json": false
+          },
+          "jsonError": "RESULT_NOT_FOUND"
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "grounded",
+        "status": "FAILED",
+        "error": "TASK_CONSTRAINT_VIOLATION",
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": false,
+          "snapshot": false,
+          "report": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "otherAccount": {
+          "run": 404
+        },
+        "withdrawn": {
+          "run": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "quick",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "expectedRows": 6,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT",
+              "DANMAKU"
+            ],
+            "rows": 6,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 1,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "receipt": true,
+          "analysisOnly": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "report": {
+          "htmlHttp": 200,
+          "jsonHttp": 404,
+          "checks": {
+            "html": true,
+            "json": false
+          },
+          "jsonError": "RESULT_NOT_FOUND"
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "html": 404,
+          "json": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "html": 403,
+          "json": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "commentPreview",
+        "status": "NEEDS_INPUT",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": false,
+          "snapshot": true,
+          "preview": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "previewHttp": 400,
+        "otherAccount": {
+          "run": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "preview": 403
+        },
+        "passed": false
+      },
+      {
+        "case": "danmakuPreview",
+        "status": "FAILED",
+        "error": "INVALID_EVIDENCE",
+        "expectedSources": [
+          "COMMENT"
+        ],
+        "expectedRows": 2,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": false,
+          "snapshot": false,
+          "preview": false,
+          "otherAccount": true,
+          "withdrawn": true
+        },
+        "previewHttp": 400,
+        "otherAccount": {
+          "run": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "preview": 403
+        },
+        "passed": false
+      }
+    ],
+    "publicationCalls": 0,
+    "rejectedCalls": 0,
+    "sqlUnchanged": true
+  }
+}
