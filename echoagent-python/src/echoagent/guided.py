@@ -105,10 +105,10 @@ def next_step(session):
         return None if s.listings else Step("search_my_videos", scope)
     if kind == "history":
         return Step("read_history", scope if scope["query"] else {})
-    if kind == "report" and s.lookup:
+    if kind == "report" and (s.lookup or s.plan.autonomous):
         if not s.report:
             return Step("read_report", scope)
-        name, selector = s.lookup
+        name, selector = s.lookup or ("read_result", dict(section="summary"))
         if any(tool == name for tool, _ in s.completed):
             return None
         return Step(name, dict(result_id=s.report, **selector))

@@ -35,6 +35,8 @@ def ask(job, ref):
 
 
 def digest(job):
+    # Legacy consents were report-only. Preserve their exact fingerprint.
+    intent = [job["report_requested"]] if "report_requested" in job else []
     return fingerprint(
         [
             job["job_id"],
@@ -44,6 +46,7 @@ def digest(job):
             job.get("video_fallback_reason"),
             job.get("focus"),
             job.get("force_refresh"),
+            *intent,
         ]
     )
 
@@ -108,6 +111,6 @@ async def copy_verified(svc, task, source, job):
     await svc.bridge.require(task.principal, str(source["request"]["videoId"]))
     job["manifest"] = await save_chunks(svc.store, owner, job, rows, receipt)
     job["confirmed_from"] = source["job_id"]
-    for field in ("required_version", "focus", "force_refresh", "video_fallback_reason"):
+    for field in ("required_version", "focus", "force_refresh", "video_fallback_reason", "report_requested"):
         if field in source:
             job[field] = source[field]

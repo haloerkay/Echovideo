@@ -85,6 +85,8 @@ class Session:
         self.lookup = guided.exact_lookup(plan, task.message) if enabled else None
         self.guided = bool(plan.autonomous or enabled and (plan.kind in guided.GUIDED or self.lookup))
         self.feedback = FeedbackRun(svc, task, self.scope, guided=self.guided) if plan.waiting else None
+        if self.feedback and plan.autonomous:
+            self.feedback.seal(plan.source_version)
         self.host_skill = None
         self.missing_retries = 0
         self.completed = []
@@ -446,6 +448,8 @@ class Session:
             )
         if name == "read_report":
             page = await history.read_report(svc, t, **args)
+            if self.plan.autonomous and page.get("source_evidence_id") != self.plan.source_evidence:
+                raise AgentError("INVALID_EVIDENCE")
             self.report = reference()
             self.facts[self.report] = page
             return {"evidence_id": self.report, **page}
@@ -486,16 +490,27 @@ class Session:
         if self.feedback:
             return await self.feedback.call(name)
         if name == "analyze_feedback":
-            result = await feedback.prepare_for_draft(svc, t, self.vid, self.scope["feedback_request"])
+            request = self.scope["feedback_request"]
+            result = await feedback.prepare_for_draft(svc, t, self.vid, deepcopy(request))
+            if self.plan.autonomous:
+                constraints.require(
+                    isinstance(result, dict)
+                    and result.get("request") == request
+                    and result.get("videoId") == int(self.vid)
+                    and result.get("demo") is (svc.bridge.base_url is None)
+                )
             if not result.get("topics"):
                 return query.clarify("没有可引用的反馈主题，请调整筛选范围或改用纯视频草稿。")
             self.audience = reference()
             self.facts[self.audience] = result
             return {"evidence_id": self.audience, "topics": result["topics"]}
         if self.plan.kind == "draft":
-            return await interaction.save_preview(
+            preview = await interaction.save_preview(
                 svc, t, name, self.scope["kind"], args["items"], self.evidence(), []
             )
+            if self.scope.get("opening_frame"):
+                preview.text += " 画面依据仅为首帧。"
+            return preview
         raise AgentError("TOOL_NOT_AVAILABLE")
 
     def evidence(self):
@@ -518,13 +533,20 @@ class Session:
                 end,
                 source_version=version,
                 refresh=bool(re.search("重新分析|强制刷新|重新识别", self.task.message)),
+                **({"opening_frame": True} if self.scope.get("opening_frame") else {}),
             )
         except AgentError as exc:
-            if not self.feedback or exc.code not in {"VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE"}:
+            unavailable = {"VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE"}
+            if self.feedback and self.feedback.job.get("require_visual"):
+                unavailable.add("VIDEO_CONTENT_UNAVAILABLE")
+            if not self.feedback or exc.code not in unavailable:
                 raise
             await self.feedback.record_video(None, exc.code)
             return {"status": "VISION_UNAVAILABLE_FALLBACK", "reason": exc.code}
-        constraints.clip(facts, self.vid, version, start, end)
+        if self.plan.autonomous:
+            constraints.verified_clip(self.svc, facts, self.vid, version, start, end)
+        else:
+            constraints.clip(facts, self.vid, version, start, end)
         if self.feedback:
             await self.feedback.record_video(facts)
         self.vision = reference()
@@ -546,7 +568,10 @@ class Session:
             return {"text": data[start:end], "next_offset": end, "complete": end == len(data)}
         source = (self.svc, self.task, facts["source_run_id"], facts["source_evidence_id"])
         if name == "read_result":
-            return await history.read_result(*source, artifact_id=facts["artifact_id"], **params)
+            page = await history.read_result(*source, artifact_id=facts["artifact_id"], **params)
+            if self.plan.autonomous and page != facts:
+                raise AgentError("INVALID_EVIDENCE")
+            return page
         _, rows, _ = await history.authorized_source(*source, facts["artifact_id"])
         result = search_feedback(rows, **params, include_context=False)
         return {

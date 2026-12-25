@@ -10,7 +10,18 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from . import draft_plan, history, preparation, query, read_bindings, structured, targets, windows
+from . import (
+    actions,
+    creation_scope,
+    draft_plan,
+    history,
+    preparation,
+    query,
+    read_bindings,
+    structured,
+    targets,
+    windows,
+)
 from .business import SHANGHAI
 from .contracts import AgentError, Outcome, Task
 from .feedback import scope
@@ -191,6 +202,9 @@ def _ask(reason: str) -> Outcome:
         "catalog_scope": "请说明要搜索的本人视频标题、分页或发布日期范围。",
         "time": "请用明确的日期或起止时间说明统计范围。",
         "video_conflict": "请求与页面中的视频不一致，请确认一个目标视频。",
+        "playback": "请核对视频时长并指定一个有效的播放区间，最长 120 秒。",
+        "count": "请指定唯一的草稿数量，范围为 1 至 10 条。",
+        "sources": "请确认要使用评论、弹幕还是两者，以及是否需要结合画面。",
     }
     return query.clarify(hints.get(reason, "请补充或核对任务条件。"), reason=reason)
 
@@ -202,24 +216,33 @@ _TIME_HINT = re.compile(r"前日|今日|今儿|今天|明日|后日|周前|哪�
 _NO_REPORT = re.compile(
     r"(?:不(?:要|用|必|需|需要)?|无需|禁止|别)(?:再)?(?:生成|做|出|写|创建)?(?:反馈|分析)?(?:报告|简报|报表)"
 )
-_WRITTEN = re.compile("评论|弹幕|反馈|留言|观众|热评|吐槽")
+_WRITTEN = re.compile("评论|弹幕|反馈|留言|观众|热评|吐槽|粉丝反馈")
 _SPEECH = re.compile("转写|字幕|语音识别|逐字稿|对白")
 _VISUAL = re.compile("画面|内容|镜头|片段|开场|出镜|播放|视频概览")
-_HISTORY = re.compile("上次|上轮|之前|刚才|刚刚|历史|前一|再打开")
+_HISTORY = re.compile("上次|上轮|之前|刚才|刚刚|历史|前一|上一?份|打开|回读|调出|回看")
 _REFERENCE = re.compile("同一|上次|上轮|刚才|这条|这部|该视频|这段|那份|那条|改成|换到|那个|它")
 _KIND = {"COMMENT": "smart-comment", "DANMAKU": "smart-danmaku"}
 
 
 def _media(task, vid, conditions, *, transcript=False, feedback=False):
     # Bounds are syntax checks only. Never read a source just to learn its duration in shadow.
+    if creation_scope.excluded_position(task.message):
+        return _ask("playback")
     try:
         playback = Playback.parse(task.message, task.context, vid, transcript=transcript, feedback=feedback)
     except MissingCursor:
         return _ask("missing_cursor")
     except InvalidRange:
         return _ask("playback")
-    if playback.interval:
-        start, end = playback.interval
+    same = creation_scope.SAME_INTERVAL.search(task.message)
+    full = creation_scope.FULL.search(task.message)
+    if sum(map(bool, (playback.interval, playback.anchor_ms, same, full))) > 1:
+        return _ask("playback")
+    if playback.interval or same:
+        interval = playback.interval or creation_scope.previous_interval(task)
+        if not interval:
+            return _ask("playback")
+        start, end = interval
         duration = task.context.get("durationMs")
         if duration is not None and (type(duration) is not int or end > duration):
             return _ask("playback")
@@ -230,9 +253,11 @@ def _media(task, vid, conditions, *, transcript=False, feedback=False):
         conditions["anchor_ms"] = playback.anchor_ms
     elif re.search("区间|时段|这段|那个片段|同一(?:段|片段)", task.message):
         return _ask("playback")
-    elif re.search("全片|整部|完整视频|整段视频", task.message):
-        # A full-video request requires host-verified duration, unavailable in shadow.
-        return _ask("duration")
+    elif full:
+        # This marks an explicit request only. Execution still needs a bounded live source.
+        if transcript:
+            return _ask("duration")
+        conditions["full_video"] = True
     version = task.context.get("sourceVersion")
     if version is not None and (
         task.context.get("videoId") != vid
@@ -245,6 +270,11 @@ def _media(task, vid, conditions, *, transcript=False, feedback=False):
 
 
 def _collection(task, vid, conditions):
+    if creation_scope.SAME_DAY.search(task.message):
+        day = creation_scope.previous_day(task, vid)
+        if not day:
+            return _ask("time")
+        task = replace(task, message=creation_scope.SAME_DAY.sub(day, task.message))
     selection = scope.parse(task.message)
     if selection.conflict or not selection.sources or selection.exclusion_only:
         return _ask("sources")
@@ -255,14 +285,21 @@ def _collection(task, vid, conditions):
     if not task.requested_at:
         return _ask("clock")
     req = audience._range(task, task.message, vid, selection=selection)
+    windows.validate(
+        datetime.fromisoformat(req["start"]), datetime.fromisoformat(req["end"]), windows.anchor(task)
+    )
     conditions.update(
         sources=tuple(req["sources"]), start=req["start"], end=req["end"], vision=visual, report=report
     )
     if visual:
         if issue := _media(task, vid, conditions, feedback=True):
             return issue
-    elif re.search(r"秒|播放范围|播放区间", task.message):
-        return _ask("dual_range")
+    else:
+        try:
+            if Playback.parse(task.message, task.context, vid, feedback=True, current=False).interval:
+                return _ask("dual_range")
+        except InvalidRange:
+            return _ask("dual_range")
     return {"COMMENT": "comment-analysis", "DANMAKU": "danmaku-analysis"}.get(
         selection.sources[0] if len(selection.sources) == 1 else None, "audience-report"
     )
@@ -305,7 +342,9 @@ def _historical(task, vid, conditions):
         or filters.visual is not None
         or not filters.matches({"request": request})
         or history._VIDEO_REPORT.search(text)
-        or re.search("搜索|关键词|查找|原文|原话|主题|提到|提及|第.{1,5}份", text)
+        or history._TOPIC.search(text)
+        or history._ORIGINAL.search(text)
+        or re.search("搜索|关键词|查找|原文|原话|主题|观察|提到|提及|第.{1,5}份", text)
     ):
         return _ask("history_filter")
     conditions.update(
@@ -319,15 +358,36 @@ def _historical(task, vid, conditions):
 
 def _bind_action(step, task, vid, conditions, *, demo, original):
     action, text = step.action, task.message
+    if action in {"feedback", "report", "history", "draft"} and creation_scope.UNBOUND_DURATION.search(text):
+        return _ask("time")
+    if action in {"feedback", "report", "history", "draft"} and creation_scope.unresolved_exclusion(
+        draft_plan.parse(text).material if action == "draft" else text
+    ):
+        return _ask("sources")
+    if action in {"video", "video_report", "feedback", "report", "draft"}:
+        allowed = actions.reduce_actions(text)
+        if isinstance(allowed, Outcome):
+            return _ask("unsupported_scope")
+        if action in {"video_report", "report"} and not audience._REPORT.search(allowed):
+            return _ask("report_scope")
+        if action == "draft" and allowed != text and not draft_plan.parse(allowed).kind:
+            return _ask("draft_scope")
     if _TIME_HINT.search(re.sub(r"不包?含今天", "", text)) or (
-        action != "metric" and re.search(r"同(?:一)?(?:天|日期)", text)
+        action not in {"metric", "feedback", "report"} and creation_scope.SAME_DAY.search(text)
     ):
         # Don't replace an unsupported explicit time with the seven-day default.
         return _ask("time")
     report_requested = bool(audience._REPORT.search(_NO_REPORT.sub("", text)))
     if report_requested and _NO_REPORT.search(text):
         return _ask("report_scope")
-    if action not in {"draft", "conversation"} and "草稿" in text:
+    if report_requested and action != "history" and (_HISTORY.search(text) or history.matches(text)):
+        return _ask("history")
+    if action == "draft" and report_requested:
+        return _ask("report_scope")
+    if action not in {"draft", "conversation"} and (
+        "草稿" in text
+        or (not report_requested and draft_plan.parse(text).kind and preparation._draft_count(text))
+    ):
         return _ask("draft_scope")
     if action in {"metric", "overview"}:
         if report_requested or original != scope.unquoted(original):
@@ -348,6 +408,9 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
         return "resource-discovery"
     if not vid:
         return _ask("video")
+    if action in {"video", "video_report", "feedback", "report", "draft"}:
+        text = creation_scope.spoken_seconds(text)
+        task = replace(task, message=text)
     conditions["video_id"] = int(vid)
     if action == "history":
         return _historical(task, vid, conditions)
@@ -365,11 +428,11 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
     if action == "draft":
         draft = draft_plan.parse(text)
         spec = draft.conditions(task, vid)
-        if not spec or not draft.kind:
+        if not spec or not draft.kind or audience._TOPIC.search(text):
             return _ask("draft_scope")
         if step.count is not None and draft.count != step.count:
             return _ask("count")
-        if draft.count is None and re.search("条", text):
+        if draft.count is None:
             return _ask("count")
         conditions.update(kind=draft.kind, feedback=spec["feedback"])
         if draft.count is not None:
@@ -392,7 +455,7 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
             or report_requested != report
             or _WRITTEN.search(text)
             or not transcript
-            and not _VISUAL.search(text)
+            and not (_VISUAL.search(text) or creation_scope.SAME_INTERVAL.search(text))
         ):
             return _ask("media_scope")
         if issue := _media(task, vid, conditions, transcript=transcript):
@@ -443,7 +506,7 @@ async def compile_proposal(
         not vid
         and facts.get("history_video")
         and proposal.intent not in {"metric", "overview", "catalog"}
-        and (_REFERENCE.search(text) or _HISTORY.search(text))
+        and (_REFERENCE.search(text) or _HISTORY.search(text) or creation_scope.SAME_INTERVAL.search(text))
     ):
         if "换一" in text or "另一" in text:
             return _ask("video")
@@ -486,10 +549,14 @@ async def compile_proposal(
             provenance["video_id"] = source
         if "anchor_ms" in conditions:
             provenance["anchor_ms"] = "page"
+        if "start_ms" in conditions and creation_scope.SAME_INTERVAL.search(clause):
+            provenance["start_ms"] = provenance["end_ms"] = "history"
         if "dates" in conditions and not query._DATE.search(windows.normalize(clause, task.today)):
             provenance["dates"] = "history"
         if "start" in conditions:
-            provenance["start"] = provenance["end"] = "message+clock"
+            provenance["start"] = provenance["end"] = (
+                "history" if creation_scope.SAME_DAY.search(clause) else "message+clock"
+            )
         if step.action == "catalog" and "下一页" in clause:
             provenance.update({key: "history" for key in conditions})
         if step.action == "history":

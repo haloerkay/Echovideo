@@ -309,7 +309,16 @@ async def current_window(svc, p, vid, anchor, source_version):
 
 
 async def analyze(
-    svc, p, video_id, start_ms=None, end_ms=None, source_version=None, *, screen=False, refresh=False
+    svc,
+    p,
+    video_id,
+    start_ms=None,
+    end_ms=None,
+    source_version=None,
+    *,
+    screen=False,
+    refresh=False,
+    opening_frame=False,
 ):
     v = video(svc)
     vid = str(video_id)
@@ -323,11 +332,20 @@ async def analyze(
     policy = materials.policy()
     maximum = 6 if duration <= 90000 else 8 if duration <= 240000 else 12
     key = materials.cache_id(v, p, source, start, end, screen)
+    if opening_frame:
+        check(not screen and (start, end) == (0, 1), "INVALID_PLAYBACK_RANGE")
+        key = digest(["opening-frame-v1", key])
     cache_key = p.owner, "video_cache", key
     cached = None if refresh else await svc.store.get(*cache_key)
 
     async def compute():
-        media = await v.sample(p, source, start, end, maximum)
+        if opening_frame and not v.demo:
+            frame = await v.frame(p, source, 0)
+            media = {"source": source, **window(0, 1), "frames": [frame], "audioBase64": ""}
+        else:
+            media = await v.sample(p, source, start, end, maximum)
+            if opening_frame:
+                media["audioBase64"] = ""
         transcript, text, facts = await understand(v, media, screen)
         changed(await v.source(p, vid) == source)
         result = {
@@ -378,7 +396,7 @@ async def analyze(
                     await asyncio.gather(shared, return_exceptions=True)
     # Joining an existing flight must not borrow the first caller's live authorization.
     changed(await v.source(p, vid) == source)
-    if v.reuse and not screen:
+    if v.reuse and not screen and not opening_frame:
         materials.remember(v, p, source, key, start, end)
     return deepcopy(result)
 

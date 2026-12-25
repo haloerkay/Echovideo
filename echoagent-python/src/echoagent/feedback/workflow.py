@@ -345,7 +345,10 @@ async def _observe(svc, task, job, start=None, end=None):
 
     try:
         facts = await analyze(svc, task.principal, vid, start_ms=start, end_ms=end, source_version=version)
-        constraints.clip(facts, vid, version, start, end)
+        if "report_requested" in job:
+            constraints.verified_clip(svc, facts, vid, version, start, end)
+        else:
+            constraints.clip(facts, vid, version, start, end)
         job["video"] = {
             k: facts[k]
             for k in (
@@ -483,10 +486,11 @@ async def prepare_snapshot(svc, task, job):
 async def _process(svc, task, job, message, *, literal=None):
     request = job["request"]
     control = scope.unquoted(message)
-    report = bool(_REPORT.search(control))
+    report = job.get("report_requested", bool(_REPORT.search(control)))
     clip = (
         not report
         and not literal
+        and ("report_requested" not in job or job.get("include_visual"))
         and not job.get("feedback_only")
         and "DANMAKU" in request["sources"]
         and (_REACTION.search(control) or _SUGGEST.search(control))
@@ -500,6 +504,13 @@ async def _process(svc, task, job, message, *, literal=None):
             str(request["videoId"]),
         )
     rows, receipt = await prepare_snapshot(svc, task, job)
+    if "report_requested" in job and job.get("require_visual"):
+        # A missing clip must never silently turn a grounded request into a text-only result.
+        if question := await _visual_gate(svc, task, job):
+            return question
+        constraints.clip(
+            job["video"], str(request["videoId"]), job["required_version"], *job["video_interval"]
+        )
     if literal is not None:
         matched = [u for u in rows if u.source == "DANMAKU" and literal.casefold() in u.text.casefold()]
         refs = [{"id": u.id, "playbackMs": u.playbackMs} for u in matched[:10]]
@@ -555,7 +566,7 @@ async def _process(svc, task, job, message, *, literal=None):
     job.setdefault("force_refresh", bool(_REFRESH.search(control)))
     if focus := _FOCUS.search(message):
         job["focus"] = focus[1].strip()
-    if job.get("require_visual") and materials.eligible:
+    if job.get("require_visual") and materials.eligible and "report_requested" not in job:
         if question := await _visual_gate(svc, task, job):
             return question
     if not materials.eligible:
@@ -663,7 +674,8 @@ async def execute(svc, task: Task) -> Outcome:
         source = await consent.resolve(svc, task)
         if isinstance(source, Outcome):
             return source
-        return await _execute_job(svc, task, "观众反馈报告", str(source["request"]["videoId"]), source=source)
+        goal = "观众反馈报告" if source.get("report_requested", True) else "观众反馈"
+        return await _execute_job(svc, task, goal, str(source["request"]["videoId"]), source=source)
     if text_only(message) and not task.reply_to:
         return Outcome(clarification="请先指定一份需要继续的反馈报告。", route="CLARIFY")
     ids = explicit_ids(scope.unquoted(message))
@@ -781,6 +793,9 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
             raise AgentError("DEADLINE_EXCEEDED")
         access = targets.VideoAccess(video_id)
         await access.require(svc.bridge, p)
+        if "report_requested" in job and (version := job.get("required_version")):
+            # Renewal must recheck the frozen version before another snapshot or paid analysis.
+            await svc.check_meta(p, access.metadata(version))
         pending_anchor = "video_anchor_ms" in job
         if pending_anchor:
             from ..video.analysis import current_window

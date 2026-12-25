@@ -16,7 +16,7 @@ from .objects import Vault, verify_staged
 from .registry import Registry
 from .store import Store
 from .targets import VideoAccess
-from .task_view import AUTONOMOUS_VERSION, PROJECTED, task_view
+from .task_view import EXPERIMENTS, PROJECTED, task_view
 from .video import start_workers, stop_workers
 
 log = logging.getLogger(__name__)
@@ -128,7 +128,7 @@ class Service:
     def restore(self, row):
         accepted = row["snapshot"].get("executionPolicy")
         if self.settings.autonomous or (
-            isinstance(accepted, dict) and accepted.get("semanticsVersion") == AUTONOMOUS_VERSION
+            isinstance(accepted, dict) and accepted.get("semanticsVersion") in EXPERIMENTS
         ):
             # No compatibility downgrade for a paid experiment or upgrade of a legacy queue.
             current = policy(self.settings, row.get("choice"), None, None)
@@ -377,6 +377,8 @@ class Service:
                     if (
                         error.code not in {"FORBIDDEN", "VIDEO_VERSION_CHANGED"}
                         or task.reply_to
+                        or self.settings.autonomous
+                        and preparation.depends_on_previous(task, prev["meta"])
                         or (
                             error.code == "FORBIDDEN"
                             and (

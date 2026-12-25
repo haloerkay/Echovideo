@@ -22,6 +22,7 @@ class Plan:
     vid: str | None = None
     source_version: str | None = None
     autonomous: bool = False
+    source_evidence: str | None = None
 
     @property
     def skills(self):

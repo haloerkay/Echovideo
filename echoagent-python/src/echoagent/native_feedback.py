@@ -25,6 +25,20 @@ class FeedbackRun:
         self.materials = None
         self.analysis = None
 
+    def seal(self, version):
+        """Restore only the admitted collection and media scope after a credential renewal."""
+        vision = self.scope["vision"]
+        self.job.update(
+            report_requested=self.scope["report"],
+            include_visual=vision,
+            require_visual=vision,
+        )
+        if vision:
+            ensure(version)
+            self.job.update(
+                required_version=version, video_interval=[self.scope["start_ms"], self.scope["end_ms"]]
+            )
+
     async def plan(self, adapter, messages, tools, planning_usage):
         """Charge planner calls separately from text analysis and video. Never replay a planner."""
         meter = usage.get()

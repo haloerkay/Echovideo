@@ -1,8 +1,18 @@
-"""Opt-in read-only planning. A rejected proposal never restarts the legacy planner."""
+"""Opt-in single-goal planning. A rejected proposal never restarts the legacy planner."""
 
 import re
 
-from . import native_dialog, native_plan, planning, preparation, query, read_bindings, targets
+from . import (
+    creation_plan,
+    native_dialog,
+    native_plan,
+    plan_proposal,
+    planning,
+    preparation,
+    query,
+    read_bindings,
+    targets,
+)
 from .contracts import AgentError, Outcome
 from .feedback.scope import unquoted
 from .model import usage
@@ -26,12 +36,16 @@ async def _propose(svc, task):
     if target.conflict or "unambiguous_video" in prepared.missing:
         return query.clarify("请先明确一个视频编号，并核对当前页面。"), "blocked", None, "video_conflict"
     continuing_metric = task.previous.get("metricDate") or task.previous.get("comparedDates")
-    if target.video_id and (
-        any(word in text for word in ("弹幕", "评论", "反馈", "草稿"))
+    private = (
+        plan_proposal._WRITTEN.search(text)
+        or "草稿" in text
         or continuing_metric
         and not re.search("画面|转写|镜头|剧情|视频内容", text)
-    ):
-        await targets.VideoAccess(target.video_id).require(svc.bridge, task.principal)
+    )
+    if target.video_id:
+        await targets.VideoAccess(target.video_id, readable=not private).require(svc.bridge, task.principal)
+    elif private and (prior := query.previous_video(task)):
+        await targets.VideoAccess(prior).require(svc.bridge, task.principal)
 
     proposal = await svc.model.propose(prepared)
     await usage.get().checkpoint()
@@ -48,14 +62,29 @@ async def _propose(svc, task):
         return await _choose(svc, task, goals), "compound", intent, "selection_required"
     if proposal.needs_clarification:
         return query.clarify("请补充要处理的目标、视频和时间范围。"), "clarify", intent, proposal.reason
-    if intent not in native_plan.READS:
-        # Only the original input may enter the legacy path. No arguments, skill or
-        # grants are transferred from an unsupported proposal.
-        return None, "host_fallback", intent, "domain"
-    plan = await native_plan.bind_read(svc, task, prepared, proposal)
+    if intent == "history" and not task.previous:
+        # No proposal can turn a missing historical document into a fresh report.
+        return planning.Selection(task, "history"), "host_fallback", intent, "history"
+    if intent in creation_plan.ACTIONS:
+        plan = await creation_plan.bind(svc, task, prepared, proposal)
+    elif intent in native_plan.READS:
+        plan = await native_plan.bind_read(svc, task, prepared, proposal)
+    else:
+        # A mislabeled transcript or chat may not re-route a rejected creation
+        # request to the legacy planner with broader tools.
+        checked = await plan_proposal.compile_proposal(svc, task, prepared, proposal)
+        if isinstance(checked, Outcome):
+            return checked, "clarify", intent, checked.meta.get("reason", "unbound")
+        if intent == "transcript":
+            frozen = await native_plan.freeze(svc, task, "video")
+            if not frozen or frozen.kind != "transcript":
+                return query.clarify("请提供播放器中的视频版本和转写区间。"), "clarify", intent, "version"
+            return planning.Selection(task, "video", frozen), "host_fallback", intent, "domain"
+        return planning.Selection(task, "conversation"), "host_fallback", intent, "domain"
     if isinstance(plan, Outcome):
         return plan, "clarify", intent, plan.meta.get("reason", "unbound")
-    return planning.Selection(task, "query", plan), "autonomous", intent, None
+    domain = {"report": "history", "video": "video", "draft": "interaction", "feedback": "feedback"}
+    return planning.Selection(task, domain.get(plan.kind, "query"), plan), "autonomous", intent, None
 
 
 async def resolve(svc, task):
@@ -74,6 +103,4 @@ async def resolve(svc, task):
         )
         raise
     await svc.ledger.planning(task, mode, intent=intent, reason=reason)
-    if decision is None:
-        return await planning.resolve(svc, task)
     return decision

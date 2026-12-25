@@ -8,8 +8,8 @@ from . import query, targets, windows
 from .business import java_length, valid_id
 from .feedback import scope
 
-# Number-before-noun is a target only with the explicit “号视频” suffix.
-_NUMBER_FIRST = re.compile(r"(?<![\d月./+-])([0-9]+)\s*号(?:视频|作品)")
+# A demonstrative (这条视频) or explicit 号视频 identifies the noun. A bare count does not.
+_NUMBER_FIRST = re.compile(r"(?<![\d月./+-])([0-9]+)\s*(?:号|这条|这个)(?:视频|作品)")
 _UNSUPPORTED = re.compile(
     r"取消|算了|停止|不查|别查|不要查|不需要查|无需查|不必查|不想查|不要统计|不统计|禁止"
     r"|播放|秒|分钟|片段|画面|转写|草稿|发一条|回执编号|原文|情绪|趋势|反馈|留言|点赞|私信"

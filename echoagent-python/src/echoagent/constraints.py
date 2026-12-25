@@ -27,6 +27,7 @@ def metrics(out: Outcome, vid: str, dates: tuple[str, ...], window: tuple[str, s
 
 
 def clip(facts, vid, version, start, end):
+    require(isinstance(facts, dict))
     require(facts.get("videoId") == int(vid))
     if version is not None:
         require(facts.get("sourceVersion") == version)
@@ -34,6 +35,20 @@ def clip(facts, vid, version, start, end):
         require((facts.get("startMs"), facts.get("endMs")) == (start, end))
     else:
         require(facts.get("startMs") == 0)
+
+
+def verified_clip(svc, facts, vid, version, start, end):
+    """Validate the entire receipt before it may seed another call or a durable preview."""
+    from .video.bridge import video
+    from .video.materials import valid_facts
+
+    clip(facts, vid, version, start, end)
+    source = {"videoId": int(vid), "sourceVersion": version}
+    require(valid_facts(facts, source, start, end, video(svc).model))
+    require(
+        bool(facts["summary"].strip())
+        and facts.get("coverage") in {"SAMPLED_FRAMES", "SAMPLED_FRAMES_AND_AUDIO_TRANSCRIPT"}
+    )
 
 
 def coverage(parts, vid, version, start, end):
@@ -72,6 +87,8 @@ def planned(plan, task, out: Outcome, *, demo: bool):
         require(len(out.evidence) == 1)
         page = out.evidence[0].get("lookup", {}).get("data", {})
         require((page.get("source_run_id"), page.get("artifact_id")) == (cond["run_id"], cond["artifact_id"]))
+        if plan.autonomous:
+            require(page.get("source_evidence_id") == plan.source_evidence)
     elif kind == "transcript":
         require(len(out.evidence) == 1)
         context = out.evidence[0].get("transcript", {}).get("context", {})
