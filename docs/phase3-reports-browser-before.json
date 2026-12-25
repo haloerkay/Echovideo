@@ -1,0 +1,117 @@
+{
+  "mode": "webdemo",
+  "chromium": "153.0.8010.12",
+  "turns": [
+    {
+      "prompt": "给视频1001生成昨天的观众反馈报告，只看评论",
+      "action": "create",
+      "kind": "观众反馈报告",
+      "sourceVerified": true,
+      "live": {
+        "paired": true,
+        "preview": true,
+        "requestedOriginal": true,
+        "toolbar": true,
+        "frameTitle": true,
+        "controls": true
+      },
+      "refreshed": {
+        "paired": true,
+        "preview": true,
+        "requestedOriginal": true,
+        "toolbar": true,
+        "frameTitle": true,
+        "controls": true
+      },
+      "passed": true
+    },
+    {
+      "prompt": "给视频1001生成第2秒到第6秒的视频内容报告",
+      "action": "create",
+      "kind": "视频内容报告",
+      "sourceVerified": true,
+      "live": {
+        "paired": true,
+        "preview": true,
+        "requestedOriginal": true,
+        "toolbar": false,
+        "frameTitle": false,
+        "controls": true
+      },
+      "refreshed": {
+        "paired": true,
+        "preview": true,
+        "requestedOriginal": true,
+        "toolbar": false,
+        "frameTitle": false,
+        "controls": true
+      },
+      "passed": false
+    },
+    {
+      "prompt": "查看上次视频内容报告",
+      "action": "read",
+      "kind": "视频内容报告",
+      "sourceVerified": true,
+      "live": {
+        "paired": true,
+        "preview": false,
+        "requestedOriginal": false,
+        "toolbar": false,
+        "frameTitle": false,
+        "controls": false
+      },
+      "refreshed": {
+        "paired": false,
+        "preview": false,
+        "requestedOriginal": false,
+        "toolbar": false,
+        "frameTitle": false,
+        "controls": false
+      },
+      "passed": false
+    },
+    {
+      "prompt": "查看上次仅评论反馈报告",
+      "action": "read",
+      "kind": "观众反馈报告",
+      "sourceVerified": true,
+      "live": {
+        "paired": true,
+        "preview": false,
+        "requestedOriginal": false,
+        "toolbar": false,
+        "frameTitle": false,
+        "controls": false
+      },
+      "refreshed": {
+        "paired": false,
+        "preview": false,
+        "requestedOriginal": false,
+        "toolbar": false,
+        "frameTitle": false,
+        "controls": false
+      },
+      "passed": false
+    },
+    {
+      "prompt": "给视频1001第2秒到第6秒写一条弹幕草稿",
+      "action": "draft",
+      "kind": "DANMAKU",
+      "sourceVerified": true,
+      "playbackMs": 2500,
+      "live": {
+        "paired": true,
+        "preview": true
+      },
+      "refreshed": {
+        "paired": true,
+        "preview": true
+      },
+      "passed": true
+    }
+  ],
+  "blockedWrites": 0,
+  "passed": 2,
+  "total": 5
+}

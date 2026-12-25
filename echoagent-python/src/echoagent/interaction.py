@@ -18,7 +18,7 @@ from .business import MAX_LONG, SHANGHAI, java_length, valid_id
 from .contracts import AgentError, Outcome, Task
 from .draft_plan import draft_conditions as draft_conditions
 from .feedback.workflow import playback_reply
-from .ledger import load
+from .ledger import fingerprint, load
 from .query import clarify
 
 router = APIRouter()
@@ -141,10 +141,7 @@ async def _propose(
         }
         raw = await svc.model.complete(prompt, json.dumps(payload, ensure_ascii=False))
         try:
-            items = json.loads(raw)["items"]
-            if count and len(items) != count:
-                raise AgentError("INVALID_DRAFT")
-            return items
+            return json.loads(raw)["items"]
         except (ValueError, KeyError, TypeError, RecursionError):
             raise AgentError("INVALID_DRAFT") from None
 
@@ -266,13 +263,31 @@ async def execute(svc, task: Task) -> Outcome:
             return clarify("没有可引用的反馈主题，请调整筛选范围或改用纯视频草稿。")
         evidence.append({"id": "e2", "feedback": feedback})
         tools.append("analyze_feedback")
-    suggestions = await _propose(svc, message, kind, facts, feedback, conditions.get("item_count"))
-    return await save_preview(svc, task, _TOOLS[kind], kind, suggestions, evidence, tools)
+    count = conditions.get("item_count")
+    material = _material_hash(evidence)
+    suggestions = await _propose(svc, message, kind, facts, feedback, count)
+    if count and (not isinstance(suggestions, list) or len(suggestions) != count):
+        raise AgentError("INVALID_DRAFT")
+    return await save_preview(svc, task, _TOOLS[kind], kind, suggestions, evidence, tools, expected=material)
 
 
-async def save_preview(svc, task, tool, kind, suggestions, evidence, tools):
+def _material_hash(evidence):
+    # Only the ledger may attach an owner or run to this run's local evidence.
+    for receipt in evidence:
+        facts = receipt.get("videoContent", receipt.get("feedback"))
+        constraints.require(
+            isinstance(facts, dict) and not {"tenantId", "userId", "owner", "runId"} & facts.keys()
+        )
+    return fingerprint(evidence)
+
+
+async def save_preview(svc, task, tool, kind, suggestions, evidence, tools, *, expected=None):
     """Only host-owned, current-run evidence enters the preview transaction."""
     p = task.principal
+    material = _material_hash(evidence)
+    # Generating suggestions cannot replace the clip or extend the granted topics.
+    if expected is not None:
+        constraints.require(material == expected)
     facts = evidence[0]["videoContent"]
     vid = str(facts["videoId"])
     feedback = evidence[1]["feedback"] if len(evidence) == 2 else None
@@ -299,7 +314,12 @@ async def save_preview(svc, task, tool, kind, suggestions, evidence, tools):
         text += "演示确认只记录模拟结果。"
     elif not svc.allow_publish:
         text += "当前环境未启用真实发布。"
-    meta = {"videoId": vid, "videoEvidence": {"videoId": vid, "sourceVersion": facts["sourceVersion"]}}
+    meta = {
+        "videoId": vid,
+        "videoEvidence": {"videoId": vid, "sourceVersion": facts["sourceVersion"]},
+        "draftPreviewHash": fingerprint(record),
+        "draftMaterialHash": material,
+    }
     return Outcome(text, evidence=evidence, meta=meta, tools=[*tools, tool])
 
 
@@ -314,6 +334,23 @@ def _verify(draft, row, demo):
     """Never reconstruct a missing frozen payload or infer success from the state alone."""
     kind, video, state = draft["kind"], draft["videoId"], draft["state"]
     basis, interval = draft["basis"], draft["interval"]
+    for receipt in row["evidence"]:
+        owner = receipt["owner"]
+        if (
+            receipt["runId"] != draft["runId"]
+            or (owner["tenantId"], owner["userId"]) != (draft["tenantId"], draft["userId"])
+            or owner["videoIds"] != [int(video)]
+        ):
+            raise ValueError
+    # Old drafts predate these bindings. A confirmed selection may include
+    # edits and a subset of items, but its supporting evidence must stay intact.
+    meta = row["meta"]
+    if "draftMaterialHash" in meta or "draftPreviewHash" in meta:
+        local = [{k: v for k, v in fact.items() if k not in {"owner", "runId"}} for fact in row["evidence"]]
+        if fingerprint(local) != meta["draftMaterialHash"]:
+            raise ValueError
+        if draft["confirmed"] is None and fingerprint(draft) != meta["draftPreviewHash"]:
+            raise ValueError
     evidence = {fact["id"]: fact for fact in row["evidence"]}
     facts = evidence[basis["videoEvidenceId"]]["videoContent"]
     if (

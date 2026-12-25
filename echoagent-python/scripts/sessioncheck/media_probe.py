@@ -92,14 +92,31 @@ def wait_for_storage(proc, data, client):
     raise RuntimeError("Private MinIO failed to initialize")
 
 
-@contextmanager
-def media(work, server, ffmpeg, port):
+def clips(work, ffmpeg):
     bin_dir = work / "tools"
     bin_dir.mkdir()
     binary = bin_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     shutil.copy2(ffmpeg.resolve(strict=True), binary)
     original = clip(binary, work, "red", "blue")
     replacement = clip(binary, work, "blue", "red")
+    return original, replacement
+
+
+def site_env(work, user, password, port, bucket):
+    return dict(
+        SITE_MEDIA_USER=user,
+        SITE_MEDIA_PASSWORD=password,
+        SITE_MEDIA_PORT=str(port),
+        SITE_MEDIA_BUCKET=bucket,
+        SITE_PROCESSOR_PASSWORD=secrets.token_hex(24),
+        SITE_PROCESSING_TOKEN=secrets.token_hex(32),
+        PATH=str(work / "tools") + os.pathsep + os.environ["PATH"],
+    )
+
+
+@contextmanager
+def media(work, server, ffmpeg, port):
+    original, replacement = clips(work, ffmpeg)
     store = work / "minio"
     store.mkdir()
     endpoint = f"{HOST}:{port}"
@@ -127,15 +144,7 @@ def media(work, server, ffmpeg, port):
         client = Minio(endpoint, user, password, secure=False)
         wait_for_storage(proc, store, client)
         client.make_bucket(bucket)
-        site = dict(
-            SITE_MEDIA_USER=user,
-            SITE_MEDIA_PASSWORD=password,
-            SITE_MEDIA_PORT=str(port),
-            SITE_MEDIA_BUCKET=bucket,
-            SITE_PROCESSOR_PASSWORD=secrets.token_hex(24),
-            SITE_PROCESSING_TOKEN=secrets.token_hex(32),
-            PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-        )
+        site = site_env(work, user, password, port, bucket)
         objects = Objects(proc, client, site, original, replacement)
         objects.upload()
         yield objects
@@ -227,6 +236,17 @@ def verify_media(work, url, sql, objects, owner, other, finish):
     )
     settings = Settings(bridge_url=url, database="sqlite+aiosqlite:///" + (work / "media.db").as_posix())
     calls, key = [], secrets.token_hex(32)
+    read_http = {}
+
+    def verify_reads(client, stage, endpoints, status, headers=None, code=None):
+        labels = ("snapshot", "sse", "artifacts", "evidence", "html", "messages")
+        read_http[stage] = {}
+        for label, path in zip(labels, endpoints, strict=True):
+            response = client.get(path, headers=headers)
+            read_http[stage][label] = response.status_code
+            assert response.status_code == status, (stage, label, response.status_code)
+            if code:
+                assert response.json() == {"code": code, "message": code}
 
     def bridge(path, *, status=200, headers=None, **params):
         response = httpx.get(
@@ -331,7 +351,8 @@ def verify_media(work, url, sql, objects, owner, other, finish):
             assert not calls
             paths, original = report(client, "media-original", version, colours, 1)
             assert len(calls) == 1
-            assert all(client.get(p, headers=other).status_code == 404 for p in paths)
+            verify_reads(client, "owner", paths, 200)
+            verify_reads(client, "differentAccount", paths, 404, headers=other)
             sql("UPDATE video SET status=1 WHERE video_id=1004;")
             assert bridge("video-source", status=403, headers=other)["code"] == "FORBIDDEN"
             assert bridge("video-source") == source
@@ -360,13 +381,13 @@ def verify_media(work, url, sql, objects, owner, other, finish):
             assert record["chunks"][0]["sampledAtMs"] == POINTS and len(calls) == 1
             assert client.get(index, headers=other).raise_for_status().json()["status"] == "NOT_INDEXED"
 
-            def denied(status, code):
-                for req in [submit(client, "media-original"), *(client.get(p) for p in paths)]:
-                    assert req.status_code == status, (req.request.url.path, req.status_code)
-                    assert req.json() == {"code": code, "message": code}
+            def denied(stage, status, code):
+                replay = submit(client, "media-original")
+                assert replay.status_code == status and replay.json() == {"code": code, "message": code}
+                verify_reads(client, stage, paths, status, code=code)
 
             sql("UPDATE video SET is_delete=1 WHERE video_id=1004;")
-            denied(403, "FORBIDDEN")
+            denied("withdrawn", 403, "FORBIDDEN")
             sql("UPDATE video SET is_delete=0 WHERE video_id=1004;")
             # Replace the bytes under the same object key and duration without touching the DB.
             objects.upload(reverse=True)
@@ -377,15 +398,15 @@ def verify_media(work, url, sql, objects, owner, other, finish):
             assert client.post(video + "/transcript/query", json=query).status_code == 409
             stale = bridge("video-content-frame", status=409, version=version, atMs=500)
             assert stale["code"] == "VIDEO_VERSION_CHANGED"
-            denied(409, "VIDEO_VERSION_CHANGED")
+            denied("objectChanged", 409, "VIDEO_VERSION_CHANGED")
             assert len(calls) == 1
             fresh_paths, replaced = report(client, "media-replaced", latest, colours[::-1], 1)
             assert len(calls) == 2
             httpx.get(
                 url + "/user/logout", params={"userId": 43}, headers=owner, trust_env=False
             ).raise_for_status()
-            denied(401, "UNAUTHORIZED")
-            assert all(client.get(p).status_code == 401 for p in fresh_paths)
+            denied("logout", 401, "UNAUTHORIZED")
+            verify_reads(client, "logoutNewVersion", fresh_paths, 401, code="UNAUTHORIZED")
             assert bridge("video-source", status=401)["code"] == 401  # Website JWT interceptor
     result = {
         "provider": MODEL,
@@ -399,6 +420,8 @@ def verify_media(work, url, sql, objects, owner, other, finish):
         "index": [record["status"], stale_index["status"]],
         "transcript": {"status": pending["status"], "missingRanges": pending["missingRanges"]},
         "readEndpoints": len(paths),
+        "observedHttp": read_http,
         "assertedHttp": {"differentAccount": 404, "withdrawn": 403, "objectChanged": 409, "logout": 401},
     }
     print("MEDIA_RESULT " + json.dumps(result, ensure_ascii=False, sort_keys=True))
+    return result

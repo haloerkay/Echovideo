@@ -12,9 +12,36 @@ from echoagent import video
 from echoagent.app import build_app
 from echoagent.config import Settings
 from echoagent.service import Service
+from echoagent.video.materials import policy
 
 
 def sql(statement):
+    if os.name == "nt":
+        port = int(Path("port").read_text())
+        return (
+            subprocess.check_output(
+                [
+                    sys.argv[1],
+                    "--no-defaults",
+                    "--protocol=TCP",
+                    "--host=127.0.0.1",
+                    f"--port={port}",
+                    "--user=processor",
+                    "--batch",
+                    "--skip-column-names",
+                    "--default-character-set=utf8mb4",
+                    "bridgecheck",
+                ],
+                env={
+                    **os.environ,
+                    "MYSQL_PWD": Path("writerpw").read_text(),
+                    "MYSQL_TEST_LOGIN_FILE": str(Path.cwd() / "unused"),
+                },
+                input=statement.encode("utf-8"),
+            )
+            .decode("utf-8")
+            .strip()
+        )
     process = subprocess.run(
         [
             sys.argv[1],
@@ -51,11 +78,20 @@ class PublicationTransport(httpx.AsyncHTTPTransport):
 
 
 async def synthetic(*args, **kwargs):
+    samples = [1000, 11000, 21000]
     return {
+        "kind": "video-content-v1",
+        "model": "synthetic-writecheck",
+        "sampling": policy(),
+        "sampledAtMs": samples,
+        "transcript": "",
+        "transcriptSegments": [],
+        "transcriptPrecision": "CLIP",
+        "coverage": "SAMPLED_FRAMES",
         "videoId": 1001,
         "startMs": 0,
         "endMs": 30000,
-        "moments": [],
+        "moments": [{"atMs": ms, "observation": "合成场景"} for ms in samples],
         "summary": "临时合成样本",
         "sourceVersion": "b" * 64,
     }
@@ -111,6 +147,7 @@ async def check_kind(app, client, principal, kind, initial):
 
     bullet = kind == "DANMAKU"
     label = "弹幕" if bullet else "评论"
+    before_preview = await calls()
     made = await client.post("/api/agent/runs", json={"message": f"给视频1001写{label}草稿"})
     assert made.status_code == 202, made.text
     snap = made.json()
@@ -126,6 +163,7 @@ async def check_kind(app, client, principal, kind, initial):
         items[0]["playbackMs"], items[1]["playbackMs"] = 1, 29999
     batch = {"videoId": "1001", "kind": kind, "items": items}
     start = await calls()
+    assert start == before_preview, "Preview unexpectedly sent a publication request"
     counts(*initial)
     assert (await submit(batch, outsider)).status_code == 403
     assert (await submit(batch, {"Authorization": "Bearer invalid"})).status_code == 401
@@ -143,17 +181,12 @@ async def check_kind(app, client, principal, kind, initial):
     counts(*written)
     # A new first item must roll back if the second ID already has different content.
     conflict = await submit({**batch, "items": [items[0], {**extra[1], "text": "已有编号换内容"}]})
-    if bullet:
-        assert (
-            conflict.status_code == 500 and conflict.json()["fixtureException"] == "IllegalArgumentException"
-        )
-    else:
-        assert conflict.status_code == 409 and conflict.json()["code"] == "DRAFT_CONFLICT"
+    assert conflict.status_code == 409 and conflict.json() == {"code": "DRAFT_CONFLICT"}
     counts(*written)
     assert await calls() == start + 5
     print(
         kind,
-        "PASS wrong author, invalid auth, rollback, concurrent SQL replay, conflict rollback",
+        "PASS wrong author, invalid auth, rollback, concurrent SQL replay, conflict 409 DRAFT_CONFLICT rollback",
         flush=True,
     )
 
@@ -193,6 +226,7 @@ async def check_kind(app, client, principal, kind, initial):
     frozen = (await client.get(path)).json()
     assert frozen["state"] == "PUBLISHING" and frozen["items"] == items
     assert (await confirm(items[::-1])).status_code == 409
+    assert (await confirm([items[0], draft["items"][2]])).status_code == 409
     assert await calls() == before + 4
     counts(*final)
     responses = await asyncio.gather(confirm(), confirm(), confirm())
@@ -216,7 +250,7 @@ async def check_kind(app, client, principal, kind, initial):
             )
     print(
         kind,
-        "PASS deletion, concurrent timeout, revoked retry, process exit after ACK, explicit frozen replay",
+        "PASS no preview write, deletion, timeout, revoked retry, exit after ACK, reorder and replacement conflicts, explicit frozen replay",
         flush=True,
     )
     return final

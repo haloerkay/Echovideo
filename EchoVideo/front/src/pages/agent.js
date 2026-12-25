@@ -80,6 +80,7 @@ export async function readAgentEvents(id, after, signal, consume, onOpen) {
 }
 
 export async function getAssistantModels() { return [] }
+export async function getAgentReportReference() { return null }
 export async function getAssistantCapabilities() { return { videoContext: false, creatorTools: false } }
 const unavailable = async () => { throw new Error('体验版仅支持本地回放') }
 export {

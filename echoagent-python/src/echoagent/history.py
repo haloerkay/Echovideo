@@ -8,9 +8,11 @@ from uuid import uuid4
 from . import targets
 from .business import MAX_LONG, java_length
 from .contracts import AgentError, Outcome, Task
+from .feedback import scope
 from .feedback.reading import original_text
 from .feedback.snapshot import compact
 from .feedback.stores import JOBS, load_chunks
+from .feedback.workflow import collection_window
 from .query import clarify
 from .video.chat import period
 from .video.playback import InvalidRange, bounds
@@ -28,7 +30,8 @@ _ORDINAL = re.compile(r"第([1-9][0-9]{0,4}|[一二三四五六七八九十])个
 _ORIGINAL = re.compile(r"[CD]:[1-9][0-9]{0,18}", re.IGNORECASE)
 _TOPIC = re.compile(r"T[1-9][0-9]{0,5}", re.IGNORECASE)
 _VIDEO_REPORT = re.compile(r"(?:画面|片段|内容|视频)\s*(?:的\s*)?(?:(?:分析)?报告|分析结果)")
-_FEEDBACK_REPORT = re.compile(r"观众|反馈|评论|弹幕|主题|原文|原话|观察")
+_WRITTEN = re.compile(r"评论|热评|留言|弹幕")
+_FEEDBACK_REPORT = re.compile(r"观众|反馈|主题|原文|原话|观察")
 
 
 def matches(message: str) -> bool:
@@ -51,6 +54,54 @@ class _VideoReport:
     interval: tuple[int, int] | None
 
 
+def _control(message: str) -> str:
+    """A title or a search term is not a selector for the source report."""
+    unquoted = scope.unquoted(message)
+    if unquoted != message:
+        return unquoted
+    head, sep, tail = unquoted.partition("报告")
+    return head + sep + re.sub(r"(?:搜索|搜一下|查找|关键词|提到|提及)[^，。？?]*", " ", tail, count=1)
+
+
+@dataclass(frozen=True)
+class _FeedbackFilter:
+    sources: tuple[str, ...] | None = None
+    visual: bool | None = None
+    window: tuple[str, str] | None = None
+    interval: tuple[int, int] | None = None
+
+    @classmethod
+    def parse(cls, task, message):
+        selection = scope.parse(message)
+        if selection.conflict:
+            return None
+        try:
+            window = collection_window(task, message)
+            # The collection window cannot establish when the document was written.
+            if window and re.search(
+                r"(?:天|周|月|日|号|点|\d)\s*(?:刚|所)?(?:生成|制作|创建|导出|写)", message
+            ):
+                return None
+            return cls(
+                selection.sources if not selection.sources or _WRITTEN.search(message) else None,
+                selection.visual,
+                window,
+                bounds(message, feedback=window is not None),
+            )
+        except (AgentError, InvalidRange):
+            return None
+
+    def matches(self, job):
+        request = job["request"]
+        video = job.get("video") or {}
+        return (
+            (self.sources is None or tuple(request["sources"]) == self.sources)
+            and (self.visual is None or bool(video) == self.visual)
+            and (self.window is None or (request["start"], request["end"]) == self.window)
+            and (self.interval is None or (video.get("startMs"), video.get("endMs")) == self.interval)
+        )
+
+
 async def latest_job(svc, task: Task, report: bool) -> dict | None:
     """Only feedback jobs can enter the model's feedback tools and keyword search."""
     source = await _latest_source(svc, task, report)
@@ -61,16 +112,21 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
     """Resolve a candidate only. Reauthorize before exposing any facts."""
     # Match the explicitly requested video before selecting a previous run.
     # Do not skip a denied candidate and fall back to an older version.
-    subject = targets.resolve(task.message, task.context.get("videoId"))
+    message = _control(task.message)
+    subject = targets.resolve(message, task.context.get("videoId"))
     if subject.conflict:
         raise AgentError("TASK_CONSTRAINT_VIOLATION")
-    message = task.message
-    feedback_only = not report or any(rx.search(message) for rx in (_FEEDBACK_REPORT, _TOPIC, _ORIGINAL))
-    try:
-        interval = None if feedback_only else bounds(message)
-    except InvalidRange:
+    filters = _FeedbackFilter.parse(task, message) if report else _FeedbackFilter()
+    if filters is None:
         return None
-    video_only = interval is not None or bool(_VIDEO_REPORT.search(message))
+    feedback_only = (
+        not report
+        or bool(filters.sources)
+        or filters.window is not None
+        or any(rx.search(message) for rx in (_FEEDBACK_REPORT, _TOPIC, _ORIGINAL))
+    )
+    interval = None if feedback_only else filters.interval
+    video_only = filters.sources == () or interval is not None or bool(_VIDEO_REPORT.search(message))
     if video_only and feedback_only:
         return None
     for rid in reversed((await _prior_ids(svc, task))[-_WINDOW:]):
@@ -98,9 +154,27 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
             raise AgentError("STORAGE_CORRUPT")
         if subject.video_id and str(job["request"]["videoId"]) != subject.video_id:
             continue
+        if not filters.matches(job):
+            continue
         if (await svc.owned(task.principal, rid))["status"] == "SUCCEEDED":
             return job
     return None
+
+
+def _report_receipt(row):
+    receipts = [event["data"] for event in row["events"] if event["type"] == "ARTIFACT_READY"]
+    if len(receipts) != 1:
+        raise AgentError("RESULT_NOT_FOUND", 404)
+    receipt = receipts[0]
+    aid, rid = receipt.get("artifact_id"), row["snapshot"]["runId"]
+    if (
+        not isinstance(aid, str)
+        or not re.fullmatch(r"rp_[0-9a-f-]{36}", aid)
+        or receipt.get("media_type") != "text/html"
+        or receipt.get("url") != f"/api/agent/runs/{rid}/reports/{aid}"
+    ):
+        raise AgentError("RESULT_NOT_FOUND", 404)
+    return aid
 
 
 async def _open_video_report(svc, task, source):
@@ -108,16 +182,14 @@ async def _open_video_report(svc, task, source):
     rid, vid, p = source.run_id, source.video_id, task.principal
     row = await svc.record(p, rid)
     snap, meta = row["snapshot"], row["meta"]
-    receipts = [event["data"] for event in row["events"] if event["type"] == "ARTIFACT_READY"]
     if (
         (snap["sessionId"], snap["runId"], snap["status"]) != (task.session_id, rid, "SUCCEEDED")
         or not vid
         or meta.get("videoId") != vid
         or not meta.get("readable")
-        or len(receipts) != 1
     ):
         raise AgentError("RESULT_NOT_FOUND", 404)
-    aid = receipts[0]["artifact_id"]
+    aid = _report_receipt(row)
     artifact = await svc.artifact(p, rid, aid)
     eid = artifact.get("evidenceId")
     evidence = next((e for e in row["evidence"] if e["id"] == eid and e["runId"] == rid), {})
@@ -125,8 +197,7 @@ async def _open_video_report(svc, task, source):
     owner = evidence.get("owner") or {}
     version = facts.get("sourceVersion")
     if (
-        not re.fullmatch(r"rp_[0-9a-f-]{36}", aid)
-        or artifact.get("mediaType") != "text/html"
+        artifact.get("mediaType") != "text/html"
         or eid not in snap["answer"]["evidenceIds"]
         or (owner.get("tenantId"), owner.get("userId")) != (p.tenant, p.user)
         or int(vid) not in owner.get("readableVideoIds", [])
@@ -322,19 +393,38 @@ async def authorized_source(svc, task, rid, eid, aid):
         or row["meta"].get("videoId") != vid
     ):
         raise AgentError("RESULT_NOT_FOUND", 404)
-    requested = targets.resolve(task.message, task.context.get("videoId"))
+    message = _control(task.message)
+    requested = targets.resolve(message, task.context.get("videoId"))
     if requested.conflict or (requested.video_id and requested.video_id != vid):
         raise AgentError("TASK_CONSTRAINT_VIOLATION")
+    if "报告" in message:
+        filters = _FeedbackFilter.parse(task, message)
+        if not filters or not filters.matches(job):
+            raise AgentError("TASK_CONSTRAINT_VIOLATION")
     await targets.VideoAccess(vid).require(svc.bridge, p)
+    version = (job.get("video") or {}).get("sourceVersion")
+    if version and task.context.get("sourceVersion", version) != version:
+        raise AgentError("VIDEO_VERSION_CHANGED", 409)
     if aid or job.get("artifact_id"):
-        if not aid or aid != job.get("artifact_id") or aid != facts.get("artifactId"):
+        if (
+            not aid
+            or aid != job.get("artifact_id")
+            or aid != facts.get("artifactId")
+            or aid != _report_receipt(row)
+        ):
             raise AgentError("RESULT_NOT_FOUND", 404)
         artifact = await svc.artifact(p, rid, aid)
+        # Rendering may add peak thumbnails to the original vision result.
+        video = dict(job["report"].get("videoDetails") or {})
+        video.pop("peakFrames", None)
         if (
             artifact.get("evidenceId") != eid
             or artifact.get("mediaType") != "text/html"
             or job["report"]["topics"] != facts.get("topics")
             or job["report"]["scope"] != facts.get("scope")
+            or video != (job.get("video") or {})
+            or version
+            and row["meta"].get("videoEvidence") != {"videoId": vid, "sourceVersion": version}
         ):
             raise AgentError("RESULT_NOT_FOUND", 404)
     rows, receipt = await load_chunks(svc.store, p.owner, job)

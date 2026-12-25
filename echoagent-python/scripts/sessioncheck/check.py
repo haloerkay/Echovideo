@@ -493,6 +493,14 @@ def main():
     parser.add_argument("--minio-server", type=Path, help="Disposable MinIO for the extra media checks")
     parser.add_argument("--ffmpeg", type=Path, help="FFmpeg executable for the silent synthetic clip")
     parser.add_argument(
+        "--access-output", type=Path, help="Run only the A6 access matrix, writing a new JSON"
+    )
+    parser.add_argument(
+        "--fixture-object-store",
+        action="store_true",
+        help="Use a loopback HTTP object double for A6 when no MinIO server is available",
+    )
+    parser.add_argument(
         "--daily-output",
         type=Path,
         help="Run only the isolated daily follow-up checks, writing a new sanitized JSON report",
@@ -510,7 +518,14 @@ def main():
             parser.error("Daily checks and media checks use different video fixtures")
         if args.daily_output.exists() or args.daily_output.is_symlink():
             parser.error("Choose a new --daily-output path")
-    if (args.minio_server or args.ffmpeg) and not (args.minio_server and args.ffmpeg and args.redis_server):
+    if args.fixture_object_store and not args.access_output:
+        parser.error("--fixture-object-store requires --access-output")
+    if args.access_output:
+        if not args.ffmpeg or bool(args.minio_server) == args.fixture_object_store:
+            parser.error("A6 requires --ffmpeg and one of --minio-server or --fixture-object-store")
+        if args.access_output.exists() or args.access_output.is_symlink():
+            parser.error("Choose a new --access-output path")
+    elif (args.minio_server or args.ffmpeg) and not (args.minio_server and args.ffmpeg and args.redis_server):
         parser.error("Media checks require --ffmpeg, --minio-server and --redis-server together")
     for key in list(os.environ):
         if key.startswith(("ECHO_", "MYSQL", "SPRING_", "AGENT_", "SITE_", "REDIS")) or key.lower().endswith(
@@ -537,13 +552,21 @@ def main():
             SessionRedis(args.redis_server, work, unused_port()) if args.redis_server else nullcontext()
         )
         media_store = nullcontext()
-        if args.minio_server:
+        if args.minio_server or args.fixture_object_store:
             if __package__:
                 from .media_probe import media, verify_media
             else:
                 from media_probe import media, verify_media
 
-            media_store = media(work, args.minio_server, args.ffmpeg, unused_port())
+            if args.fixture_object_store:
+                if __package__:
+                    from .access_probe import fixture_media
+                else:
+                    from access_probe import fixture_media
+
+                media_store = fixture_media(work, args.ffmpeg)
+            else:
+                media_store = media(work, args.minio_server, args.ffmpeg, unused_port())
         java = compile_site(args.jdk_home.resolve(), work, args.site_classpath_file)
         with (
             sessions as redis,
@@ -580,11 +603,22 @@ def main():
                 if report["passed"] != total:
                     raise SystemExit(1)
                 return
-            verify(work, url, password, sql, redis)
+            if not args.access_output:
+                verify(work, url, password, sql, redis)
             if objects:
-                verify_media(
+                result = verify_media(
                     work, url, sql, objects, login(url, 43, password), login(url, 88, password), finish
                 )
+                if args.access_output:
+                    result.update(
+                        sessions="redis" if redis else "in_memory_double",
+                        objectStore="minio" if args.minio_server else "loopback_http_double",
+                        syntheticMedia=True,
+                    )
+                    args.access_output.parent.mkdir(parents=True, exist_ok=True)
+                    with args.access_output.open("x", encoding="utf-8") as output:
+                        json.dump(result, output, ensure_ascii=False, indent=2)
+                        output.write("\n")
 
 
 if __name__ == "__main__":

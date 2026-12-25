@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -78,25 +79,32 @@ def compile_probe(args, work):
     ]
 
 
-def fixture(work, load):
-    schema = (PROJECT.parent / "EchoVideo/deploy/site/business-schema.sql").read_text()
+def fixture(work, load, processor=None):
+    schema = (PROJECT.parent / "EchoVideo/deploy/site/business-schema.sql").read_text(encoding="utf-8")
     statements = []
     for name in ("video", "user", "video_stats", "bullet", "comment", "deleted_bullet"):
         ddl = re.search(rf"CREATE TABLE IF NOT EXISTS `?{name}`? \(.*?;", schema, re.S)
         if not ddl:
             raise ValueError("Missing site schema for " + name)
         statements.append(ddl[0])
-    pwd = secrets.token_hex(24)
+    pwd = processor or secrets.token_hex(24)
     fixture = work / "fixture.sql"
     fixture.write_text(
         "\n".join(statements)
-        + f"""
+        + """
         INSERT INTO `user`(user_id,nickname) VALUES(43,'作者'),(44,'其他用户');
         INSERT INTO video(video_id,user_id,duration,status) VALUES(1001,43,30,2);
         INSERT INTO video_stats(video_id) VALUES(1001);
+        """
+        + (
+            ""
+            if processor
+            else f"""
         CREATE USER 'writer'@'127.0.0.1' IDENTIFIED BY '{pwd}';
         GRANT SELECT,INSERT,UPDATE ON bridgecheck.* TO 'writer'@'127.0.0.1';
     """
+        ),
+        encoding="utf-8",
     )
     load(fixture)
     (work / "writerpw").write_text(pwd)
@@ -104,7 +112,27 @@ def fixture(work, load):
         (work / key).write_text(secrets.token_hex(24))
 
 
+@contextmanager
+def database(args, work):
+    if os.name == "nt":
+        # Reuse sessioncheck's fresh server and its SELECT/INSERT/UPDATE-only account.
+        sys.path.insert(0, str(HERE.parent))
+        from sessioncheck.check import mysql
+
+        processor = secrets.token_hex(24)
+        with mysql(args.mysql_home, work, processor) as (port, _, sql):
+            (work / "port").write_text(str(port))
+            fixture(work, lambda path: sql(path.read_text(encoding="utf-8")), processor)
+            yield
+    else:
+        with shared["instance"](args, work) as load:
+            fixture(work, load)
+            yield
+
+
 def main():
+    if not __debug__:
+        raise RuntimeError("Enable assertions to run this fixture")
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("jdk-home", "mysql-home", "maven-repo"):
         parser.add_argument(
@@ -117,14 +145,17 @@ def main():
     with tempfile.TemporaryDirectory(prefix="write-") as tmp:
         work = Path(tmp)
         probe = compile_probe(args, work)
-        with shared["instance"](args, work) as load:
-            fixture(work, load)
+        with database(args, work):
             env = {
                 "PATH": os.environ["PATH"],
                 "HOME": str(work),
                 "TMPDIR": str(work),
                 "PYTHONPATH": str(PROJECT / "src"),
+                "PYTHONUTF8": "1",
             }
+            if os.name == "nt":
+                env.update(SYSTEMROOT=os.environ["SYSTEMROOT"], TMP=str(work), TEMP=str(work))
+                probe[1:1] = ["-Dwriteprobe.user=processor", "-Dfile.encoding=UTF-8"]
             server = subprocess.Popen(probe, cwd=work, stdin=subprocess.PIPE, env=env)
             try:
                 for _ in range(400):

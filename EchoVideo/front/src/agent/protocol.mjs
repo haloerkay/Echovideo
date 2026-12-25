@@ -65,7 +65,7 @@ export function answerReport(runId, text = '') {
 }
 
 export function displayReportAnswer(runId, text = '') {
-  return text.replace(/\[查看(?: HTML 报告|反馈报告)\]\((\/api\/agent\/runs\/[0-9a-f-]+\/reports\/rp_[0-9a-f-]+)\)（需登录鉴权）/gi,
+  return text.replace(/\[查看(?: HTML 报告|反馈报告)\]\((\/api\/agent\/runs\/[0-9a-f-]+\/reports\/rp_[0-9a-f-]+)\)（需登录(?:鉴权)?）/gi,
     (original, path) => reportPath(runId, path) ? '报告预览见下方。' : original)
 }
 

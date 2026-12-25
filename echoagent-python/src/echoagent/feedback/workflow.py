@@ -110,6 +110,12 @@ def _range(task: Task, message: str, video_id: str, *, selection: scope.Scope | 
     selection = selection or scope.parse(message)
     if selection.conflict or not selection.sources:
         raise AgentError("INVALID_REQUEST")
+    start, end = collection_window(task, message, default_week=True)
+    return {"videoId": int(video_id), "start": start, "end": end, "sources": list(selection.sources)}
+
+
+def collection_window(task: Task, message: str, *, default_week=False) -> tuple[str, str] | None:
+    """Only a new analysis supplies the default week. History may have no date filter."""
     message = scope.collection_text(message)
     # Preserve the original wall clock across a clarification, without using it
     # as the start of the new job's timeout.
@@ -144,10 +150,11 @@ def _range(task: Task, message: str, video_id: str, *, selection: scope.Scope | 
             end = min(start + timedelta(hours=1), end)
         else:
             end = min(start + timedelta(days=1), end)
-    else:
+    elif default_week:
         start = end - timedelta(days=7)
-    sources = list(selection.sources)
-    return {"videoId": int(video_id), "start": start.isoformat(), "end": end.isoformat(), "sources": sources}
+    else:
+        return None
+    return start.isoformat(), end.isoformat()
 
 
 async def prepare_for_draft(svc, task: Task, video_id: str, request: dict) -> dict:

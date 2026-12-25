@@ -3,6 +3,8 @@ import { reportPath, sseDecoder, validRunId } from '@/agent/protocol.mjs'
 import { myVideosPath } from '@/agent/video-picker.mjs'
 import { readRunSnapshot } from '@/agent/run-clock.mjs'
 import { notifyMemoryChanged } from '@/lib/memory-events.mjs'
+import { principalKey } from '@/lib/auth-session.mjs'
+import { parseReportReceipt, resolveReportReference } from '@/agent/report-reference.mjs'
 
 export function agentUser() {
   return useUserStore().user
@@ -198,6 +200,22 @@ export async function readAgentEvents(id, after, signal, consume, onOpen) {
     await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
+}
+
+export async function getAgentReportReference(snapshot, signal, currentPath) {
+  const principal = principalKey(agentUser())
+  const current = () => {
+    if (!principal || principal !== principalKey(agentUser()) || signal.aborted)
+      throw new DOMException('Aborted', 'AbortError')
+  }
+  const result = await resolveReportReference(snapshot, async (runId, suffix) => {
+    current()
+    const data = parseReportReceipt(await (await request(runPath(runId) + suffix, { signal })).text())
+    current()
+    return data
+  }, currentPath)
+  current()
+  return result
 }
 
 export async function getAgentReport(runId, path, signal) {

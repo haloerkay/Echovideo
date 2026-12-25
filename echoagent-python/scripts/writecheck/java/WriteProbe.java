@@ -77,10 +77,6 @@ public final class WriteProbe {
             } catch (BridgeException rejection) {
                 var response = controller.failure(rejection);
                 reply(http, response.getStatusCode().value(), response.getBody());
-            } catch (IllegalArgumentException conflict) {
-                // The original controller has no BridgeException mapping for this bullet conflict.
-                if (!"Bullet event ID conflicts with existing payload".equals(conflict.getMessage())) throw conflict;
-                reply(http, 500, Map.of("fixtureException", "IllegalArgumentException"));
             } catch (RuntimeException failure) {
                 failure.printStackTrace();
                 reply(http, 500, Map.of("fixtureException", failure.getClass().getName()));
@@ -98,7 +94,7 @@ public final class WriteProbe {
         try (var data = new HikariDataSource(); var context = new AnnotationConfigApplicationContext()) {
             int port = Integer.parseInt(Files.readString(Path.of("port")));
             data.setJdbcUrl("jdbc:mysql://127.0.0.1:" + port + "/bridgecheck?sslMode=REQUIRED");
-            data.setUsername("writer");
+            data.setUsername(System.getProperty("writeprobe.user", "writer"));
             data.setPassword(Files.readString(Path.of("writerpw")));
             data.setMaximumPoolSize(6);
             var jdbc = new JdbcTemplate(data);

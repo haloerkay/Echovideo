@@ -137,7 +137,7 @@
                   :disabled="busy"
                   @select="item => pickVideo(turn, item)"
                 />
-                <AnswerContent v-if="turn.snapshot?.answer" class="answer-text" :text="displayReportAnswer(turn.runId, answerPresentation(turn.snapshot.answer).text)" />
+                <AnswerContent v-if="turn.snapshot?.answer" class="answer-text" :text="displayReportAnswer(turn.reportRunId || turn.runId, answerPresentation(turn.snapshot.answer).text)" />
                 <router-link v-if="pages && turn.snapshot?.traceId && ['SUCCEEDED','NEEDS_INPUT'].includes(turn.snapshot.status)" class="replay-link" :to="{path:'/trace',query:{traceId:turn.snapshot.traceId}}">
                   <TraceIcon name="route" :size="15" />查看执行过程 ↗
                 </router-link>
@@ -194,12 +194,12 @@
                 </details>
                 <CreatorDraft v-if="turn.snapshot?.status === 'SUCCEEDED' && turn.snapshot?.task?.specification?.type === 'creator.draft'" :run-id="turn.runId" :video-title="turn.videoTitle || ''" />
                 <div
-                  v-if="turn.reportPath && turn.snapshot?.status === 'SUCCEEDED'"
+                  v-if="(turn.reportPath || turn.reportError) && turn.snapshot?.status === 'SUCCEEDED'"
                   class="report-panel"
                 >
                   <div class="report-toolbar">
                     <div>
-                      <strong>观众反馈报告</strong>
+                      <strong>{{ turn.reportLabel || '报告' }}</strong>
                     </div>
                     <div v-if="turn.reportHtml" class="report-actions">
                       <button class="text-button" @click="openReport(turn)">打开报告</button>
@@ -217,7 +217,7 @@
                     sandbox="allow-scripts"
                     allow="clipboard-write *"
                     referrerpolicy="no-referrer"
-                    title="观众反馈报告预览"
+                    :title="turn.reportLabel + '预览'"
                     class="report-preview"
                     data-interactive-report
                   />
@@ -226,7 +226,7 @@
                     :srcdoc="reportDocument(turn)"
                     sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
                     referrerpolicy="no-referrer"
-                    title="观众反馈报告预览"
+                    :title="turn.reportLabel + '预览'"
                     class="report-preview"
                     scrolling="no"
                     @load="sizeReportPreview"
@@ -313,11 +313,13 @@ import { useUserStore } from '@/store/user';
 import { useAgentRunMonitor } from '@/composables/useAgentRunMonitor';
 import { useAgentHistory } from '@/composables/useAgentHistory';
 import { runWaitClock, formatRunWait } from '@/agent/run-clock.mjs';
+import { mayReferenceReport } from '@/agent/report-reference.mjs';
 import {
   getSessionMessages,
   cancelAgentRun,
   createAgentRun,
   getAgentReport,
+  getAgentReportReference,
   getAgentRun,
   resumeAgentAnalysis,
 } from '@/api/agent';
@@ -547,16 +549,30 @@ function stopMonitoring(cancelReports = true) {
 
 async function loadReport(turn) {
   if (turn.reportLoading || turn.reportHtml) return;
+  const id = turn.runId;
   const controller = new AbortController();
   reportControllers.add(controller);
   turn.reportLoading = true;
   turn.reportError = '';
   try {
-    const {html, policy} = await getAgentReport(turn.runId, turn.reportPath, controller.signal);
+    const feedback = turn.reportPath && turn.snapshot.answer?.evidenceIds?.some(eid => /^fb_[0-9a-f]{32}$/.test(eid));
+    if (turn.historyReport || feedback) {
+      const reference = await getAgentReportReference(turn.snapshot, controller.signal, feedback ? turn.reportPath : undefined);
+      if (controller.signal.aborted || turn.runId !== id) return;
+      if (!reference) {
+        if (feedback) throw new Error('报告与当前任务的回执不一致。');
+        return;
+      }
+      turn.reportRunId = reference.runId;
+      turn.reportPath = reference.path;
+      turn.reportLabel = reference.label;
+    }
+    const {html, policy} = await getAgentReport(turn.reportRunId || id, turn.reportPath, controller.signal);
+    if (controller.signal.aborted || turn.runId !== id) return;
     turn.reportScriptHash = reportScriptHash(html, policy);
     turn.reportHtml = html;
   } catch (error) {
-    if (error.name !== 'AbortError') turn.reportError = error.message;
+    if (turn.runId === id && error.name !== 'AbortError') turn.reportError = error.message;
   } finally {
     turn.reportLoading = false;
     reportControllers.delete(controller);
@@ -565,9 +581,14 @@ async function loadReport(turn) {
 function applySnapshot(turn, snapshot) {
   turn.waitClock = runWaitClock(snapshot, turn.waitClock);
   turn.snapshot = snapshot;
-  turn.reportPath = answerReport(turn.runId, snapshot.answer?.text) || turn.reportPath;
   saveHistory(turn);
-  if (snapshot.status === 'SUCCEEDED' && turn.reportPath) loadReport(turn);
+  if (snapshot.status !== 'SUCCEEDED' || snapshot.runId !== turn.runId) return;
+  turn.historyReport = mayReferenceReport(snapshot);
+  if (!turn.historyReport) {
+    turn.reportPath = answerReport(turn.runId, snapshot.answer?.text) || turn.reportPath;
+    turn.reportLabel ||= snapshot.task?.specification?.type === 'video.content' ? '视频内容报告' : '观众反馈报告';
+  }
+  if (turn.historyReport || turn.reportPath) loadReport(turn);
 }
 
 
@@ -702,6 +723,9 @@ async function pickVideo(turn, item) {
     target.streamingText = '';
     target.streamingNotes = [];
     target.reportPath = '';
+    target.reportRunId = '';
+    target.reportLabel = '';
+    target.historyReport = false;
     target.reportHtml = '';
     target.reportScriptHash = '';
     target.reportLoading = false;
@@ -758,7 +782,6 @@ async function restoreRun(id) {
       videoId: '',
       message:
         snapshot.task?.originalQuery?.replace(/\n\n\[页面上下文：[\s\S]*\]$/, '') ||
-        saved?.title ||
         '已恢复的对话',
       snapshot,
       events: [],
@@ -782,6 +805,8 @@ async function restoreRun(id) {
     turns.value = [turn];
     await loadOlderMessages(true);
     if (controller.signal.aborted) return;
+    const question = historyMessages.value.find(message => message.runId === id && message.role === 'user');
+    if (question) turn.message = question.text;
     applySnapshot(turn, snapshot);
     runMonitor.start(turn);
   } catch (error) {
@@ -869,7 +894,7 @@ function downloadReport(turn) {
   const url = URL.createObjectURL(new Blob([reportDocument(turn)], { type: 'text/html;charset=utf-8' }));
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `观众反馈-${turn.runId}.html`;
+  anchor.download = `${turn.reportLabel}-${turn.reportRunId || turn.runId}.html`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -46,7 +46,11 @@ public class CreatorPublication {
                 SendBulletRequest event = new SendBulletRequest();
                 event.setBulletId(id); event.setVideoId(video); event.setUserId(user); event.setContent(item.text());
                 event.setPlaybackTime(item.playbackMs() / 1000.0); event.setColor("#FFFFFF"); event.setCreateTime(new Date());
-                bullets.persist(event);
+                try {
+                    bullets.persist(event);
+                } catch (BulletIngestionService.EventIdConflictException conflict) {
+                    throw new BridgeException("DRAFT_CONFLICT", 409);
+                }
             } else {
                 var previous = db.queryForList("SELECT video_id,user_id,content,parent_comment_id FROM comment WHERE comment_id=?", id);
                 if (!previous.isEmpty()) {

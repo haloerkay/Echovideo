@@ -17,6 +17,12 @@ import java.util.*;
 @Service
 public class BulletIngestionService {
     public static final int MAX_BATCH_SIZE = 50;
+    /** A reused event ID has a different payload, including after moderation. */
+    public static final class EventIdConflictException extends IllegalArgumentException {
+        private EventIdConflictException() {
+            super("Bullet event ID conflicts with existing payload");
+        }
+    }
     private final JdbcTemplate db;
     private final ZoneId datetimeZone;
     private volatile String timestampType;
@@ -125,7 +131,7 @@ public class BulletIngestionService {
         return value;
     }
     private static String fingerprint(SendBulletRequest e) { return DeletedBullets.fingerprint(e.getVideoId(),e.getUserId(),e.getContent(),e.getColor(),e.getPlaybackTime()); }
-    private static IllegalArgumentException conflict() { return new IllegalArgumentException("Bullet event ID conflicts with existing payload"); }
+    private static EventIdConflictException conflict() { return new EventIdConflictException(); }
     private static void validate(SendBulletRequest e) {
         if(e==null || e.getBulletId()==null || e.getBulletId()<=0 || e.getVideoId()==null || e.getUserId()==null || e.getContent()==null || e.getContent().isBlank()
             || e.getPlaybackTime()==null || !Double.isFinite(e.getPlaybackTime()) || e.getPlaybackTime()<0) throw new IllegalArgumentException("Invalid bullet event");

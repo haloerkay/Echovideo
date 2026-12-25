@@ -7,8 +7,9 @@ import {
 export function mergeMessages(existing, incoming) {
   const messages = new Map(existing.map(message => [message.id, message]))
   for (const message of incoming) {
-    if (!message || typeof message.id !== 'string' || typeof message.runId !== 'string' || !Number.isSafeInteger(message.sequence) || !['user', 'assistant'].includes(message.role) || typeof message.text !== 'string') throw new Error('会话历史格式不正确')
-    messages.set(message.id, message)
+    const role = message?.role === 'USER' ? 'user' : message?.role === 'ASSISTANT' ? 'assistant' : message?.role
+    if (!message || typeof message.id !== 'string' || typeof message.runId !== 'string' || !Number.isSafeInteger(message.sequence) || !['user', 'assistant'].includes(role) || typeof message.text !== 'string') throw new Error('会话历史格式不正确')
+    messages.set(message.id, { ...message, role })
   }
   return [...messages.values()].sort((a, b) => a.sequence - b.sequence)
 }

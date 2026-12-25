@@ -1,8 +1,11 @@
 package com.orangecode.tianmu.agentbridge;
 
 import com.orangecode.tianmu.service.*;
+import com.orangecode.tianmu.exception.GlobalExceptionHandler;
 import com.orangecode.tianmu.model.dto.video.CreateCommentRequest;
 import com.orangecode.tianmu.model.dto.bullet.SendBulletRequest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.aop.framework.ProxyFactory;
@@ -15,6 +18,8 @@ import java.sql.Connection;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class CreatorPublicationTest {
     final JdbcTemplate db = mock(JdbcTemplate.class);
@@ -44,6 +49,39 @@ class CreatorPublicationTest {
         assertEquals(1.5,request.getValue().getPlaybackTime()); assertNotNull(request.getValue().getCreateTime());
         assertThrows(BridgeException.class,()->service.publish(owner,new CreatorPublication.Batch("1001","DANMAKU",List.of(new CreatorPublication.Item("457","超出结尾",10000L)))));
         verifyNoMoreInteractions(bullets);
+    }
+    @Test void storedBulletPayloadConflictUsesThePublicationHttpContract() throws Exception {
+        var auth = mock(BusinessAuthentication.class);
+        when(auth.authenticate("Bearer test")).thenReturn(owner);
+        when(db.queryForList(startsWith("SELECT duration"), eq(1001L), eq(881L)))
+                .thenReturn(List.of(Map.of("duration", 10.0)));
+        when(db.queryForList(startsWith("SELECT video_id FROM video"), eq(1001L)))
+                .thenReturn(List.of(Map.of("video_id", 1001L)));
+        when(db.queryForList(startsWith("SELECT user_id FROM"), eq(Long.class), eq(881L)))
+                .thenReturn(List.of(881L));
+        when(db.queryForList(startsWith("SELECT bullet_id,video_id"), eq(456L)))
+                .thenReturn(List.of(Map.of("bullet_id", 456L, "video_id", 1001L, "user_id", 881L,
+                        "content", "original", "color", "#FFFFFF", "playback_time", 1.5)));
+        var ingestion = new BulletIngestionService(db);
+        var controller = new CreatorPublicationController(auth, new CreatorPublication(db, comments, ingestion));
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        mvc.perform(post("/internal/agent/creator-publications")
+                        .header("Authorization", "Bearer test").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"videoId":"1001","kind":"DANMAKU",
+                                 "items":[{"id":"456","text":"changed","playbackMs":1500}]}
+                                """))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DRAFT_CONFLICT"));
+    }
+    @Test void ordinaryIllegalArgumentWithSameMessageIsNotAConflict() {
+        var failure = new IllegalArgumentException("Bullet event ID conflicts with existing payload");
+        doThrow(failure).when(bullets).persist(any());
+        var target = service();
+        var batch = new CreatorPublication.Batch("1001", "DANMAKU",
+                List.of(new CreatorPublication.Item("456", "changed", 1500L)));
+        assertSame(failure, assertThrows(IllegalArgumentException.class, () -> target.publish(owner, batch)));
     }
     @Test void changedOwnershipAndConflictingIdsAreRejected() {
         var service = service();

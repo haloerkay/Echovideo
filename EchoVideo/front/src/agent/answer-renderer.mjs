@@ -46,7 +46,14 @@ markdown.block.ruler.before('fence', 'answer_math_block', (state, start, end, si
 markdown.renderer.rules.answer_math_block = (tokens, index) => math(tokens[index].content, true)
 // Model-supplied images must never trigger remote requests or tracking pixels.
 markdown.renderer.rules.image = (tokens, index) => escape(tokens[index].content || '')
-markdown.validateLink = href => /^(https?:\/\/|\/(?!\/)|#)/i.test(href)
+// Report content must go through the authenticated, receipt-bound preview.
+markdown.validateLink = href => {
+  if (!/^(https?:\/\/|\/(?!\/)|#)/i.test(href)) return false
+  try {
+    const path = decodeURIComponent(new URL(href, 'https://localhost/').pathname)
+    return !/^\/api\/agent\/runs\/[^/]+\/reports(?:\/|$)/i.test(path)
+  } catch { return false }
+}
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
   tokens[index].attrSet('target', '_blank'); tokens[index].attrSet('rel', 'noopener noreferrer nofollow')
   return self.renderToken(tokens, index, options)
