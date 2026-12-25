@@ -19,6 +19,10 @@ _CUES = (
     ("video", r"片段|画面|镜头|播放|秒|分钟|概览"),
 )
 _FOLLOW = re.compile(r"换|刚才|同一|上一|上次|那|前天|昨天|改|继续|前一")
+_CATALOG = re.compile(r"我(?:的|发布的|上传的|发的)(?:所有|全部)?视频|列出.*视频|[上下一]页")
+_DATE_FOLLOW = re.compile(
+    r"昨日|前日|昨儿|今儿|往前|往后|再早|隔天|挪|上一个|同日|同天|同样|照旧|相同|切到|切至"
+)
 _AMBIGUOUS = re.compile(r"要么|还是.*(?:不确定|没想好)|只想做一|先问|让我选|暂时不|哪一")
 
 
@@ -27,18 +31,35 @@ def _action(clause):
 
 
 def message(prep):
-    """Only inspect visible, non-quoted facts. Never use the expected case or a previous answer."""
+    """Keep the round-two lexical policy fixed for the compiler comparison."""
     facts = {f.ref: f.value for f in prep.facts}
+    proposal = propose(facts, prep.candidates.intents, extended=False)
+    return {"role": "assistant", "content": json.dumps(proposal, ensure_ascii=False)}
+
+
+def propose(facts, candidates, *, extended):
+    """Only inspect visible, non-quoted facts. Never use the expected case or a previous answer."""
     text = facts.get("message", "")
     actions = []
     if not _AMBIGUOUS.search(text):
         for part in _SEQUENCE.split(text):
             action = _action(part)
-            if action and action not in actions:
+            if extended and not action and _CATALOG.search(part):
+                action = "catalog"
+            # Two explicitly sequenced goals can use the same action. Keep both
+            # on the execution path so a compound request cannot become a single read.
+            if action and (extended or action not in actions):
                 actions.append(action)
         if not actions and _FOLLOW.search(text) and facts.get("history_kind"):
             actions.append(facts["history_kind"])
-    candidates = set(prep.candidates.intents)
+        if (
+            extended
+            and not actions
+            and facts.get("history_kind") == "metric"
+            and (facts.get("date_mentions") or _DATE_FOLLOW.search(text))
+        ):
+            actions.append("metric")
+    candidates = set(candidates)
     if len(actions) > 4 or not set(actions) <= candidates or set(actions) & {"clarify", "compound"}:
         actions = []
     if len(actions) > 1 and "compound" not in candidates:
@@ -58,7 +79,7 @@ def message(prep):
                 count=None,
             )
         )
-    proposal = dict(
+    return dict(
         version="plan-v1",
         intent=intent,
         alternatives=[],
@@ -67,4 +88,3 @@ def message(prep):
         reason="none" if actions else "ambiguous",
         missing=[],
     )
-    return {"role": "assistant", "content": json.dumps(proposal, ensure_ascii=False)}

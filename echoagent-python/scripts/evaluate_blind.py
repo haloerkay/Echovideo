@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from blind_autonomous import annotate, summarize_autonomous
 from blind_contract import SHA256, load
 from blind_probe import submit
 from blind_provider import make_service
@@ -55,7 +56,10 @@ async def run_case(svc, case, mode):
             turns.append(result)
             if result.snap["status"] == "REJECTED":
                 break
-        return score(case, turns, model=mode != "rules")
+        result = score(case, turns, model=mode != "rules")
+        if mode == "autonomous":
+            annotate(result, case, turns)
+        return result
     finally:
         await svc.close()
 
@@ -64,18 +68,21 @@ def code_hash():
     digest = hashlib.sha256()
     here = Path(__file__).resolve().parent
     sources = list((here.parent / "src/echoagent").rglob("*.py")) + list(here.glob("blind_*.py"))
-    sources += [Path(__file__).resolve(), here / "evaluate_model.py"]
+    sources += [Path(__file__).resolve(), here / "evaluate_model.py", here / "shadow_stub.py"]
     for file in sorted(sources):
         digest.update(file.relative_to(here.parent).as_posix().encode() + b"\0")
         digest.update(file.read_bytes().replace(b"\r\n", b"\n") + b"\0")
     return digest.hexdigest()
 
 
-async def evaluate(mode, *, mock=False, model=None, local_port=None, base_url=None, api_key_env=None):
-    if mode == "autonomous":
-        raise ValueError("Autonomous planning is reserved for Phase 4, no fallback")
+async def evaluate(
+    mode, *, mock=False, model=None, local_port=None, base_url=None, api_key_env=None, autonomous=False
+):
+    """The CLI opts in via --mode autonomous. Embedded callers must enable the experiment explicitly."""
     if mode not in MODES:
         raise ValueError("Unknown mode")
+    if autonomous is not (mode == "autonomous"):
+        raise ValueError("Pass autonomous=True exactly when enabling autonomous evaluation")
     if mode == "rules" and (mock or any(v is not None for v in (model, local_port, base_url, api_key_env))):
         raise ValueError("Rules mode forbids provider settings")
     suite = load()
@@ -104,6 +111,9 @@ async def evaluate(mode, *, mock=False, model=None, local_port=None, base_url=No
     provider = (
         "none" if mode == "rules" else "mock-strong-v1" if mock else "local" if local_port else "compatible"
     )
+    summary = summarize(rows)
+    if autonomous:
+        summary["autonomous"] = summarize_autonomous(rows)
     return dict(
         schema="blind-eval-v1",
         suite=suite.version,
@@ -115,7 +125,7 @@ async def evaluate(mode, *, mock=False, model=None, local_port=None, base_url=No
         model=model,
         synthetic=True,
         semantic_quality="NOT_ASSESSED",
-        summary=summarize(rows),
+        summary=summary,
         cases=rows,
     )
 
@@ -150,10 +160,8 @@ def main(argv=None):
         cli.error("--check-baseline supports only rules or mock")
     if output.exists():
         cli.error("Output already exists")
-    if args["mode"] == "autonomous":
-        cli.error("Autonomous planning is reserved for Phase 4, no fallback")
     try:
-        report = asyncio.run(evaluate(**args))
+        report = asyncio.run(evaluate(**args, autonomous=args["mode"] == "autonomous"))
         if baseline:
             changes = changed_cases(report, json.loads(baseline.read_bytes()))
     except Exception as exc:

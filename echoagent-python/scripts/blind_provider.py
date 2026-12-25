@@ -7,6 +7,7 @@ from itertools import count
 from urllib.parse import urlsplit
 
 import httpx
+from shadow_stub import propose
 
 from echoagent.config import Settings
 from echoagent.local_provider import endpoint
@@ -71,7 +72,7 @@ class _Provider(httpx.AsyncBaseTransport):
 
 def make_service(mode, *, model=None, local_port=None, base_url=None, api_key_env=None, mock=False):
     """Return an isolated demo service. The caller owns start() and close()."""
-    if mode not in {"standard", "guided", "structured"}:
+    if mode not in {"standard", "guided", "structured", "autonomous"}:
         raise ValueError("Unknown model policy")
     if mock:
         if any(v is not None for v in (model, local_port, base_url, api_key_env)):
@@ -100,7 +101,8 @@ def make_service(mode, *, model=None, local_port=None, base_url=None, api_key_en
         model_token="transport-managed",
         model_first=True,
         model_guided=mode != "standard",
-        model_structured=mode == "structured",
+        model_structured=mode in {"structured", "autonomous"},
+        autonomous=mode == "autonomous",
     )
     return Service(settings, transport)
 
@@ -180,8 +182,12 @@ def _next(plan, results):
 
 
 def _text(payload, system):
-    """Only echo an offered label or cite a member of the supplied synthetic feedback."""
+    """The proposal stub receives only the candidate labels and fact projection sent on the wire."""
     schema = payload.get("response_format", {}).get("json_schema", {})
+    if schema.get("name") == "plan_v1":
+        visible = json.loads(payload["messages"][-1]["content"])
+        facts = {f["ref"]: f["value"] for f in visible["facts"]}
+        return json.dumps(propose(facts, visible["candidates"], extended=True), ensure_ascii=False)
     if schema.get("name") == "intent":
         label = schema["schema"]["properties"]["decision"]["enum"][0]
         return json.dumps({"decision": label})
@@ -203,7 +209,7 @@ def _text(payload, system):
 
 
 class MockStrongModel:
-    """Deterministic protocol double. Never select answers by case, user text, or expected outcome."""
+    """Protocol double using only visible planning facts, bindings and tool receipts."""
 
     def __init__(self):
         self._calls = count(1)
