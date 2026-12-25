@@ -5,6 +5,7 @@ from collections import Counter
 from datetime import datetime
 from uuid import uuid4
 
+from . import memory_consolidation, memory_vectors
 from . import memory_learning as learning
 from .ledger import fingerprint, stamp
 
@@ -19,6 +20,12 @@ _ANY_INVITE = re.compile(r"(?:记住|存进|保存|记忆).{0,60}[？?]")
 _BATCH = re.compile(
     r"(?:请|帮我|麻烦)?(?:记住|保存|记下)(?:刚才|上面|前面|前|上)(?:我说的)?这?([二两三四234])(?:条|点|句)(?:信息|偏好|记忆)?"
 )
+
+
+async def invalidate(tx, owner, mid=None):
+    """Derived data is erased even when its creation has since been disabled."""
+    await memory_vectors.invalidate(tx, owner, mid)
+    await memory_consolidation.invalidate(tx, owner, mid)
 
 
 def pending_kind(q):
@@ -210,6 +217,11 @@ async def commit(tx, owner, row, conf, contents, explicit):
 
 
 async def _apply(tx, owner, snap, conf, explicit, content, decision, mid, version):
+    if decision == "SUPERSEDE_AUTO":
+        await invalidate(tx, owner, mid)
+    elif decision == "NOOP_DUPLICATE":
+        # An unchanged value can acquire a newer source, changing its stale/explicit status.
+        await memory_consolidation.invalidate(tx, owner, mid)
     if decision != "NOOP_DUPLICATE":
         conf["sequence"] += 1
         await tx.put(
@@ -243,6 +255,7 @@ async def remove_session(tx, owner, sid, runs):
             continue
         entry = await tx.get(owner, "memory", mid)
         if entry and source["version"] == entry["version"]:
+            await invalidate(tx, owner, mid)
             await tx.delete(owner, "memory", mid)
             removed += 1
         await tx.delete(owner, ORIGINS, mid)

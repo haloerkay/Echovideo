@@ -73,6 +73,12 @@ def policy(settings, choice, now, deadline):
         if settings.memory_embedding_verify_topic:
             embedding.append("verify-topic-v1")
         limits["business"]["preferenceEmbedding"] = fingerprint(embedding)
+    if settings.memory_vectors:
+        limits["business"]["memoryVectors"] = dict(
+            version="memory-vectors-v1", dimensions=settings.memory_embedding_dimensions
+        )
+    if settings.memory_consolidation:
+        limits["business"]["memoryConsolidation"] = "review-v1"
     if settings.chat_summaries:
         from .chat_digest import policy as digest_policy
 

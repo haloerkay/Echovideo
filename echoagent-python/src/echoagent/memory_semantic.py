@@ -47,8 +47,8 @@ async def _request(port, body):
     return raw
 
 
-def _best(raw, model, count, minimum, *, verify_topic=False):
-    from .feedback.index import cosine, validate
+def vectors(raw, model, count, dimensions=None):
+    from .feedback.index import validate
     from .feedback.snapshot import _unique
     from .feedback.vectors import _ordered
 
@@ -59,7 +59,14 @@ def _best(raw, model, count, minimum, *, verify_topic=False):
     first = rows[0].get("embedding")
     if not isinstance(first, list) or not 2 <= len(first) <= 4096:
         raise ValueError("Unexpected embedding dimensions")
-    vectors = [validate(r.get("embedding"), len(first)) for r in rows]
+    if dimensions is not None and len(first) != dimensions:
+        raise ValueError("Embedding dimensions changed")
+    return [validate(r.get("embedding"), len(first)) for r in rows]
+
+
+def best(vectors, minimum, *, verify_topic=False):
+    from .feedback.index import cosine
+
     split = 2 if verify_topic else 1
     winner = None
     for query in vectors[:split]:
@@ -73,6 +80,11 @@ def _best(raw, model, count, minimum, *, verify_topic=False):
     return winner
 
 
+def payload(model, inputs):
+    data = {"model": model, "input": inputs, "encoding_format": "float"}
+    return json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
+
+
 async def match(port, model, question, texts, minimum=MIN_COSINE, *, topic=None):
     """Return only an index into this call's eligible list. Never store vectors."""
     if not texts or len(texts) > MAX_CANDIDATES:
@@ -82,13 +94,13 @@ async def match(port, model, question, texts, minimum=MIN_COSINE, *, topic=None)
         if port is None:
             return None
         queries = [question] if topic is None else [question, topic]
-        payload = {"model": model, "input": [*queries, *texts], "encoding_format": "float"}
-        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+        inputs = [*queries, *texts]
+        body = payload(model, inputs)
         if len(body) > MAX_INPUT_BYTES:
             return None
         async with asyncio.timeout(TIMEOUT):
             raw = await _request(port, body)
-        return _best(raw, model, len(payload["input"]), minimum, verify_topic=topic is not None)
+        return best(vectors(raw, model, len(inputs)), minimum, verify_topic=topic is not None)
     except (TimeoutError, httpx.HTTPError, OSError, ValueError, OverflowError, RecursionError):
         # Degrade only the optional matching step. Cancellation, access and
         # memory-version errors are handled by the same host as lexical recall.

@@ -36,6 +36,12 @@ _LIGHT = re.compile(
     r"(?:聊聊|说说|看看)?(?:今天|今日|明天)?的?天气(?:怎么样|如何)?)[呀啊哦嘛吧吗!！。？?，, ]*",
     re.I,
 )
+_CAPABILITY = re.compile(
+    r"(?:请问|你好|您好)?[，,]?(?:你|您|助手|这个助手|系统|这里)?"
+    r"(?:(?:到底|都|还|究竟|现在|具体)?(?:可以|会|能够?|支持)(?:为我|帮我)?"
+    r"(?:提供|帮忙|干|做|帮|处理)?(?:点|些|一点|一些)?(?:什么|啥|哪些)(?:事|事情|功能|任务|服务|帮助)?"
+    r"|(?:有|具备)(?:什么|哪些)(?:功能|技能|作用|能力)|是谁)[呢呀啊吗!！。？?]*"
+)
 # An open-ended request for inspiration has no specific subject. Retain
 # compatibility with account-wide preferences for this request only.
 _OPEN = re.compile(r"(?:请)?给我(?:些|点|一些|一点)?(?:灵感|创意)[吧呀。！？!?\s]*")
@@ -272,12 +278,14 @@ def _embeddable(text, *, min_chars=4):
     return not any(rule.search(clean) for rule in (_PRIVATE, _FEEDBACK, _PRAISE, _COMPLAINT))
 
 
-async def for_chat(message, page, topics, candidates, settings, *, contextual=False):
+async def for_chat(message, page, topics, candidates, settings, *, contextual=False, index=None):
     """Preserve directly matched preferences. Add at most one unambiguous semantic hit."""
     if not settings.share_preferences or declined(message):
         return []
     selected = select(message, page, topics, candidates, contextual=contextual)
     if not settings.memory_embedding_port or page or contextual or len(selected) >= MAX_ITEMS:
+        return selected
+    if settings.memory_vectors and (index is None or _CAPABILITY.fullmatch(_compact(message))):
         return selected
     # Never ask for a second, potentially unrelated preference after a local
     # subject match. A style preference can still coexist with a semantic hit.
@@ -322,7 +330,9 @@ async def for_chat(message, page, topics, candidates, settings, *, contextual=Fa
         eligible.append(item)
         if len(eligible) == memory_semantic.MAX_CANDIDATES:
             break
-    if eligible:
+    if eligible and settings.memory_vectors:
+        hit = await index.match(query, eligible, topic=topic)
+    elif eligible:
         hit = await memory_semantic.match(
             settings.memory_embedding_port,
             settings.memory_embedding_model,
@@ -331,6 +341,8 @@ async def for_chat(message, page, topics, candidates, settings, *, contextual=Fa
             settings.memory_embedding_min_cosine,
             topic=topic,
         )
-        if hit is not None:
-            selected.append((2, eligible[hit]))
+    else:
+        return selected
+    if hit is not None:
+        selected.append((2, eligible[hit]))
     return selected

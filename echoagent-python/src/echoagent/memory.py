@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from . import chat_digest, memory_recall, memory_sources, query
+from . import chat_digest, memory_recall, memory_sources, memory_vectors, query
 from . import memory_learning as learning
 from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
@@ -151,6 +151,7 @@ async def configure(request, version, **changes):
             return conf
         conf.update(changes, version=version + 1, consentEpoch=conf["consentEpoch"] + 1)
         await chat_digest.clear(tx, p.owner)
+        await memory_sources.invalidate(tx, p.owner)
         await tx.put(p.owner, "prefs", "memory", conf)
         return conf
 
@@ -261,6 +262,8 @@ async def write(request, action, key, mid=None, version=0, content=None):
                 raise AgentError("MEMORY_VERSION_CONFLICT", 409)
         conf = await settings(tx, o)
         conf["sequence"] += 1
+        if action in {"UPDATE", "DELETE", "RESET"}:
+            await memory_sources.invalidate(tx, o, mid)
         if action == "RESET":
             await chat_digest.clear(tx, o)
             # Preserve receipts and topic names. A delayed CREATE must not resurrect forgotten content.
@@ -655,8 +658,17 @@ async def for_chat(svc, task):
             for item in (await tx.scan(p.owner, "memory")).values()
             if item["sequence"] <= snapshot and visible(item) and item["content"]["kind"] == "PREFERENCE"
         ]
+    index = None
+    if svc.settings.memory_vectors and conf["mode"] == "ON":
+        index = memory_vectors.Index(svc.store, p.owner, task.run_id, svc.settings)
     selected = await memory_recall.for_chat(
-        task.message, page, topics, candidates, svc.settings, contextual=bool(task.context or task.reply_to)
+        task.message,
+        page,
+        topics,
+        candidates,
+        svc.settings,
+        contextual=bool(task.context or task.reply_to),
+        index=index,
     )
     preferences, refs = [], []
     for _, item in selected:

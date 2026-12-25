@@ -36,12 +36,21 @@ class Settings:
     model_structured: bool = False
     autonomous: bool = False
     generative_digest: bool = False
+    memory_vectors: bool = False
+    memory_embedding_dimensions: int | None = None
+    memory_consolidation: bool = False
 
     def __post_init__(self):
-        if type(self.generative_digest) is not bool:
-            raise ValueError("Invalid digest option")
+        if not all(
+            type(flag) is bool
+            for flag in (self.generative_digest, self.memory_vectors, self.memory_consolidation)
+        ):
+            raise ValueError("Invalid memory or digest option")
         if self.generative_digest and not (self.chat_summaries and (self.model_name or self.model_catalog)):
             raise ValueError("ECHO_GENERATIVE_DIGEST requires ECHO_CHAT_SUMMARIES=1 and a model")
+        dims = self.memory_embedding_dimensions
+        if dims is not None and (type(dims) is not int or not 2 <= dims <= 4096):
+            raise ValueError("Expected 2 to 4096 memory embedding dimensions")
         if (
             type(self.autonomous) is not bool
             or self.autonomous
@@ -77,6 +86,15 @@ class Settings:
             or not 0.5 <= self.memory_embedding_min_cosine <= 1
         ):
             raise ValueError("Expected a memory embedding similarity threshold from 0.5 to 1")
+        if self.memory_vectors and not (
+            self.share_preferences
+            and self.memory_embedding_port
+            and dims
+            and self.memory_embedding_min_cosine >= 0.90
+        ):
+            raise ValueError(
+                "ECHO_MEMORY_VECTORS requires preferences, a local embedder, dimensions and cosine >= 0.90"
+            )
         if self.memory_embedding_port is not None or self.memory_embedding_model is not None:
             from .memory_semantic import validate_config
 
@@ -125,5 +143,10 @@ class Settings:
             memory_embedding_verify_topic=get("ECHO_MEMORY_EMBEDDING_VERIFY_TOPIC") == "1",
             chat_summaries=get("ECHO_CHAT_SUMMARIES") == "1",
             generative_digest=get("ECHO_GENERATIVE_DIGEST") == "1",
+            memory_vectors=get("ECHO_MEMORY_VECTORS") == "1",
+            memory_embedding_dimensions=int(dims)
+            if (dims := get("ECHO_MEMORY_EMBEDDING_DIMENSIONS"))
+            else None,
+            memory_consolidation=get("ECHO_MEMORY_CONSOLIDATION") == "1",
             background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )
