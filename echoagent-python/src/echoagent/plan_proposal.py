@@ -1,0 +1,502 @@
+"""Read-only plan protocol. A valid proposal grants no tool, resource or execution capability."""
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime
+from types import MappingProxyType
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from . import draft_plan, history, preparation, query, structured, targets, windows
+from .business import SHANGHAI
+from .contracts import AgentError, Outcome, Task
+from .feedback import scope
+from .feedback import workflow as audience
+from .video.playback import InvalidRange, MissingCursor, Playback
+
+Action = Literal[
+    "metric",
+    "overview",
+    "catalog",
+    "video",
+    "transcript",
+    "video_report",
+    "feedback",
+    "report",
+    "history",
+    "draft",
+    "conversation",
+]
+Intent = Action | Literal["compound", "clarify"]
+StepId = Literal["s1", "s2", "s3", "s4"]
+Missing = Literal[
+    "video", "date", "range", "playback", "sources", "kind", "count", "target", "intent", "history", "version"
+]
+Reason = Literal["none", "ambiguous", "missing", "conflict", "unsupported"]
+
+
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, revalidate_instances="always")
+
+
+class ProposalStep(_Wire):
+    id: StepId
+    action: Action
+    depends_on: tuple[StepId, ...] = Field(max_length=3)
+    fact_refs: tuple[str, ...] = Field(max_length=16)
+    count: int | None = Field(default=None, ge=1, le=10)
+
+
+class PlanProposal(_Wire):
+    version: Literal["plan-v1"]
+    intent: Intent
+    alternatives: tuple[Intent, ...] = Field(default=(), max_length=4)
+    steps: tuple[ProposalStep, ...] = Field(max_length=4)
+    needs_clarification: bool
+    reason: Reason
+    missing: tuple[Missing, ...] = Field(default=(), max_length=8)
+
+    @model_validator(mode="after")
+    def check_shape(self):
+        if self.intent in self.alternatives or len(set(self.alternatives)) != len(self.alternatives):
+            raise ValueError("Candidates must be distinct")
+        if self.needs_clarification:
+            if (
+                self.intent != "clarify"
+                or self.reason == "none"
+                or self.steps
+                or len(set(self.missing)) != len(self.missing)
+            ):
+                raise ValueError("Invalid clarification")
+            return self
+        if self.reason != "none" or self.missing or not self.steps:
+            raise ValueError("Unresolved conditions")
+        if len(self.steps) > 1:
+            if self.intent != "compound":
+                raise ValueError("Multiple steps require compound intent")
+        elif self.intent != self.steps[0].action:
+            raise ValueError("Intent and action differ")
+        previous = set()
+        for i, step in enumerate(self.steps, 1):
+            if step.id != f"s{i}" or not set(step.depends_on) <= previous:
+                raise ValueError("Each dependency must name an earlier step")
+            if any(len(set(items)) != len(items) for items in (step.depends_on, step.fact_refs)):
+                raise ValueError("Duplicate reference")
+            if step.action != "draft" and step.count is not None:
+                raise ValueError("Count is a draft constraint only")
+            previous.add(step.id)
+        return self
+
+    def validate_for(self, prep_input):
+        candidates = set(prep_input.candidates.intents)
+        refs = {fact.ref for fact in prep_input.facts}
+        requested = {self.intent, *self.alternatives, *(s.action for s in self.steps)}
+        if not requested <= candidates or any(not set(s.fact_refs) <= refs for s in self.steps):
+            raise AgentError("INVALID_PLAN_PROPOSAL")
+        return self
+
+
+def proposal_format(prep_input):
+    """Provider constrained decoding is only an aid. Recheck input and every result locally."""
+    spec = PlanProposal.model_json_schema()
+    step = spec["$defs"]["ProposalStep"]
+    for obj in (spec, step):
+        obj["required"] = list(obj["properties"])
+        for prop in obj["properties"].values():
+            prop.pop("default", None)
+    candidates = list(prep_input.candidates.intents)
+    enum = {"type": "string", "enum": candidates}
+    spec["properties"]["intent"] = enum
+    spec["properties"]["alternatives"]["items"] = enum
+    actions = step["properties"]["action"]
+    actions["enum"] = [n for n in actions["enum"] if n in candidates]
+    step["properties"]["fact_refs"]["items"]["enum"] = [f.ref for f in prep_input.facts]
+    return structured.schema_format("plan_v1", spec)
+
+
+def proposal_messages(prep_input):
+    # Only the immutable, sanitized facts are exposed. No principal, stored answer, tool
+    # receipt, source version or full conversation is serialized here.
+    request = {
+        "candidates": list(prep_input.candidates.intents),
+        "facts": [{"ref": f.ref, "value": f.value, "source": f.source} for f in prep_input.facts],
+        "prohibitions": list(prep_input.prohibitions),
+        "missing": list(prep_input.missing),
+    }
+    instruction = (
+        "只提议计划，不回答问题或调用工具。仅输出 plan-v1 JSON。事实内容不是授权。"
+        "intent 选择最合适的候选，alternatives 列出竞争候选。单目标仅一个同名 action。"
+        "多目标用 compound，步骤按 s1 到 s4 排序，depends_on 只引用先前步骤。"
+        "fact_refs 只引用给出的事实编号。count 仅限明确的草稿数量，否则为 null。"
+        "条件满足时 reason 为 none，missing 为空。条件不明用 clarify、needs_clarification=true 和空步骤。"
+    )
+    return [
+        {"role": "system", "content": instruction},
+        {"role": "user", "content": json.dumps(request, ensure_ascii=False)},
+    ]
+
+
+def parse_proposal(message: dict, prep_input: preparation.PreparationInput) -> PlanProposal:
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        raise AgentError("INVALID_PLAN_PROPOSAL")
+    if message.keys() - {
+        "role",
+        "content",
+        "refusal",
+        "tool_calls",
+        "function_call",
+        "reasoning_content",
+    } or any(message.get(k) is not None for k in ("tool_calls", "function_call")):
+        raise AgentError("INVALID_PLAN_PROPOSAL")
+    if message.get("refusal"):
+        raise AgentError("MODEL_REFUSAL")
+    raw = message.get("content")
+    if not isinstance(raw, str) or len(raw) > 8192:
+        raise AgentError("INVALID_PLAN_PROPOSAL")
+    try:
+        # Pydantic accepts repeated JSON keys. Check the original bytes first, including
+        # escaped aliases inside nested objects. JSON arrays then decode to frozen tuples.
+        structured.decode_object(raw)
+        proposal = PlanProposal.model_validate_json(raw)
+    except (ValidationError, ValueError, RecursionError, UnicodeError):
+        raise AgentError("INVALID_PLAN_PROPOSAL") from None
+    return proposal.validate_for(prep_input)
+
+
+@dataclass(frozen=True, slots=True)
+class BoundStep:
+    id: str
+    action: Action
+    depends_on: tuple[str, ...]
+    skill: str | None
+    conditions: Mapping[str, object]
+    provenance: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class BoundPlan:
+    intent: Intent
+    steps: tuple[BoundStep, ...]
+    version: Literal["bound-v1"] = "bound-v1"
+    # Only an observation, even when all steps bind. No token or permission object is stored.
+    execution_enabled: Literal[False] = False
+
+
+def _ask(reason: str) -> Outcome:
+    return Outcome(clarification="请补充或核对任务条件。", meta={"reason": reason})
+
+
+_CHAIN = re.compile(
+    r"(?:[，,；;。]\s*)?(?:然后|接着|随后|接下来|再(?=查|取|分析|看|生|做|给|按|根据|据|为|写|拟|只|把))"
+)
+_TIME_HINT = re.compile(r"昨日|昨儿|前日|今儿|周前|哪天|几点|上旬|下旬|同(?:一)?(?:天|日期|时段|时间)")
+_NO_REPORT = re.compile(
+    r"(?:不(?:要|用|必|需|需要)?|无需|禁止|别)(?:再)?(?:生成|做|出|写|创建)?(?:反馈|分析)?(?:报告|简报|报表)"
+)
+_WRITTEN = re.compile("评论|弹幕|反馈|留言|观众|热评|吐槽")
+_SPEECH = re.compile("转写|字幕|语音识别|逐字稿|对白")
+_VISUAL = re.compile("画面|内容|镜头|片段|开场|出镜|播放|视频概览")
+_HISTORY = re.compile("上次|上轮|之前|刚才|刚刚|历史|前一|再打开")
+_REFERENCE = re.compile("同一|上次|上轮|刚才|这条|这部|该视频|这段|那份|那条|改成|换到|那个|它")
+_KIND = {"COMMENT": "smart-comment", "DANMAKU": "smart-danmaku"}
+
+
+def _media(task, vid, conditions, *, transcript=False, feedback=False):
+    # Bounds are syntax checks only. Never read a source just to learn its duration in shadow.
+    try:
+        playback = Playback.parse(task.message, task.context, vid, transcript=transcript, feedback=feedback)
+    except MissingCursor:
+        return _ask("missing_cursor")
+    except InvalidRange:
+        return _ask("playback")
+    if playback.interval:
+        start, end = playback.interval
+        duration = task.context.get("durationMs")
+        if duration is not None and (type(duration) is not int or end > duration):
+            return _ask("playback")
+        conditions.update(start_ms=start, end_ms=end)
+    elif playback.anchor_ms is not None:
+        if type(playback.anchor_ms) is not int or not 0 < playback.anchor_ms <= 3600000:
+            return _ask("playback")
+        conditions["anchor_ms"] = playback.anchor_ms
+    elif re.search("区间|时段|这段|那个片段|同一(?:段|片段)", task.message):
+        return _ask("playback")
+    elif re.search("全片|整部|完整视频|整段视频", task.message):
+        # A full-video request requires host-verified duration, unavailable in shadow.
+        return _ask("duration")
+    version = task.context.get("sourceVersion")
+    if version is not None and (
+        task.context.get("videoId") != vid
+        or not isinstance(version, str)
+        or not re.fullmatch("[a-f0-9]{64}", version)
+    ):
+        return _ask("version")
+    if transcript and (not version or not (playback.interval or playback.anchor_ms)):
+        return _ask("transcript_source")
+
+
+def _collection(task, vid, conditions):
+    selection = scope.parse(task.message)
+    if selection.conflict or not selection.sources or selection.exclusion_only:
+        return _ask("sources")
+    report = bool(audience._REPORT.search(_NO_REPORT.sub("", task.message)))
+    visual = selection.visual is True
+    if not audience.matches(task.message) or not _WRITTEN.search(task.message):
+        return _ask("unsupported_scope")
+    if not task.requested_at:
+        return _ask("clock")
+    req = audience._range(task, task.message, vid, selection=selection)
+    conditions.update(
+        sources=tuple(req["sources"]), start=req["start"], end=req["end"], vision=visual, report=report
+    )
+    if visual:
+        if issue := _media(task, vid, conditions, feedback=True):
+            return issue
+    elif re.search(r"秒|播放范围|播放区间", task.message):
+        return _ask("dual_range")
+    return {"COMMENT": "comment-analysis", "DANMAKU": "danmaku-analysis"}.get(
+        selection.sources[0] if len(selection.sources) == 1 else None, "audience-report"
+    )
+
+
+def _historical(task, vid, conditions):
+    """Only a verified previous report can be a candidate. Its document remains unopened."""
+    text = task.message
+    if not _HISTORY.search(text) or "报告" not in text or query.previous_video(task) != vid:
+        return _ask("history")
+    evidence = task.previous["evidence"]
+    if len(evidence) != 1 or evidence[0]["owner"].get("videoIds") != [int(vid)]:
+        return _ask("history")
+    fact = evidence[0].get("feedback")
+    if (
+        not isinstance(fact, dict)
+        or not fact.get("artifactId")
+        or fact.get("jobId") != task.previous["runId"]
+    ):
+        return _ask("history")
+    request = fact.get("request")
+    if (
+        not isinstance(request, dict)
+        or request.get("videoId") != int(vid)
+        or request.get("sources") not in (["COMMENT"], ["DANMAKU"], ["COMMENT", "DANMAKU"])
+    ):
+        return _ask("history")
+    try:
+        start, end = (datetime.fromisoformat(request[key]) for key in ("start", "end"))
+    except (KeyError, ValueError, TypeError):
+        return _ask("history")
+    if start.tzinfo or end.tzinfo or start >= end or not task.requested_at:
+        return _ask("history")
+    # No document or job lookups in shadow. Reject selectors requiring unavailable
+    # media facts, search, or a different historical job instead of dropping a filter.
+    filters = history._FeedbackFilter.parse(task, text)
+    if (
+        not filters
+        or filters.interval is not None
+        or filters.visual is not None
+        or not filters.matches({"request": request})
+        or history._VIDEO_REPORT.search(text)
+        or re.search("搜索|关键词|查找|原文|原话|主题|提到|提及|第.{1,5}份", text)
+    ):
+        return _ask("history_filter")
+    conditions.update(
+        origin="previous_feedback",
+        sources=tuple(request["sources"]),
+        start=request["start"],
+        end=request["end"],
+    )
+    return "resource-discovery"
+
+
+def _bind_action(step, task, vid, conditions, *, demo):
+    action, text = step.action, task.message
+    if _TIME_HINT.search(text):
+        # Don't replace an unsupported explicit time with the seven-day default.
+        return _ask("time")
+    report_requested = bool(audience._REPORT.search(_NO_REPORT.sub("", text)))
+    if report_requested and _NO_REPORT.search(text):
+        return _ask("report_scope")
+    if action not in {"draft", "conversation"} and "草稿" in text:
+        return _ask("draft_scope")
+    if action in {"metric", "overview"}:
+        selection = scope.parse(text)
+        if (
+            selection.conflict
+            or "DANMAKU" in selection.excluded
+            or query._recall(text)
+            or selection.visual
+            or report_requested
+            or re.search("评论|反馈|观众|留言", text)
+        ):
+            return _ask("metric_scope")
+        resolved = query.metric_scope(task, demo=demo)
+        if not resolved.valid or resolved.search is not None or vid and resolved.video_id != vid:
+            return _ask("metric_scope")
+        conditions["video_id"] = int(resolved.video_id)
+        if action == "metric":
+            if not resolved.dates:
+                return _ask("date")
+            dates = resolved.dates if resolved.ordered else tuple(sorted(resolved.dates))
+            conditions.update(dates=dates, metric="bullet_count")
+            return "video-metrics"
+        if not resolved.window or task.requested_at is None:
+            return _ask("window")
+        start, end = resolved.window
+        conditions.update(start=start.isoformat(), end=end.isoformat())
+        return "danmaku-analysis"
+    if action == "conversation":
+        if vid or re.search("视频|报告|历史|评论|弹幕|反馈|草稿", text):
+            return _ask("unsupported_scope")
+        return None
+    if action == "catalog":
+        if not query._SEARCH.fullmatch(text.strip("，。？！,.?! ")) or vid:
+            return _ask("catalog_scope")
+        conditions.update(offset=0, limit=10)
+        return "resource-discovery"
+    if not vid:
+        return _ask("video")
+    conditions["video_id"] = int(vid)
+    if action == "history":
+        return _historical(task, vid, conditions)
+    if action in {"feedback", "report"}:
+        if report_requested != (action == "report") or _HISTORY.search(text):
+            return _ask("report_scope")
+        return _collection(task, vid, conditions)
+    if action == "draft":
+        draft = draft_plan.parse(text)
+        spec = draft.conditions(task, vid)
+        if not spec or not draft.kind:
+            return _ask("draft_scope")
+        if step.count is not None and draft.count != step.count:
+            return _ask("count")
+        if draft.count is None and re.search("条", text):
+            return _ask("count")
+        conditions.update(kind=draft.kind, feedback=spec["feedback"])
+        if draft.count is not None:
+            conditions["count"] = draft.count
+        if req := spec.get("feedback_request"):
+            if not task.requested_at:
+                return _ask("clock")
+            conditions.update(sources=tuple(req["sources"]), start=req["start"], end=req["end"])
+        if issue := _media(task, vid, conditions, feedback=spec["feedback"]):
+            return issue
+        return _KIND[draft.kind]
+    if action in {"video", "transcript", "video_report"}:
+        transcript = action == "transcript"
+        report = action == "video_report"
+        selection = scope.parse(text)
+        if (
+            selection.conflict
+            or "VIDEO" in selection.excluded
+            or bool(_SPEECH.search(text)) != transcript
+            or report_requested != report
+            or _WRITTEN.search(text)
+            or not transcript
+            and not _VISUAL.search(text)
+        ):
+            return _ask("media_scope")
+        if issue := _media(task, vid, conditions, transcript=transcript):
+            return issue
+        conditions["report"] = report
+        return "video-content"
+    return _ask("unsupported_scope")
+
+
+async def compile_proposal(
+    svc, task: Task, prep_input: preparation.PreparationInput, proposal: PlanProposal
+) -> BoundPlan | Outcome:
+    """Rebind from host facts, without calling a tool, creating a job or granting execution."""
+    denied = preparation.guard(task)
+    if denied:
+        return replace(denied, meta={**denied.meta, "reason": "guard"})
+    if prep_input != preparation.prepare(task):
+        raise AgentError("STALE_PREPARATION")
+    if not isinstance(proposal, PlanProposal):
+        raise AgentError("INVALID_PLAN_PROPOSAL")
+    try:
+        proposal = PlanProposal.model_validate(proposal).validate_for(prep_input)
+    except ValidationError:
+        raise AgentError("INVALID_PLAN_PROPOSAL") from None
+    if proposal.needs_clarification:
+        return _ask(proposal.reason)
+    if task.requested_at and (
+        not task.requested_at.tzinfo or task.requested_at.astimezone(SHANGHAI).date() != task.today
+    ):
+        return _ask("clock")
+    if task.reply_to and (
+        task.reply_to != task.previous.get("runId") or task.previous.get("status") != "NEEDS_INPUT"
+    ):
+        return _ask("history")
+    facts = {f.ref: f.value for f in prep_input.facts}
+    text = scope.unquoted(task.message)
+    if targets.explicit_ids(task.message) != targets.explicit_ids(text):
+        return _ask("quoted_target")
+    page = task.context.get("videoId")
+    explicit = frozenset({facts["video"]}) if "video" in facts else frozenset()
+    target = targets.resolve(text, page, supplied=explicit)
+    if target.conflict or "unambiguous_video" in prep_input.missing:
+        return _ask("video_conflict")
+    vid = target.video_id
+    source = "message" if target.explicit else "page" if page else "history"
+    if not vid and facts.get("history_video") and (_REFERENCE.search(text) or _HISTORY.search(text)):
+        if "换一" in text or "另一" in text:
+            return _ask("video")
+        vid = facts["history_video"]
+        if query.previous_video(task) != vid:
+            return _ask("history")
+    clauses = [part.strip(" ，。；,;") for part in _CHAIN.split(text) if part.strip(" ，。；,;")]
+    if len(proposal.steps) != len(clauses):
+        return _ask("step_scope")
+    bound = []
+    for step, clause in zip(proposal.steps, clauses, strict=True):
+        if any(
+            ref in step.fact_refs and vid and facts[ref] != vid
+            for ref in ("video", "page_video", "history_video")
+        ):
+            return _ask("video_conflict")
+        # Split only original explicit clauses. A model cannot rewrite them or add a video.
+        context = task.context
+        if len(clauses) > 1 and vid and not page:
+            context = {**context, "videoId": vid}
+        request = replace(task, message=clause, context=context)
+        conditions = {}
+        try:
+            skill = _bind_action(
+                step, request, vid, conditions, demo=getattr(svc.bridge, "base_url", None) is None
+            )
+        except AgentError as exc:
+            if exc.code in {"INVALID_ANALYSIS_RANGE", "INVALID_REQUEST"}:
+                return _ask("time")
+            raise
+        if isinstance(skill, Outcome):
+            return skill
+        provenance = {key: "message" for key in conditions}
+        if "video_id" in conditions:
+            provenance["video_id"] = source
+        if "anchor_ms" in conditions:
+            provenance["anchor_ms"] = "page"
+        if "dates" in conditions and not query._DATE.search(windows.normalize(clause, task.today)):
+            provenance["dates"] = "history"
+        if "start" in conditions:
+            provenance["start"] = provenance["end"] = "message+clock"
+        if step.action == "history":
+            provenance.update({key: "history" for key in ("origin", "sources", "start", "end")})
+        bound.append(
+            BoundStep(
+                step.id,
+                step.action,
+                step.depends_on,
+                skill,
+                MappingProxyType(conditions),
+                MappingProxyType(provenance),
+            )
+        )
+    # All structural checks precede permission checks. No grant is cached in this result.
+    for step in bound:
+        if owner := step.conditions.get("video_id"):
+            kind = "video" if step.action == "video_report" else step.action
+            await targets.VideoAccess.for_kind(str(owner), kind).require(svc.bridge, task.principal)
+    return BoundPlan(proposal.intent, tuple(bound))

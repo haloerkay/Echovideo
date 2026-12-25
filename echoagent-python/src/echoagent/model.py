@@ -1,5 +1,6 @@
 """Bounded OpenAI-compatible model adapter. Never sends website credentials."""
 
+import asyncio
 import json
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -28,6 +29,8 @@ class Usage:
     publish: object = None
     audit: object = None
     preparing: bool = False
+    proposal_active: bool = False
+    active_requests: int = 0
 
 
 usage: ContextVar[Usage | None] = ContextVar("usage", default=None)
@@ -55,14 +58,86 @@ class Model:
         )
         return structured.label(msg, candidate)
 
+    async def propose(self, prep_input):
+        """One opt-in, metered, non-streamed planning request. Never executes tools."""
+        from .plan_proposal import parse_proposal, proposal_format, proposal_messages
+
+        meter = usage.get()
+        if meter is None:
+            raise AgentError("MISSING_PLAN_BUDGET")
+        if meter.preparing or meter.proposal_active or meter.active_requests:
+            raise AgentError("PLAN_BUDGET_BUSY")
+        if not self.structured:
+            raise AgentError("PLAN_SCHEMA_REQUIRED")
+        meter.preparing = meter.proposal_active = True
+        index = len(meter.observations)
+        decision = "ERROR"
+        try:
+            async with asyncio.timeout(MODEL_TIMEOUT):
+                msg = await self._invoke(
+                    meter,
+                    proposal_messages(prep_input),
+                    response_format=proposal_format(prep_input),
+                    limit=1024,
+                    _proposal=True,
+                )
+            result = parse_proposal(msg, prep_input)
+            decision = "CLARIFY" if result.needs_clarification else "READY"
+            return result
+        except TimeoutError:
+            decision = "ADAPTER_TIMEOUT"
+            raise AgentError("ADAPTER_TIMEOUT") from None
+        except AgentError as exc:
+            decision = exc.code
+            raise
+        finally:
+            meter.preparing = meter.proposal_active = False
+            if len(meter.observations) == index + 1:
+                meter.observations[index]["proposal"] = decision
+
     async def invoke(
         self, messages, tools=None, *, live=False, required=False, response_format=None, limit=None
     ):
+        # A checkpoint or audit can yield before the first observation has been recorded.
+        # Reserve the entire request to prevent a parallel proposal sharing its Usage.
+        count = usage.get() or Usage()
+        if count.proposal_active:
+            raise AgentError("PLAN_BUDGET_BUSY")
+        count.active_requests += 1
+        try:
+            return await self._invoke(
+                count,
+                messages,
+                tools,
+                live=live,
+                required=required,
+                response_format=response_format,
+                limit=limit,
+            )
+        finally:
+            count.active_requests -= 1
+
+    async def _invoke(
+        self,
+        count,
+        messages,
+        tools=None,
+        *,
+        live=False,
+        required=False,
+        response_format=None,
+        limit=None,
+        _proposal=False,
+    ):
         if live and (tools is not None or not self.stream or not self.live_chat):
             raise AgentError("INVALID_LIVE_REQUEST")
-        count = usage.get() or Usage()
         reserved = self.limit if limit is None else min(self.limit, limit)
-        payload = {"model": self.name, "messages": messages, "max_tokens": reserved, "stream": self.stream}
+        payload = {
+            "model": self.name,
+            "messages": messages,
+            "max_tokens": reserved,
+            "stream": self.stream and not _proposal,
+        }
         if response_format:
             if not self.structured or tools or live:
                 raise AgentError("INVALID_MODEL_RESPONSE")
@@ -122,7 +197,7 @@ class Model:
             ) as response:
                 span["http_status"] = response.status_code
                 response.raise_for_status()
-                span["streaming"] = self.stream and response.headers.get(
+                span["streaming"] = payload["stream"] and response.headers.get(
                     "content-type", ""
                 ).lower().startswith("text/event-stream")
                 if span["streaming"]:
@@ -138,11 +213,21 @@ class Model:
                         data.extend(chunk)
                         if len(data) > 1024 * 1024:
                             raise AgentError("INVALID_MODEL_RESPONSE")
-                    raw = json.loads(data)
+                    raw = structured.decode_object(data) if _proposal else json.loads(data)
                     on_finish(raw["choices"][0].get("finish_reason"), raw.get("usage"))
+                    if _proposal and len(raw["choices"]) != 1:
+                        raise AgentError("INVALID_PLAN_PROPOSAL")
             span["response_ms"] = (monotonic_ns() - started) / 1e6
             choice = raw["choices"][0]
             msg = choice.get("message")
+            if _proposal and choice.get("finish_reason") == "content_filter":
+                raise AgentError("MODEL_REFUSAL")
+            if (
+                _proposal
+                and isinstance(msg, dict)
+                and (msg.get("tool_calls") is not None or msg.get("function_call") is not None)
+            ):
+                raise AgentError("INVALID_PLAN_PROPOSAL")
             # Some legacy JSON providers omit the marker. SSE always requires it.
             if not span["streaming"] and "finish_reason" in choice:
                 validate_finish(

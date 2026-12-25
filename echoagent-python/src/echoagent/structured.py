@@ -26,6 +26,14 @@ def _unique(pairs):
     return value
 
 
+def decode_object(raw):
+    """Reject duplicate keys throughout a proposal or its non-streamed envelope."""
+    value = json.loads(raw, object_pairs_hook=_unique)
+    if not isinstance(value, dict):
+        raise ValueError("Expected one JSON object")
+    return value
+
+
 def label(message, candidate):
     content = message.get("content")
     if (
