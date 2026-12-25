@@ -1,5 +1,6 @@
 """Bounded references to authorized clips. The SQL cache remains the evidence source."""
 
+import re
 from time import monotonic
 
 from .bridge import digest
@@ -26,6 +27,25 @@ def valid(entry, key, source, start, end, model):
     if not isinstance(facts, dict) or digest(facts) != entry.get("digest"):
         return False
     return valid_facts(facts, source, start, end, model)
+
+
+_VOICE_CLAIM = re.compile(
+    r"(?<![未没不])(?:听见|听到|传来|响起)了?(?:一[阵个段声])?(?:男声|女声|声音|旁白|人声|对话|说话声|歌声)"
+    r"|(?:旁白|画外音|解说员|男声|女声|人物|主角|他|她)(?:说|喊|回答|讲述|念道)"
+    r"|(?:对白|台词|旁白|画外音|转写|对话)(?:为|是|[：:])"
+    r"|\b(?:narrator says|we hear|voiceover)\b|\bdialogue\s*:",
+    re.IGNORECASE,
+)
+_CAPTION = re.compile(r'(?:画面字幕|字幕|屏幕文字)(?:显示|写着)?[：:\s]*[“「"]([^”」"\n]+)[”」"]')
+
+
+def visual_only(facts):
+    """Reject explicit audio claims without ASR. OCR lines are labelled as visible text."""
+    for text in (facts["summary"], *(r["observation"] for r in facts["moments"])):
+        for line in text.splitlines():
+            if not line.startswith("画面字幕 · ") and _VOICE_CLAIM.search(_CAPTION.sub("", line)):
+                return False
+    return True
 
 
 def valid_facts(facts, source, start, end, model):
@@ -64,8 +84,11 @@ def valid_facts(facts, source, start, end, model):
             and type(row.get("endMs")) is int
             and start <= row["startMs"] < row["endMs"] <= end
             and isinstance(row.get("text"), str)
+            and row["text"].strip()
             for row in segments
         )
+        and facts["transcript"].split() == "".join(row["text"] for row in segments).split()
+        and (bool(segments) or visual_only(facts))
     )
 
 

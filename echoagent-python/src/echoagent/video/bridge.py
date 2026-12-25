@@ -352,7 +352,7 @@ def validate_media(data, source, start, end, maximum, audio_only=False):
     return {"source": source, **window(start, end), "frames": frames, "audioBase64": audio}
 
 
-def wav(media, *, exact=False):
+def wav(media, *, exact=False, skip_silence=False):
     try:
         data = base64.b64decode(media["audioBase64"], validate=True)
         check(
@@ -364,7 +364,10 @@ def wav(media, *, exact=False):
             count = stream.getnframes()
             expected = (media["endMs"] - media["startMs"]) * 16
             check(0 < count <= expected and (not exact or count == expected), "CONTENT_AUDIO_UNAVAILABLE")
-            check(len(stream.readframes(count)) == count * 2)
+            pcm = stream.readframes(count)
+            check(len(pcm) == count * 2)
+            if skip_silence and not any(pcm):
+                return b""
         return data
     except (ValueError, wave.Error, EOFError):
         raise AgentError("CONTENT_AUDIO_UNAVAILABLE") from None

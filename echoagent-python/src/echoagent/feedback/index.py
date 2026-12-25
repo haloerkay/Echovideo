@@ -7,6 +7,7 @@ import math
 import os
 import re
 import struct
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC
 from weakref import WeakValueDictionary
@@ -19,6 +20,18 @@ from .snapshot import _unique, compact
 CACHE = "feedback_vectors"
 BATCH = 16
 MAX_BYTES = 4 * 1024 * 1024
+
+
+class IndexUnavailable(ValueError):
+    """The vector store failed before or after embedding, not the model itself."""
+
+
+@contextmanager
+def index_operation():
+    try:
+        yield
+    except (ValueError, httpx.HTTPError, OverflowError, RecursionError, TimeoutError) as exc:
+        raise IndexUnavailable from exc
 
 
 def framed(*parts):
@@ -332,7 +345,10 @@ async def encode(
         key = ("vectors", principal.owner, str(video), revision) if index else object()
         async with flight(svc, key):
             await checkpoint(False)
-            found = checked(await index.get(refs), refs, provider.dimensions) if index and not force else {}
+            found = {}
+            if index and not force:
+                with index_operation():
+                    found = checked(await index.get(refs), refs, provider.dimensions)
             for _, source in found.values():
                 stats["vector_cache_hits"] += 1
                 counter = {"PREWARM": "prewarm", "REPORT_ANALYSIS": "report", "UNKNOWN": "unknown"}[source]
@@ -357,6 +373,7 @@ async def encode(
                                 await tx.put(
                                     principal.owner, _inventory(index, ref["scope_key"]), ref["id"], ref
                                 )
-                    await index.put(entries)
+                    with index_operation():
+                        await index.put(entries)
             vectors.extend(found[ref["id"]][0] for ref in refs)
     return vectors

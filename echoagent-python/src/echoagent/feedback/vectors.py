@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from ..contracts import AgentError
-from .index import configured_index, cosine, encode, reference, validate, version
+from .index import IndexUnavailable, configured_index, cosine, encode, reference, validate, version
 from .materials import DIRECT_BYTES, Materials, normalized
 from .snapshot import Unit, _unique, compact
 from .stores import persist
@@ -170,6 +170,11 @@ async def neighbors(index, provider, principal, video, units, vectors, checkpoin
         await checkpoint(False)
         stats["neighbor_calls"] += 1
         hits = await index.search(seed, vector, pool)
+        # Even a well-formed Strong search can return only superseded versions.
+        # Empty intersection is not evidence that this seed has no peers.
+        if hits and not any(hit["id"] in positions for hit in hits):
+            stats["neighbor_outside_snapshot"] += len(hits)
+            raise ValueError("no neighbor belongs to this snapshot")
         group = [i]
         used.add(i)
         for hit in hits:
@@ -245,6 +250,8 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         "revision": embedding.revision,
         "model": embedding.model,
         "dimensions": embedding.dimensions,
+        "groups": len(materials.members),
+        "embedding_call_limit": max_calls,
         "screened": len(units),
         "embedding_calls": 0,
         "rerank_calls": 0,
@@ -278,8 +285,10 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
                 checkpoint,
                 force=stats["forced_refresh"],
             )
-    except _FAILURES:
-        job["degraded_reason"] = "EMBEDDING_UNAVAILABLE"
+    except _FAILURES as exc:
+        job["degraded_reason"] = (
+            "VECTOR_INDEX_UNAVAILABLE" if isinstance(exc, IndexUnavailable) else "EMBEDDING_UNAVAILABLE"
+        )
         await persist(svc.store, principal.owner, job)
         return 0, []
     groups = None

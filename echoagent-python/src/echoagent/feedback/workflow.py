@@ -585,7 +585,9 @@ async def _process(svc, task, job, message, *, literal=None):
         "summary": document["summary"],
     }
     text = document["summary"]
-    if job.get("degraded_reason"):
+    if job.get("degraded_reason") == "VECTOR_INDEX_UNAVAILABLE":
+        text += "材料超出直读预算，向量索引不可用，本次按关键词归类。"
+    elif job.get("degraded_reason"):
         text += "材料超出直读预算，本次按关键词归类。"
     if job["mode"] == "BATCH_LLM" and job["selection"]["screened"] < job["selection"]["groups"]:
         text += "主题依据抽取的 320 组材料，未入选内容仍保留在快照中。"

@@ -144,6 +144,13 @@ def build_report(
         "unclassified": len(eligible) - len(confirmed),
         "interpretation": "仅统计有原文证据的主题成员，未归类反馈仍保存在快照中。建议需要创作者核实。",
     }
+    if job["mode"] == "REPRESENTATIVE_LLM":
+        selection = job["selection"]
+        method["interpretation"] += (
+            f"共 {len(materials.members)} 组原文，筛选 {selection['screened']} 组，"
+            f"其中 {selection['representatives']} 组作为代表材料。"
+            "选材受点赞、重复次数、时间和预算影响，存在样本偏差，不能据此推断全量占比。"
+        )
     titles = "、".join(t["title"] for t in topics)
     summary = (
         f"收到 {counts.comments} 条评论、{counts.danmaku} 条弹幕，"
@@ -231,7 +238,9 @@ def render(report: dict) -> str:
         "BATCH_LLM": "模型分批归纳与分层合并",
         "REPRESENTATIVE_LLM": "向量筛选与模型归纳，仅反映所选样本",
     }[method["analysis_mode"]]
-    if method["degraded_reason"]:
+    if method["degraded_reason"] == "VECTOR_INDEX_UNAVAILABLE":
+        mode += "（向量索引不可用，未进行模型归纳）"
+    elif method["degraded_reason"]:
         mode += "（超出直读预算，未进行模型归纳）"
     if (method.get("selection") or {}).get("neighbor_degraded"):
         mode += "（近邻索引不可用，按本次快照的向量分组）"

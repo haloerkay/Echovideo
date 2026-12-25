@@ -54,7 +54,10 @@ def distinct(pairs):
 
 
 async def transcribe_bailian(v, media):
-    wav(media, exact=True)
+    if not wav(media, exact=True, skip_silence=True):
+        from .analysis import timed
+
+        return timed({}, media["startMs"], media["endMs"])
     item = {"type": "input_audio", "input_audio": {"data": "data:audio/wav;base64," + media["audioBase64"]}}
     try:
         async with (
