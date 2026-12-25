@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `PYTHON_BUG` | Python 违反已确定的业务约束。必须补失败测试并修正 | 0。限这 8 项，不能外推至整个 Agent |
 | `JAVA_LEGACY_BUG` | Java 在本次受测配置与明确业务事实冲突。保留 Python 的正确行为 | R1、R2 |
-| `POLICY_DECISION` | 默认口径或执行粒度需产品决策。按下列建议复核，批准前维持现状 | T4、R3 |
+| `POLICY_DECISION` | 第 2 轮批准的产品策略差异，复验时保留两端原始记录 | T4、R3 |
 | `ENHANCEMENT` | Python 在条件明确且有授权时多完成一步。保留能力，并验证其限制 | T1、T2、T3、T5 |
 
 ## 五处终态差异
@@ -39,7 +39,7 @@
 
 请求先查 1001 昨天的弹幕数，再只根据昨天的评论写一条弹幕草稿。Java 进入 `creator.draft` 后以 `FAILED / INVALID_EVIDENCE / ERROR` 结束。Python 在[拆分与选择](../echoagent-python/src/echoagent/planning.py#L119-L177)时返回 `NEEDS_INPUT`，列出两项，未调用工具。该记录无法证明 Java 已能顺序执行两项任务，也不能认定 Python 已完成用户的全部要求。
 
-**建议拍板。** 现有模式固定为每次只选一个独立目标。复验首轮必须无取材、无草稿、无发布，补答只能执行获选目标。将顺序执行归入后续单独开关的增强实验，预先定义各步依赖、取消及部分失败的展示。查数结果不得替代评论依据，生成草稿始终不包含发布授权。见[独立任务选择测试](../echoagent-python/tests/test_guard_planning_v7.py#L100)。
+**第 2 轮已批准。** 现有模式固定为每次只选一个独立目标。复验首轮必须无取材、无草稿、无发布，补答只能执行获选目标。离线 `PlanProposal` 可描述有序步骤和依赖，在线仍不自动串行。引入执行开关前须定义各步依赖、取消、计费及部分失败的展示。查数结果不得替代评论依据，生成草稿始终不包含发布授权。见[独立任务选择测试](../echoagent-python/tests/test_guard_planning_v7.py#L100)。
 
 ### T5 · [choose/2](main-turns.json#L851-L901) · `ENHANCEMENT`
 
@@ -68,7 +68,7 @@ R1、R2 的演示值均为 128。独立的[第八轮 JDBC 非等值复验](ROUND
 | Java | 1970-01-01 00:00:00 至 2026-12-25 22:57:58 | [原版规则](../EchoVideo/agent/src/main/java/com/tianmu/agent/preparation/DanmakuReportTask.java#L52)及 [AI First 规划](../EchoVideo/agent/src/main/java/com/tianmu/agent/preparation/AiFirstTaskPlanner.java#L326)对缺省时间使用[全量起点](../EchoVideo/agent/src/main/java/com/tianmu/agent/core/DanmakuTypes.java#L11-L20) |
 | Python | 2026-12-18 22:58:22 至 2026-12-25 22:58:22 | [新分析窗口](../echoagent-python/src/echoagent/feedback/workflow.py#L108-L155)默认从受理时刻向前滚动七天。历史查询不自动套用此默认值 |
 
-**建议拍板。** 保留 Python 当前七天默认值，要求界面和报告明确显示实际范围，登记为兼容性差异。若上线目标要求与原版全量等价，需在评审中明确是否改为全量兼容模式，未经确认不扩大材料读取。无论采用哪种默认值，显式区间都优先，无法解析的日期不能降级到默认范围。复验时冻结同一受理时刻，设置七天边界前、边界上和截止时刻三条评论，分别核查载入行、回执窗口、引用和历史回读。未获差异豁免或未完成对齐前，R3 不记为已等价。
+**第 2 轮已批准。** 保留 Python 当前七天默认值，以上海时区的受理时刻为终点，左闭右开。新分析的答案和报告须展示实际范围，历史回读沿用原始窗口。显式区间都优先，无法解析的日期不能降级到默认范围。复验时冻结同一受理时刻，设置七天边界前、边界上和截止时刻三条评论，分别核查载入行、回执窗口、引用和历史回读。R3 计为获批差异，保留原始不一致计数。见[范围展示测试](../echoagent-python/tests/test_window_display.py)。
 
 ## 复核与剩余缺口
 

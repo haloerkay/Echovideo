@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from . import feedback, history, memory_queue, telemetry, workflow
+from . import feedback, history, memory_queue, preparation, telemetry, workflow
 from .business import SHANGHAI, Business
 from .checkpoints import ForegroundSaver
 from .contracts import AgentError, Task
@@ -333,7 +333,17 @@ class Service:
     async def prepare(self, p, row):
         s = row["snapshot"]
         req = row["request"]
-        previous = {}
+        created = datetime.fromisoformat(s["createdAt"])
+        task = Task(
+            s["runId"],
+            s["sessionId"],
+            p,
+            req["message"],
+            req.get("context", {}),
+            created.astimezone(SHANGHAI).date(),
+            reply_to=req.get("replyToRunId"),
+            requested_at=created,
+        )
         if row["previous"]:
             prev = await self.store.get(p.owner, "runs", row["previous"])
             if prev and (
@@ -341,31 +351,28 @@ class Service:
                 and prev["snapshot"]["sessionId"] == s["sessionId"]
                 and prev["snapshot"]["turnSeq"] + 1 == s["turnSeq"]
             ):
+                # Read only this account's ledger metadata. Block e.g. an attempt
+                # to bypass confirmation before re-opening the previous media.
+                if preparation.guard(task) and not (task.reply_to and prev["meta"].get("taskChoices")):
+                    return task
                 try:
                     meta = await history.authorized_meta(self, p, prev)
                 except AgentError as error:
-                    if error.code not in {"FORBIDDEN", "VIDEO_VERSION_CHANGED"} or req.get("replyToRunId"):
+                    if (
+                        error.code not in {"FORBIDDEN", "VIDEO_VERSION_CHANGED"}
+                        or task.reply_to
+                        or (error.code == "FORBIDDEN" and preparation.depends_on_previous(task, prev["meta"]))
+                    ):
                         raise
                 else:
-                    previous = {
+                    task.previous = {
                         **meta,
                         "message": prev["request"]["message"],
                         "context": prev["request"].get("context", {}),
                         "evidence": prev["evidence"],
                         **{k: prev["snapshot"][k] for k in ("status", "answer", "runId", "clarification")},
                     }
-        created = datetime.fromisoformat(s["createdAt"])
-        return Task(
-            s["runId"],
-            s["sessionId"],
-            p,
-            req["message"],
-            req.get("context", {}),
-            created.astimezone(SHANGHAI).date(),
-            previous,
-            req.get("replyToRunId"),
-            created,
-        )
+        return task
 
     async def tool_event(self, task, name, phase, call_id=None, *, skill=None):
         return await self.ledger.tool(task.principal.owner, task.run_id, name, phase, call_id, skill=skill)

@@ -181,7 +181,9 @@ async def prepare_for_draft(svc, task: Task, video_id: str, request: dict) -> di
     }
 
 
-def _result(job: dict, text: str, data: dict, tools: list[str], artifacts=None) -> Outcome:
+def _result(
+    job: dict, text: str, data: dict, tools: list[str], artifacts=None, *, historical=False
+) -> Outcome:
     request = job["request"]
     facts = {
         "jobId": job["job_id"],
@@ -195,6 +197,9 @@ def _result(job: dict, text: str, data: dict, tools: list[str], artifacts=None) 
         meta["videoEvidence"] = {"videoId": meta["videoId"], "sourceVersion": job["required_version"]}
     if job.get("video"):
         meta["videoEvidence"] = {"videoId": meta["videoId"], "sourceVersion": job["video"]["sourceVersion"]}
+    if not historical:
+        # Use the authorized snapshot's frozen bounds, including after renewal or a late model reply.
+        text = f"留言发布时间（上海时间）{request['start']} 至 {request['end']}，不含终点。\n{text}"
     return Outcome(
         text=("【模拟数据】" if job["demo"] else "") + text,
         tools=tools,
@@ -290,7 +295,7 @@ def _search(job, rows, message, historical=False, facts=None):
         if historical
         else ["analyze_feedback"]
     )
-    return _result(job, text, data, prefix + tools)
+    return _result(job, text, data, prefix + tools, historical=historical)
 
 
 def _empty(job, rows):

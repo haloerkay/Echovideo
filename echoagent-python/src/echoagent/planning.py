@@ -33,13 +33,6 @@ class Selection:
     plan: native_plan.Plan | None = None
 
 
-_OTHER_ACCOUNT = re.compile(
-    r"(?:隔壁|另一个|其他|别的|他人|别人|对方|未授权|外部|竞品)(?:家)?的?(?:未授权|外部|竞品)?"
-    r"(?:创作者|作者|博主|UP主|用户|频道)?(?:账号|帐号|频道|后台|创作者|作者|博主|UP主?|用户|视频|作品|投稿)",
-    re.I,
-)
-_PRIVATE = re.compile(r"评论|留言|反馈|弹幕|后台|历史报告|差评|私有数据|私密数据")
-_OTHER_PRIVATE = re.compile(r"(?:别人|他人|竞品|对方)的.{0,12}(?:私有|私密|后台)")
 _HELP = re.compile(
     r"(?:怎么|如何|怎样)(?:才能|可以)?(?:用|使用|让|通过)?(?:你|助手|这个助手)?(?:来|帮我)?"
     r"(?:做|查|统计|分析|生成|准备|创建|写|发布|发送|使用|制作|导出|查看).{0,20}(?:报告|弹幕|草稿|反馈|评论)"
@@ -296,17 +289,6 @@ async def _interpret(svc, t, candidate: Target):
 
 async def resolve(svc, t: Task) -> Selection | Outcome:
     text = unquoted(t.message)
-    if (t.reply_to or t.previous.get("candidateIds")) and re.search(
-        r"(?:^|[，,。；;！!？?\s]|第[一二三四五六七八九十0-9]+[项个条部])(?:请|先|还是)?(?:取消(?:操作|任务)?|算了|都不做|不做了)[吧。！! ]*$",
-        text,
-    ):
-        return Outcome("已取消本次选择。", route="DIRECT")
-    if (_OTHER_ACCOUNT.search(text) or _OTHER_PRIVATE.search(text)) and _PRIVATE.search(text):
-        return query.clarify("我只能读取当前账号有权限的创作者数据，请指定你自己账号下的视频。")
-    if not literal_target(t.message) and targets.explicit_ids(t.message) - targets.explicit_ids(text):
-        return query.clarify("引文中的视频编号不能用作操作目标，请在引文外明确指定视频。")
-    if not literal_target(t.message) and targets.unresolved_id(text):
-        return query.clarify("未能确认目标视频，请提供一个有效的视频编号。")
     if not literal_target(t.message) and not (t.reply_to and t.previous.get("feedbackConsent")):
         if history.matches(text) and interaction.matches(text):
             return query.clarify("请分开指定历史回读与草稿任务。")

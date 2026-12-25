@@ -19,6 +19,7 @@ from . import (
     native_feedback,
     native_plan,
     planning,
+    preparation,
     query,
     video,
 )
@@ -51,6 +52,9 @@ class State(TypedDict, total=False):
 
 async def prepare(state: State, runtime: Runtime[Context]):
     svc, t = runtime.context.svc, runtime.context.task
+    if blocked := preparation.guard(t):
+        return {"branch": "direct", "outcome": blocked}
+    await preparation.check_switch(svc, t)
     if outcome := await memory.direct(svc, t):
         return {"branch": "direct", "outcome": outcome}
     if exact := await dialogue.repeat(svc, t):
