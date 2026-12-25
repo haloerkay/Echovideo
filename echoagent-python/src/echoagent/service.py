@@ -27,7 +27,7 @@ log = logging.getLogger(__name__)
 class Service:
     def __init__(self, settings, transport=None):
         self.settings = settings
-        self.store = Store(settings.database)
+        self.store = Store(settings.database, normalized=settings.storage_normalized)
         self.sse = SSEHub()
         self.store.on_run_commit = self.sse.notify
         self.leases = WorkerLeases(self.store, settings.worker_leases)
@@ -293,6 +293,19 @@ class Service:
         if not snap.get("task") and row["meta"].get("plainChat"):
             return {**snap, "task": await task_view(self.store, p, row, display=True)}
         return snap
+
+    async def message_page(self, p, sid, before):
+        async with self.store.transaction() as tx:
+            page = await tx.page(p.owner, sid, before)
+            rows = await tx.get_many(p.owner, "runs", {m["runId"] for m in page})
+        # Status, owner and original transcript must match. No bridge calls inside SQL.
+        for m in page:
+            row = rows.get(m["runId"])
+            if not row or row["snapshot"]["sessionId"] != sid or m not in row["messages"]:
+                raise AgentError("STORAGE_CORRUPT", 409)
+        for row in rows.values():
+            await history.authorized_meta(self, p, row)
+        return page
 
     async def artifact(self, p, run_id, artifact_id):
         snap = await self.owned(p, run_id)

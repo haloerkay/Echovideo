@@ -123,6 +123,8 @@ async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-
 @router.get("/sessions/{id}/messages")
 async def messages(request: Request, id: UUID, before: int = 2**63 - 1):
     svc, p = await actor(request)
+    if svc.store.normalized:
+        return await svc.message_page(p, str(id), before)
     seq = await svc.store.get(p.owner, "sessions", str(id))
     if not seq:
         raise AgentError("SESSION_NOT_FOUND", 404)

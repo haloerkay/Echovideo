@@ -40,8 +40,11 @@ class Settings:
     memory_embedding_dimensions: int | None = None
     memory_consolidation: bool = False
     worker_leases: bool = False
+    storage_normalized: bool = False
 
     def __post_init__(self):
+        if type(self.storage_normalized) is not bool:
+            raise ValueError("Invalid storage option")
         if type(self.worker_leases) is not bool:
             raise ValueError("Invalid worker lease option")
         if not all(
@@ -152,5 +155,6 @@ class Settings:
             else None,
             memory_consolidation=get("ECHO_MEMORY_CONSOLIDATION") == "1",
             worker_leases=get("ECHO_WORKER_LEASES") == "1",
+            storage_normalized=get("ECHO_STORAGE_NORMALIZED") == "1",
             background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )

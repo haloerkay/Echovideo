@@ -5,7 +5,7 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from sqlalchemy import JSON, Column, MetaData, String, Table, delete, insert, select, text, update
+from sqlalchemy import JSON, Column, MetaData, String, Table, delete, insert, inspect, select, text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from .contracts import AgentError
@@ -45,6 +45,8 @@ async def uninterrupted(operation):
 
 
 class Tx:
+    normalized = False
+
     def __init__(self, conn):
         self.conn = conn
         self.task = asyncio.current_task()
@@ -54,6 +56,9 @@ class Tx:
         if self.task is None or self.task is not asyncio.current_task():
             raise AgentError("INVALID_TRANSACTION", 409)
         return await uninterrupted(self.conn.execute(statement, parameters))
+
+    def committed(self):
+        """Allow a specialized transaction to publish its revision tokens after COMMIT."""
 
     @staticmethod
     def scope(owner, ns, key):
@@ -95,7 +100,9 @@ class Tx:
 
 
 class Store:
-    def __init__(self, url):
+    def __init__(self, url, *, normalized=False):
+        self.normalized = normalized
+        self.tx_type = Tx
         self.current_tx = None
         self.engine = create_async_engine(url, hide_parameters=True)
         self.lock = asyncio.Lock()
@@ -105,11 +112,13 @@ class Store:
         self.lease = None
         self.on_run_commit = None
 
-    async def start(self):
+    async def start(self, *, existing=False):
         try:
             if not self.mysql and self.engine.url.database not in (None, "", ":memory:"):
                 import os
 
+                if existing and not Path(self.engine.url.database).is_file():
+                    raise AgentError("STORAGE_SOURCE_NOT_FOUND", 404)
                 self.file = Path(str(Path(self.engine.url.database).resolve()) + ".writer.lock").open("a+b")
                 try:
                     if os.name == "nt":
@@ -131,11 +140,43 @@ class Store:
                 if ok != 1:
                     raise AgentError("STORAGE_FENCED", 409)
                 self.lease = await self.conn.scalar(text("SELECT CONNECTION_ID()"))
-            await self.conn.run_sync(metadata.create_all)
+            await self._schema(existing)
             await self.conn.commit()
         except BaseException:
             await self.close()
             raise
+
+    async def _schema(self, existing):
+        from . import storage_relational as relational
+
+        tables = set(await self.conn.run_sync(lambda conn: inspect(conn).get_table_names()))
+        core = set(relational.metadata.tables)
+        if existing and docs.name not in tables:
+            raise AgentError("STORAGE_SOURCE_NOT_FOUND", 404)
+        if not self.normalized and core & tables:
+            raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
+        if self.normalized:
+            if (existing or core & tables) and not (core | {docs.name}) <= tables:
+                raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
+            if docs.name in tables:
+                query = select(docs.c.name)
+                if core <= tables:
+                    query = query.where(docs.c.namespace.in_(relational.CORE))
+                if (await self.conn.execute(query.limit(1))).first():
+                    raise AgentError("STORAGE_MIGRATION_REQUIRED", 409)
+                if core <= tables:
+                    present = await self.conn.scalar(select(relational.runs.c.run_id).limit(1))
+                    if present and not await self.conn.scalar(
+                        select(docs.c.body).where(Tx.scope("_", "schema", "site"))
+                    ):
+                        raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
+            if not self.mysql:
+                await self.conn.execute(text("PRAGMA foreign_keys=ON"))
+            self.tx_type = relational.RelationalTx
+            if not existing:
+                await self.conn.run_sync(relational.metadata.create_all)
+        if not existing:
+            await self.conn.run_sync(metadata.create_all)
 
     async def close(self):
         if self.conn:
@@ -147,6 +188,7 @@ class Store:
     async def _commit(self, tx):
         # Shield the notification together with COMMIT, even when the caller disconnects.
         await self.conn.commit()
+        tx.committed()
         if self.on_run_commit:
             for owner, rid in tx.changed_runs:
                 try:
@@ -160,7 +202,7 @@ class Store:
         async with self.lock:
             if self.conn.invalidated:
                 raise AgentError("STORAGE_FENCED", 409)
-            tx = Tx(self.conn)
+            tx = self.tx_type(self.conn)
             try:
                 if self.mysql:
                     active = (

@@ -300,10 +300,13 @@ class Ledger:
             if choice:
                 event(row, "MODEL_SELECTED", choice)
             seq["runs"].append(rid)
-            await tx.put(o, "sessions", sid, seq)
-            if key:
-                await tx.put(o, "keys", key, {"hash": digest, "id": rid})
-            await tx.put(o, "runs", rid, row)
+            if tx.normalized:
+                await tx.add_run(o, row, digest)
+            else:
+                await tx.put(o, "sessions", sid, seq)
+                if key:
+                    await tx.put(o, "keys", key, {"hash": digest, "id": rid})
+                await tx.put(o, "runs", rid, row)
             await tx.put(o, "traces", snap["traceId"], {"id": rid})
             await tx.put("_", "active", rid, {"owner": o, "deadline": row["deadline"]})
             return row, True
@@ -589,7 +592,7 @@ class Ledger:
                 await tx.delete("_", "trace_outbox", rid)
                 await tx.delete("_", "memory_pending", rid)
                 await tx.delete(o, "traces", row["snapshot"]["traceId"])
-                if row["key"]:
+                if row["key"] and not tx.normalized:
                     await tx.delete(o, "keys", row["key"])
                 from .objects import enqueue_delete
 
@@ -611,4 +614,5 @@ class Ledger:
             for key, part in (await tx.scan(o, "feedback_chunks")).items():
                 if part.get("job") in seq["runs"]:
                     await tx.delete(o, "feedback_chunks", key)
-            await tx.delete(o, "sessions", sid)
+            if not tx.normalized:
+                await tx.delete(o, "sessions", sid)
