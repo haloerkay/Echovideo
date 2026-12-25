@@ -110,8 +110,9 @@ class Service:
             try:
                 async with asyncio.timeout(2):
                     await telemetry.flush(self)
-            except (TimeoutError, AgentError):
-                pass
+            except Exception:
+                # An optional exporter must not prevent transport and storage shutdown.
+                log.warning("Trace flush failed during shutdown")
         await self.client.aclose()
         await self.store.close()
 

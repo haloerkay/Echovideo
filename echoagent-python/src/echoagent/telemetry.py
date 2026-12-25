@@ -3,15 +3,31 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from uuid import NAMESPACE_URL, uuid5
+
+import httpx
 
 from .catalog import SKILLS, TOOLS
 from .contracts import AgentError
 from .ledger import ACTIVE
+from .structured import decode_object
 from .trace_metrics import model_attributes, usage_summary
+
+MAX_SPANS = 2000
+MAX_ATTEMPTS = 5
+EXPORT_TIMEOUT = 5
+EXPORT_CONCURRENCY = 4
+BATCH_LIMIT = 128
+MAX_ACK_BYTES = 65536
+OUTBOX = ("_", "trace_outbox")
+DEAD = ("_", "trace_dead_letter")
+log = logging.getLogger(__name__)
 
 
 def ns(iso):
@@ -122,8 +138,12 @@ def render(row):
 
     live = row.get("liveMeter") or {}
     calls = max(s["totalModelCalls"], live.get("calls", 0))
-    items = row.get("observations", []) + live.get("observations", [])
+    captured = row.get("observations", [])
+    pending = live.get("observations", [])
     tools = row.get("toolSpans", [])
+    if 1 + len(captured) + len(pending) + len(tools) > MAX_SPANS:
+        raise AgentError("TRACE_TOO_LARGE", 413)
+    items = captured + pending
     # Non-native workflows emit only completion receipts, not measured intervals.
     # Native dispatch emits paired events with call_id and has its own measured span.
     receipts = [
@@ -135,7 +155,7 @@ def render(row):
         and ev["data"].get("tool") in TOOLS
     ]
     faq = next((ev for ev in row["events"] if ev["type"] == "ANSWER" and s.get("faqId")), None)
-    if 1 + len(items) + len(tools) + len(receipts) + bool(faq) > 2000:
+    if 1 + len(items) + len(tools) + len(receipts) + bool(faq) > MAX_SPANS:
         raise AgentError("TRACE_TOO_LARGE", 413)
     public = dict(
         status=s["status"],
@@ -332,15 +352,18 @@ def archive(root, spans):
     folder = Path(root)
     folder.mkdir(parents=True, mode=0o700, exist_ok=True)
     path = folder / (spans[0]["traceId"] + ".jsonl")
-    tmp = path.with_suffix(".tmp")
-    with os.fdopen(
-        os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600), "w"
-    ) as fp:
-        for span in spans:
-            print(json.dumps(span, ensure_ascii=False), file=fp)
-        fp.flush()
-        os.fsync(fp.fileno())
-    os.replace(tmp, path)
+    # A timed-out filesystem call may finish on its worker thread after a retry starts.
+    # Separate mode-0600 files avoid sharing a partially written archive between attempts.
+    tmp = NamedTemporaryFile(mode="w", encoding="utf-8", dir=folder, suffix=".tmp", delete=False)
+    try:
+        with tmp:
+            for span in spans:
+                print(json.dumps(span, ensure_ascii=False), file=tmp)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
 
 
 async def export(svc, row):
@@ -348,35 +371,163 @@ async def export(svc, row):
     if svc.settings.trace_dir:
         await asyncio.to_thread(archive, svc.settings.trace_dir, spans)
     if svc.settings.otlp_url:
-        result = await svc.client.post(svc.settings.otlp_url, json=otlp(spans), timeout=4)
-        result.raise_for_status()
-        if result.content and result.json().get("partialSuccess", {}).get("rejectedSpans"):
-            raise RuntimeError("Incomplete trace delivery")
+        body = bytearray()
+        async with svc.client.stream("POST", svc.settings.otlp_url, json=otlp(spans), timeout=4) as result:
+            result.raise_for_status()
+            async for chunk in result.aiter_bytes(MAX_ACK_BYTES):
+                if len(body) + len(chunk) > MAX_ACK_BYTES:
+                    raise ValueError
+                body.extend(chunk)
+        if body:
+            # OTLP JSON encodes int64 as a string. "0" is success, even with a warning.
+            reply = decode_object(body)
+            partial = reply.get("partialSuccess", {})
+            if not isinstance(partial, dict) or reply.keys() - {"partialSuccess"}:
+                raise ValueError
+            rejected = partial.get("rejectedSpans", 0)
+            if type(rejected) not in (str, int) or not re.fullmatch(r"0|[1-9]\d{0,18}", str(rejected)):
+                raise ValueError
+            if int(rejected):
+                raise AgentError("OTLP_REJECTED")
+
+
+def _failure(exc):
+    """Only local categories cross the outbox boundary. Never copy exception text or class names."""
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return "TIMEOUT"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return "HTTP_STATUS"
+    if isinstance(exc, httpx.HTTPError):
+        return "TRANSPORT"
+    if isinstance(exc, OSError):
+        return "FILE_IO"
+    if isinstance(exc, AgentError) and exc.code in ("OTLP_REJECTED", "TRACE_TOO_LARGE"):
+        return exc.code
+    if isinstance(exc, (KeyError, ValueError, TypeError, RecursionError)):
+        return "INVALID_DATA"
+    return "EXPORT_FAILED"
+
+
+def _due(entry):
+    """Unreadable schedules must not poison sorting or permanently starve later runs."""
+    try:
+        when = datetime.fromisoformat(entry["next"])
+        attempts = entry["attempts"]
+        owner = entry["owner"]
+        if (
+            when.tzinfo is not None
+            and type(attempts) is int
+            and attempts >= 0
+            and isinstance(owner, str)
+            and 0 < len(owner) <= 200
+        ):
+            return when
+    except (ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
+async def _quarantine(tx, rid, attempts, reason):
+    await tx.put(
+        *DEAD,
+        rid,
+        {
+            "attempts": attempts,
+            "reason": reason,
+            "failedAt": datetime.now(UTC).isoformat(),
+        },
+    )
+    await tx.delete(*OUTBOX, rid)
+
+
+async def _deliver(svc, rid, entry):
+    # Charge the attempt before I/O so cancellation or a restart cannot reset the bound.
+    async with svc.store.transaction() as tx:
+        # get() conflates a corrupt JSON null with an entry removed by session deletion.
+        if await tx.get_many(*OUTBOX, [rid]) != {rid: entry}:
+            return
+        if _due(entry) is None:
+            await _quarantine(tx, rid, 0, "INVALID_OUTBOX")
+            return
+        owner, attempts = entry["owner"], entry["attempts"]
+        try:
+            row = await tx.get(owner, "runs", rid)
+        except AgentError as exc:
+            # A v2 row can fail verification before the first export attempt.
+            # A broken head of the queue must not permanently consume a batch slot.
+            if exc.code not in ("STORAGE_CORRUPT", "EVENT_SEQUENCE_CONFLICT", "EVENT_DONE_CONFLICT"):
+                raise
+            await _quarantine(tx, rid, attempts, "INVALID_DATA")
+            return
+        except (KeyError, ValueError, TypeError, AttributeError):
+            await _quarantine(tx, rid, attempts, "INVALID_DATA")
+            return
+        if row is None:
+            await tx.delete(*OUTBOX, rid)
+            return
+        if attempts >= MAX_ATTEMPTS:
+            await _quarantine(tx, rid, attempts, "ATTEMPTS_EXHAUSTED")
+            return
+        attempts += 1
+        lease = datetime.now(UTC) + timedelta(seconds=EXPORT_TIMEOUT)
+        claim = {"owner": owner, "attempts": attempts, "next": lease.isoformat()}
+        await tx.put(*OUTBOX, rid, claim)
+
+    reason = None
+    try:
+        snapshot = row["snapshot"]
+        if snapshot["runId"] != rid or not re.fullmatch("[0-9a-f]{32}", snapshot["traceId"]):
+            raise ValueError
+        async with asyncio.timeout(EXPORT_TIMEOUT):
+            await export(svc, row)
+    except Exception as exc:
+        reason = _failure(exc)
+
+    async with svc.store.transaction() as tx:
+        # Session deletion removes both queues. Never resurrect a stale claim after I/O.
+        if await tx.get(*OUTBOX, rid) != claim:
+            return
+        if reason is None or await tx.get(owner, "runs", rid) is None:
+            await tx.delete(*OUTBOX, rid)
+        elif attempts >= MAX_ATTEMPTS or reason == "TRACE_TOO_LARGE":
+            await _quarantine(tx, rid, attempts, reason)
+        else:
+            after = datetime.now(UTC) + timedelta(seconds=2**attempts)
+            await tx.put(*OUTBOX, rid, dict(claim, next=after.isoformat()))
 
 
 async def flush(svc):
-    from datetime import timedelta
+    if not hasattr(svc, "_trace_flush"):
+        svc._trace_flush = asyncio.Lock()
+    if svc._trace_flush.locked():
+        return
+    async with svc._trace_flush:
+        backlog = await svc.store.scan(*OUTBOX)
+        now = datetime.now(UTC)
+        batch = []
+        for rid, entry in backlog.items():
+            due = _due(entry) or datetime.min.replace(tzinfo=UTC)
+            if due <= now:
+                batch.append((due, rid))
+        work = iter(sorted(batch)[:BATCH_LIMIT])
 
-    backlog = await svc.store.scan("_", "trace_outbox")
-    now = datetime.now(UTC)
-    for rid, entry in sorted(backlog.items(), key=lambda row: row[1]["next"])[:128]:
-        if datetime.fromisoformat(entry["next"]) > now:
-            continue
-        row = await svc.store.get(entry["owner"], "runs", rid)
-        try:
-            if row is not None:
-                await export(svc, row)
-        except Exception:
-            attempts = entry["attempts"] + 1
-            after = now + timedelta(seconds=min(300, 2 ** min(attempts, 9)))
-            await svc.store.replace(
-                "_", "trace_outbox", rid, entry, dict(entry, attempts=attempts, next=after.isoformat())
-            )
-        else:
-            await svc.store.delete("_", "trace_outbox", rid)
+        async def worker():
+            for _, rid in work:
+                try:
+                    await _deliver(svc, rid, backlog[rid])
+                except Exception:
+                    # A failed storage transaction must not cancel unrelated deliveries.
+                    log.warning("Trace outbox transaction failed")
+
+        async with asyncio.TaskGroup() as group:
+            for _ in range(min(EXPORT_CONCURRENCY, len(batch))):
+                group.create_task(worker())
 
 
 async def dispatch(svc):
     while True:
         await asyncio.sleep(1)
-        await flush(svc)
+        try:
+            await flush(svc)
+        except Exception:
+            log.warning("Trace outbox scan failed")

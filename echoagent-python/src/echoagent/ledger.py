@@ -590,6 +590,7 @@ class Ledger:
                 row = await load(tx, o, rid)
                 await tx.delete("_", "active", rid)
                 await tx.delete("_", "trace_outbox", rid)
+                await tx.delete("_", "trace_dead_letter", rid)
                 await tx.delete("_", "memory_pending", rid)
                 await tx.delete(o, "traces", row["snapshot"]["traceId"])
                 if row["key"] and not tx.normalized:
