@@ -25,6 +25,11 @@ def valid(entry, key, source, start, end, model):
     facts = entry.get("facts")
     if not isinstance(facts, dict) or digest(facts) != entry.get("digest"):
         return False
+    return valid_facts(facts, source, start, end, model)
+
+
+def valid_facts(facts, source, start, end, model):
+    """Shared by cache admission and delivery, independent of cache storage."""
     samples = facts.get("sampledAtMs")
     rows = facts.get("moments")
     segments = facts.get("transcriptSegments")

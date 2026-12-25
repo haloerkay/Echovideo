@@ -72,12 +72,37 @@ def decode(doc):
     return cp
 
 
+async def verify_decision(tx, owner, rid, row, out):
+    """A foreground commit must match the same decision that a restart would replay."""
+    doc = await tx.get(owner, NAMESPACE, rid)
+    if not doc or row.get("graphHash") != binding(owner, row, doc):
+        raise AgentError("INVALID_CHECKPOINT")
+    values = decode(doc)["channel_values"]
+    if DECIDE not in values:
+        raise AgentError("INVALID_CHECKPOINT")
+    expected = values["outcome"]
+    if values["refs"]:
+        expected.meta["memoryRefs"] = values["refs"]
+    if fingerprint(asdict(out)) != fingerprint(asdict(expected)):
+        raise AgentError("INVALID_EVIDENCE")
+
+
 class ForegroundSaver(BaseCheckpointSaver):
     """Async, latest-only. No time travel, forks, interrupts or parallel tasks."""
 
     def __init__(self, store):
         super().__init__()
         self.store = store
+
+    async def invoke(self, graph, ctx, *, restoring):
+        """The foreground graph alone may resume a durable LangGraph step."""
+        task = ctx.task
+        return await graph.ainvoke(
+            None if restoring else {},
+            config=graph_config(task.principal.owner, task.run_id, resume=restoring),
+            context=ctx,
+            durability="sync",
+        )
 
     async def latest(self, owner, rid):
         async with self.store.transaction() as tx:

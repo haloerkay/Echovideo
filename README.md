@@ -109,7 +109,7 @@ flowchart TB
 | 从哪里开始 | 相关入口 |
 | --- | --- |
 | 浏览网站实现 | [Vue 前端](EchoVideo/front/) · [Java 业务后端](EchoVideo/src/) · [部署配置](EchoVideo/deploy/) · [演示素材](EchoVideo/materials/) |
-| 了解助手编排 | [Python 服务与开关](echoagent-python/) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
+| 了解助手编排 | [Python 服务与开关](echoagent-python/) · [任务约束、工具与恢复](docs/PHASE2.md) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
 | 复现第九轮 | [模型与工具实测](docs/ROUND9.md) · [多轮对话](docs/ROUND9-DIALOGUE.md) · [偏好召回](docs/ROUND9-RECALL.md) · [媒体授权与联调](docs/ROUND9-BUSINESS.md) |
 | 复现第八轮 | [分步工具与实际模型](docs/ROUND8.md) · [日期、来源与业务数据](docs/ROUND8-PARITY.md) · [偏好盲测](docs/ROUND8-RECALL.md) · [Redis 会话与撤权](docs/ROUND8-BUSINESS.md) |
 | 复现第七轮补强 | [任务、记忆、历史授权与恢复](docs/ROUND7-INTEGRATION.md) · [双端会话与持久化复验](docs/DIALOGUE_EVAL.md) |

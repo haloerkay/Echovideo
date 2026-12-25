@@ -2,11 +2,12 @@
 
 import hashlib
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from time import time_ns
 from uuid import uuid4
 
-from . import chat_window
+from . import chat_window, delivery
 from .catalog import BASELINE, SKILLS, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
@@ -438,7 +439,7 @@ class Ledger:
             )
             return row["snapshot"]
 
-    async def deliver(self, p, rid, out: Outcome, calls, tokens):
+    async def deliver(self, p, rid, out: Outcome, calls, tokens, staged=None):
         async with self.store.transaction() as tx:
             row = await load(tx, p.owner, rid)
             s = row["snapshot"]
@@ -448,6 +449,12 @@ class Ledger:
                 return
             if datetime.now(UTC) >= datetime.fromisoformat(row["deadline"]):
                 return await finish(tx, p.owner, row, "FAILED", "DEADLINE_EXCEEDED", "DEADLINE_EXCEEDED")
+            if "deliveryHash" in row or "feedbackHash" in row:
+                from .feedback.stores import verify_handoff
+
+                await verify_handoff(tx, p.owner, rid, row, out, calls, tokens)
+            publication = replace(out, artifacts=staged) if staged is not None else out
+            delivery.validate(publication, principal=p, run_id=rid)
             if refs := out.meta.get("memoryRefs"):
                 from .memory import validate_refs
 
@@ -481,9 +488,6 @@ class Ledger:
                     completed.remove(tool)
                 else:
                     event(row, "PROGRESS", dict(stage="tool_completed", tool=tool))
-            if out.clarification:
-                s["clarification"] = out.clarification
-                return await finish(tx, p.owner, row, "NEEDS_INPUT", "CLARIFICATION")
             vid = out.meta.get("videoId")
             ids = [int(vid)] if vid else []
             scope = dict(
@@ -496,13 +500,20 @@ class Ledger:
             eids = []
             for i, fact in enumerate(out.evidence, 1):
                 eid = str(fact.get("id") or f"e{i}")
-                if eid in eids:
-                    raise AgentError("INVALID_EVIDENCE")
                 eids.append(eid)
                 row["evidence"].append(dict(fact, id=eid, runId=rid, owner=scope))
+            if not out.clarification:
+                await delivery.validate_draft(tx, p, rid, row)
+            if s["status"] == "RUNNING":
+                from .checkpoints import verify_decision
+
+                await verify_decision(tx, p.owner, rid, row, out)
+            if out.clarification:
+                s["clarification"] = out.clarification
+                return await finish(tx, p.owner, row, "NEEDS_INPUT", "CLARIFICATION")
             s["task"] = await task_view(tx, p, row)
             s["answer"] = dict(text=out.text, evidenceIds=eids, dataNotes=out.meta.get("dataNotes", []))
-            for item in out.artifacts:
+            for item in publication.artifacts:
                 if item.get("mediaType") == "text/html" and item["id"].startswith("rp_"):
                     event(
                         row,
@@ -515,7 +526,7 @@ class Ledger:
                     )
                 if ref := item.get("_private"):
                     await tx.delete("_", "object_gc", ref["key"])
-            await tx.put(p.owner, "artifacts", rid, {"items": out.artifacts})
+            await tx.put(p.owner, "artifacts", rid, {"items": publication.artifacts})
             reason = "FAQ_ANSWER" if out.route == "FAQ" else "TOOL_DELIVERY" if out.artifacts else "ANSWER"
             await finish(tx, p.owner, row, "SUCCEEDED", reason)
             if consent := out.meta.get("extract"):

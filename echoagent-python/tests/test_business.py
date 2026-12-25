@@ -301,6 +301,7 @@ def test_validation_matches_java_lengths_and_topic_binding():
 
 async def test_real_publication_opt_in_and_explicit_rejection(monkeypatch):
     from echoagent import video
+    from echoagent.video.materials import policy
 
     submissions = []
     version = "b" * 64
@@ -323,6 +324,15 @@ async def test_real_publication_opt_in_and_explicit_rejection(monkeypatch):
 
     async def analyze(*args, **kwargs):
         return {
+            "kind": "video-content-v1",
+            "model": "test",
+            "sampling": policy(),
+            "sampledAtMs": [0, 15000],
+            "transcript": "",
+            "transcriptPrecision": "CLIP",
+            "transcriptSegments": [],
+            "coverage": "SAMPLED_FRAMES",
+            "analyzedAt": datetime.now(UTC).isoformat(),
             "videoId": 1001,
             "startMs": 0,
             "endMs": 30000,

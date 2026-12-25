@@ -8,13 +8,14 @@ import httpx
 
 from . import feedback, history, memory_queue, telemetry, workflow
 from .business import SHANGHAI, Business
-from .checkpoints import ForegroundSaver, graph_config
+from .checkpoints import ForegroundSaver
 from .contracts import AgentError, Task
 from .ledger import ACTIVE, Ledger, fingerprint, policy, scope_fingerprint
 from .model import Usage, usage
-from .objects import Vault
+from .objects import Vault, verify_staged
 from .registry import Registry
 from .store import Store
+from .targets import VideoAccess
 from .task_view import PROJECTED, task_view
 from .video import start_workers, stop_workers
 
@@ -238,11 +239,11 @@ class Service:
         return await self.bridge.principal(auth[7:])
 
     async def check_meta(self, p, meta):
-        if vid := meta.get("videoId"):
-            await self.bridge.require(p, str(vid), readable=bool(meta.get("readable")))
+        if access := VideoAccess.from_metadata(meta):
+            await access.require(self.bridge, p)
 
         for vid in {r["videoId"] for r in meta.get("memoryRefs", []) if "videoId" in r}:
-            await self.bridge.require(p, vid, readable=True)
+            await VideoAccess(vid, readable=True).require(self.bridge, p)
         for grant in meta.get("historyAccess", []):
             await self.check_meta(p, grant)
         if meta.get("videoEvidence"):
@@ -422,60 +423,78 @@ class Service:
 
     async def execute(self, p, rid, row, counter, resume):
         async with self.slots:
-            restoring = row["snapshot"]["status"] == "RUNNING"
-            if not resume and not restoring:
-                row = await self.ledger.transition(p.owner, rid, "QUEUED", "RUNNING")
-                if not row:
+            if resume:
+                ctx = await self._resume_context(p, rid, row)
+                out = None
+            else:
+                prepared = await self._foreground(p, rid, row)
+                if prepared is None:
                     return
-            task = await self.prepare(p, row)
-            if resume and ("waitingScope" in row or "waitingScopeHash" in row):
-                scope = row.get("waitingScope")
-                if row.get("waitingScopeHash") != scope_fingerprint(p.owner, rid, row, scope):
-                    raise AgentError("INVALID_OPERATION_STATE")
-                task = task.with_read_scope(scope)
-            elif (
-                resume and task.reply_to and task.previous.get("taskChoices") and not row.get("feedbackHash")
+                ctx, out = prepared
+        if out is None:
+            out = await self._waiting(ctx, counter, resume=resume)
+        if out is not None:
+            await self._deliver(p, rid, out, counter)
+
+    async def _foreground(self, p, rid, row):
+        """Admit or restore a foreground run. Only the ledger can transfer it to a job."""
+        restoring = row["snapshot"]["status"] == "RUNNING"
+        if not restoring:
+            row = await self.ledger.transition(p.owner, rid, "QUEUED", "RUNNING")
+            if not row:
+                return None
+        task = await self.prepare(p, row)
+        ctx = workflow.Context(self, task)
+        state = await self.saver.invoke(self.foreground, ctx, restoring=restoring)
+        if state["action"] != "await":
+            return ctx, state["outcome"]
+        initial = ctx.native.feedback.job if ctx.native and ctx.native.feedback else None
+        waiting = await self.ledger.transition(
+            p.owner,
+            rid,
+            "RUNNING",
+            "WAITING_OPERATION",
+            initial_job=initial,
+            resolved=ctx.task if ctx.task != task and not initial else None,
+        )
+        return (ctx, None) if waiting else None
+
+    async def _resume_context(self, p, rid, row):
+        task = await self.prepare(p, row)
+        if "waitingScope" in row or "waitingScopeHash" in row:
+            scope = row.get("waitingScope")
+            if row.get("waitingScopeHash") != scope_fingerprint(p.owner, rid, row, scope):
+                raise AgentError("INVALID_OPERATION_STATE")
+            task = task.with_read_scope(scope)
+        elif task.reply_to and task.previous.get("taskChoices") and not row.get("feedbackHash"):
+            raise AgentError("OPERATION_RESULT_UNKNOWN")
+        return workflow.Context(self, task)
+
+    async def _waiting(self, ctx, counter, *, resume):
+        """An operation holds no foreground slot. Each handoff fences cancellation."""
+        p, rid = ctx.task.principal, ctx.task.run_id
+        async with self.operations:
+            if not await self.ledger.transition(
+                p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "processing"
             ):
-                raise AgentError("OPERATION_RESULT_UNKNOWN")
-            ctx = workflow.Context(self, task)
-            if not resume:
-                state = await self.foreground.ainvoke(
-                    None if restoring else {},
-                    config=graph_config(p.owner, rid, resume=restoring),
-                    context=ctx,
-                    durability="sync",
-                )
-                if state["action"] == "await":
-                    initial = ctx.native.feedback.job if ctx.native and ctx.native.feedback else None
-                    if not await self.ledger.transition(
-                        p.owner,
-                        rid,
-                        "RUNNING",
-                        "WAITING_OPERATION",
-                        initial_job=initial,
-                        resolved=ctx.task if ctx.task != task and not initial else None,
-                    ):
-                        return
-        if resume or state["action"] == "await":
-            # Waiting jobs don't consume foreground slots. A lost response cannot
-            # overwrite cancellation or a later session generation.
-            async with self.operations:
-                if not await self.ledger.transition(
-                    p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "processing"
-                ):
-                    return
-                result = await feedback.resume_delivery(self, p, rid, counter) if resume else None
-                if result is None:
-                    result = await workflow.operation(ctx, state if not resume else None)
-            async with self.slots:
-                if not await self.ledger.transition(
-                    p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "resuming"
-                ):
-                    return
-                state = await self.graph.ainvoke({"outcome": result}, context=ctx)
-        out = state["outcome"]
+                return None
+            result = await feedback.resume_delivery(self, p, rid, counter) if resume else None
+            if result is None:
+                result = await workflow.operation(ctx)
+        async with self.slots:
+            if not await self.ledger.transition(
+                p.owner, rid, "WAITING_OPERATION", "WAITING_OPERATION", "resuming"
+            ):
+                return None
+            state = await self.graph.ainvoke({"outcome": result}, context=ctx)
+            return state["outcome"]
+
+    async def _deliver(self, p, rid, out, counter):
         await self.check_meta(p, out.meta)
         if out.artifacts and self.vault.backend:
-            out.artifacts = await self.vault.stage(p.owner, rid, out.artifacts)
+            # Keep the original report for comparison with the acknowledged result.
+            staged = await self.vault.stage(p.owner, rid, [dict(item) for item in out.artifacts])
+            verify_staged(out.artifacts, staged)
             await self.check_meta(p, out.meta)
+            return await self.ledger.deliver(p, rid, out, counter.calls, counter.tokens, staged)
         await self.ledger.deliver(p, rid, out, counter.calls, counter.tokens)

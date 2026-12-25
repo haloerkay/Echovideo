@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from . import targets
 from .business import MAX_LONG, java_length
 from .contracts import AgentError, Outcome, Task
 from .feedback.reading import original_text
 from .feedback.snapshot import compact
 from .feedback.stores import JOBS, load_chunks
-from .query import clarify, explicit_ids
+from .query import clarify
 from .video.chat import period
 from .video.playback import InvalidRange, bounds
 
@@ -60,10 +61,8 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
     """Resolve a candidate only. Reauthorize before exposing any facts."""
     # Match the explicitly requested video before selecting a previous run.
     # Do not skip a denied candidate and fall back to an older version.
-    targets = explicit_ids(task.message)
-    if vid := task.context.get("videoId"):
-        targets.add(vid)
-    if len(targets) > 1:
+    subject = targets.resolve(task.message, task.context.get("videoId"))
+    if subject.conflict:
         raise AgentError("TASK_CONSTRAINT_VIOLATION")
     message = task.message
     feedback_only = not report or any(rx.search(message) for rx in (_FEEDBACK_REPORT, _TOPIC, _ORIGINAL))
@@ -80,7 +79,7 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
             if not row or row["snapshot"]["status"] != "SUCCEEDED":
                 continue
             vid = row["meta"].get("videoId")
-            if targets and vid not in targets:
+            if subject.video_id and vid != subject.video_id:
                 continue
             if "create_video_report" in row["tools"]:
                 if interval and not any(
@@ -97,7 +96,7 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
             continue
         if job["job_id"] != rid:
             raise AgentError("STORAGE_CORRUPT")
-        if targets and str(job["request"]["videoId"]) not in targets:
+        if subject.video_id and str(job["request"]["videoId"]) != subject.video_id:
             continue
         if (await svc.owned(task.principal, rid))["status"] == "SUCCEEDED":
             return job
@@ -174,7 +173,7 @@ def _report_lookup(page):
 def _memory_grants(meta, grants):
     for ref in meta.get("memoryRefs", []):
         if "videoId" in ref:
-            grant = {"videoId": ref["videoId"], "readable": True}
+            grant = targets.VideoAccess(ref["videoId"], readable=True).metadata()
             grants[compact(grant)] = grant
 
 
@@ -275,8 +274,8 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
             _memory_grants(meta, grants)
             for grant in meta.get("historyAccess", []):
                 grants[compact(grant)] = grant
-            if meta.get("videoId"):
-                grant = {"videoId": meta["videoId"], "readable": bool(meta.get("readable"))}
+            if access := targets.VideoAccess.from_metadata(meta):
+                grant = access.metadata()
                 if meta.get("videoEvidence"):
                     grant["videoEvidence"] = meta["videoEvidence"]
                 grants[compact(grant)] = grant
@@ -323,12 +322,10 @@ async def authorized_source(svc, task, rid, eid, aid):
         or row["meta"].get("videoId") != vid
     ):
         raise AgentError("RESULT_NOT_FOUND", 404)
-    requested = explicit_ids(task.message)
-    if task.context.get("videoId"):
-        requested.add(task.context["videoId"])
-    if requested - {vid}:
+    requested = targets.resolve(task.message, task.context.get("videoId"))
+    if requested.conflict or (requested.video_id and requested.video_id != vid):
         raise AgentError("TASK_CONSTRAINT_VIOLATION")
-    await svc.bridge.require(p, vid)
+    await targets.VideoAccess(vid).require(svc.bridge, p)
     if aid or job.get("artifact_id"):
         if not aid or aid != job.get("artifact_id") or aid != facts.get("artifactId"):
             raise AgentError("RESULT_NOT_FOUND", 404)

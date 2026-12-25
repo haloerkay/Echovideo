@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import replace
 from datetime import date, timedelta
 
-from . import history, interaction, query, windows
+from . import history, interaction, query, targets, windows
 from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
 from .feedback.scope import collection_text, unquoted
@@ -119,7 +119,7 @@ def _reference(t):
     """Resolve anaphora before any native tool plan can inherit a changed page."""
     text = unquoted(t.message)
     page = t.context.get("videoId")
-    ids = query.explicit_ids(text)
+    ids = targets.explicit_ids(text)
     if ids:
         return t
     if _DIFFERENT.search(text):
@@ -149,7 +149,7 @@ async def resolve(svc, t):
     page = t.context.get("videoId")
     if reply and p.get("intentPending"):
         if bound := p.get("videoId"):
-            if (page and page != bound) or query.explicit_ids(unquoted(text)) - {bound}:
+            if (page and page != bound) or targets.explicit_ids(unquoted(text)) - {bound}:
                 return query.clarify("补答的视频与待确认的任务不同，请重新说明视频和任务。")
             if not page:
                 t = replace(t, context={"videoId": bound})
@@ -175,17 +175,17 @@ async def resolve(svc, t):
             text = text[pick.end() :].strip(" ，。？?、")
         elif valid_id(text) and text in candidates:
             chosen, text = text, ""
-        elif choosing and len(ids := query.explicit_ids(text)) == 1:
+        elif choosing and len(ids := targets.explicit_ids(text)) == 1:
             chosen = next(iter(ids))
-            text = query._VIDEO.sub("", text)
+            text = targets._VIDEO.sub("", text)
         if (
             chosen not in candidates
-            or query.explicit_ids(text)
+            or targets.explicit_ids(text)
             or (page and page != chosen)
             or not valid_id(chosen)
         ):
             return query.clarify("未能确认选择，请重新提供视频编号和分析需求。")
-        await svc.bridge.require(t.principal, chosen)
+        await targets.VideoAccess(chosen).require(svc.bridge, t.principal)
         if choosing:
             original = strip_scope(p["message"])
             day = date.fromisoformat(p["selectionDay"])
@@ -204,11 +204,11 @@ async def resolve(svc, t):
         text = "视频" + chosen + " " + text
         t = replace(t, message=text, context=t.context or {"videoId": chosen}, reply_to=None)
         page = chosen
-    if not reply and (_AMBIGUOUS.fullmatch(text) or query._VIDEO.fullmatch(text)):
-        ids = query.explicit_ids(text)
+    if not reply and (_AMBIGUOUS.fullmatch(text) or targets._VIDEO.fullmatch(text)):
+        ids = targets.explicit_ids(text)
         vid = next(iter(ids), page)
         if vid and valid_id(vid) and (not page or vid == page):
-            await svc.bridge.require(t.principal, vid, readable=True)
+            await targets.VideoAccess(vid, readable=True).require(svc.bridge, t.principal)
             out = intent(vid)
             out.meta["readable"] = True
             return out
@@ -224,7 +224,7 @@ async def resolve(svc, t):
         t = reference
         page = t.context.get("videoId")
     if reply:
-        if (p.get("videoPending") or p.get("draftPending")) and page and query.explicit_ids(text) - {page}:
+        if (p.get("videoPending") or p.get("draftPending")) and page and targets.explicit_ids(text) - {page}:
             return query.clarify("视频编号与页面冲突，请重新指定一条视频。")
         return t
     titles = _TITLE.findall(text)
@@ -250,16 +250,15 @@ async def resolve(svc, t):
         if len(rows) != 1 or found["hasMore"]:
             return options(rows, found["hasMore"] or len(rows) > 5, t)
         vid = rows[0]["videoId"]
-        if query.explicit_ids(base) - {vid} or (page and page != vid):
+        if targets.explicit_ids(base) - {vid} or (page and page != vid):
             return query.clarify("标题与当前视频不一致，请重新指定一条视频。")
-        await svc.bridge.require(t.principal, vid)
+        await targets.VideoAccess(vid).require(svc.bridge, t.principal)
         text = "视频" + vid + " " + base
         t = replace(t, message=text, context=t.context or {"videoId": vid})
         page = vid
-    ids = query.explicit_ids(text)
-    if (len(ids) > 1 or (page and ids and page not in ids)) and (
-        chat.matches(text) or interaction.matches(text)
-    ):
+    subject = targets.resolve(text, page)
+    ids = subject.explicit
+    if subject.conflict and (chat.matches(text) or interaction.matches(text)):
         return query.clarify("请指定一条与当前页面一致的视频，避免混用多个视频。")
     if (
         "弹幕" in text

@@ -18,6 +18,29 @@ from .store import uninterrupted
 LIMIT = 16 * 1024 * 1024
 
 
+def _encode(content):
+    return json.dumps(content, ensure_ascii=False, allow_nan=False).encode()
+
+
+def verify_staged(artifacts, staged):
+    """The object reference must describe precisely the validated, in-memory report."""
+    if not isinstance(staged, list) or len(staged) != len(artifacts):
+        raise AgentError("INVALID_ARTIFACT")
+    for item, uploaded in zip(artifacts, staged):
+        header = {k: v for k, v in item.items() if k != "content"}
+        data = _encode(item["content"])
+        if not isinstance(uploaded, dict):
+            raise AgentError("INVALID_ARTIFACT")
+        ref = uploaded.get("_private")
+        if (
+            not isinstance(ref, dict)
+            or uploaded != {**header, "_private": ref}
+            or ref.get("bytes") != len(data)
+            or ref.get("sha") != hashlib.sha256(data).hexdigest()
+        ):
+            raise AgentError("INVALID_ARTIFACT")
+
+
 class Files:
     def __init__(self, directory):
         self.path = Path(directory).resolve()
@@ -119,7 +142,7 @@ class Vault:
         staged = []
         for item in artifacts:
             header = {k: v for k, v in item.items() if k != "content"}
-            data = json.dumps(item["content"], ensure_ascii=False, allow_nan=False).encode()
+            data = _encode(item["content"])
             if len(data) > LIMIT:
                 raise AgentError("ARTIFACT_TOO_LARGE", 413)
             key = uuid4().hex

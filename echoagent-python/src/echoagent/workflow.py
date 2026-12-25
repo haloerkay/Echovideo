@@ -9,6 +9,8 @@ from langgraph.runtime import Runtime
 from . import (
     catalog,
     chat_digest,
+    constraints,
+    delivery,
     dialogue,
     guided,
     history,
@@ -32,6 +34,7 @@ class Context:
     svc: object
     task: Task
     native: Session | None = None
+    plan: native_plan.Plan | None = None
 
 
 class State(TypedDict, total=False):
@@ -67,6 +70,7 @@ async def prepare(state: State, runtime: Runtime[Context]):
                 "read_scope": t.read_scope(),
             }
         return {"branch": target}
+    runtime.context.plan = plan
     runtime.context.native = native = Session(svc, t, plan)
     if plan.waiting:
         # The next ledger transition also creates the job. Authorize its scope
@@ -102,9 +106,10 @@ async def domain(state: State, runtime: Runtime[Context]):
     return {"outcome": await handler.execute(ctx.svc, task)}
 
 
-def proposal(native, result, tools):
+def proposal(ctx: Context, result, tools):
     result.tools = tools
-    result.meta = {**native.meta(), **result.meta}
+    result.meta = {**ctx.native.meta(), **result.meta}
+    constraints.planned(ctx.plan, ctx.task, result, demo=ctx.svc.bridge.base_url is None)
     return {"outcome": result}
 
 
@@ -177,7 +182,7 @@ async def model(state: State, runtime: Runtime[Context]):
             native.missing_retries += 1
             native.corrections += 1
             return {"action": "model", "steps": state["steps"] + 1, "tools": tools}
-        return proposal(native, native.finish(text.strip()), tools)
+        return proposal(runtime.context, native.finish(text.strip()), tools)
     return {"action": "tool", "proposals": proposals, "steps": state["steps"] + 1, "tools": tools}
 
 
@@ -193,11 +198,11 @@ async def tool(state: State, runtime: Runtime[Context]):
         tools = tools + [name for _, name, _ in batch]
         output = await native.execute(batch)
     if isinstance(output, Outcome):
-        return proposal(native, output, tools)
+        return proposal(runtime.context, output, tools)
     if native.guided and guided.next_step(native) is None:
         # Metric and video conclusions already render strictly from receipts.
         # Never ask for a second, ungrounded answer once evidence is complete.
-        return proposal(native, native.finish(""), tools)
+        return proposal(runtime.context, native.finish(""), tools)
     # Only the admitted call envelope is replayed. Never forward provider-specific fields.
     calls = [
         {"id": cid, "type": "function", "function": {"name": name, "arguments": native_json(args)}}
@@ -211,17 +216,9 @@ def decide(state: State):
     if state.get("action") == "await":
         return {"action": "await"}
     out = state.get("outcome")
-    if not out or bool(out.text.strip()) == bool(out.clarification):
-        raise AgentError("INVALID_ANSWER")
+    delivery.validate(out)
     if state.get("refs"):
         out.meta["memoryRefs"] = state["refs"]
-    if not set(out.tools) <= catalog.TOOLS:
-        raise AgentError("TOOL_NOT_AVAILABLE")
-    if out.clarification and (out.evidence or out.artifacts):
-        raise AgentError("INVALID_ANSWER")
-    aids = [item["id"] for item in out.artifacts]
-    if len(set(aids)) != len(aids):
-        raise AgentError("INVALID_ARTIFACT")
     return {"action": "clarify" if out.clarification else "deliver"}
 
 
@@ -242,7 +239,7 @@ def build(checkpointer=None):
     return graph.compile(checkpointer=checkpointer)
 
 
-async def operation(ctx, state=None):
+async def operation(ctx):
     """Enter a waiting operation only after Service has reserved capacity."""
     start = ctx.native.start([], []) if ctx.native else None
     return await native_feedback.execute(ctx, start)

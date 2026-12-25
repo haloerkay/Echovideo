@@ -4,7 +4,18 @@ import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from . import dialogue, draft_plan, feedback, history, interaction, native_dialog, native_plan, query, video
+from . import (
+    dialogue,
+    draft_plan,
+    feedback,
+    history,
+    interaction,
+    native_dialog,
+    native_plan,
+    query,
+    targets,
+    video,
+)
 from .actions import reduce_actions
 from .business import valid_id
 from .contracts import AgentError, Outcome, Task
@@ -136,13 +147,6 @@ def _steps(message):
     return goals
 
 
-def _video_ids(t):
-    ids = query.explicit_ids(t.message)
-    if page := t.context.get("videoId"):
-        ids.add(page)
-    return ids
-
-
 def _options(t, goals, vid, *, selected=None):
     # Options are generated from admitted text, never from a client-supplied plan.
     modes = [kind for kind, _ in goals]
@@ -162,12 +166,12 @@ def _options(t, goals, vid, *, selected=None):
 
 
 async def _choose(svc, t, goals):
-    ids = _video_ids(t)
-    vid = next(iter(ids), None)
-    if len(ids) > 1 or (vid is not None and not valid_id(vid)) or len(goals) > 4:
+    subject = targets.resolve(t.message, t.context.get("videoId"))
+    vid = subject.video_id
+    if subject.conflict or len(goals) > 4:
         return query.clarify("请先明确一个视频和一项要处理的任务。")
     if vid:
-        await svc.bridge.require(t.principal, vid, readable=True)
+        await targets.VideoAccess(vid, readable=True).require(svc.bridge, t.principal)
     return _options(t, goals, vid)
 
 
@@ -214,7 +218,7 @@ def _select(t):
         if len(goals) != 1 or previous["selectedGoal"] != modes[0]:
             return query.clarify("请重新指定一项任务。")
         choice = goals[0]
-        match = query._VIDEO.fullmatch(text)
+        match = targets._VIDEO.fullmatch(text)
         vid = match[1] if match else text
         if not valid_id(vid) or (page and page != vid):
             return _options(t, goals, None, selected=choice)
@@ -232,13 +236,13 @@ def _select(t):
 
 async def _interpret(svc, t, candidate: Target):
     """Consult the metered model for weak cues only. It can only confirm or abstain."""
-    ids = _video_ids(t)
-    if len(ids) != 1 or not valid_id(vid := next(iter(ids))):
+    vid = targets.resolve(t.message, t.context.get("videoId")).video_id
+    if not vid:
         return native_dialog.intent()
-    readable = candidate == "video"
-    await svc.bridge.require(t.principal, vid, readable=readable)
+    access = targets.VideoAccess.for_kind(vid, candidate)
+    await access.require(svc.bridge, t.principal)
     clarify = native_dialog.intent(vid)
-    clarify.meta["readable"] = readable
+    clarify.meta.update(access.metadata())
     if not (svc.settings.model_first and svc.model) or native_dialog.sensitive(t.message):
         return clarify
     # No semantic call until all host conditions are bound. In particular,
@@ -299,9 +303,9 @@ async def resolve(svc, t: Task) -> Selection | Outcome:
         return Outcome("已取消本次选择。", route="DIRECT")
     if (_OTHER_ACCOUNT.search(text) or _OTHER_PRIVATE.search(text)) and _PRIVATE.search(text):
         return query.clarify("我只能读取当前账号有权限的创作者数据，请指定你自己账号下的视频。")
-    if not literal_target(t.message) and query.explicit_ids(t.message) - query.explicit_ids(text):
+    if not literal_target(t.message) and targets.explicit_ids(t.message) - targets.explicit_ids(text):
         return query.clarify("引文中的视频编号不能用作操作目标，请在引文外明确指定视频。")
-    if not literal_target(t.message) and query.unresolved_id(text):
+    if not literal_target(t.message) and targets.unresolved_id(text):
         return query.clarify("未能确认目标视频，请提供一个有效的视频编号。")
     if not literal_target(t.message) and not (t.reply_to and t.previous.get("feedbackConsent")):
         if history.matches(text) and interaction.matches(text):
@@ -342,7 +346,7 @@ async def resolve(svc, t: Task) -> Selection | Outcome:
             )
         if (
             _DISCUSSION.search(text)
-            and not query.explicit_ids(text)
+            and not targets.explicit_ids(text)
             and not re.search(r"我的视频|这条视频|帮我(?:查|分析|生成)|出份报告|反馈报告", text)
         ):
             if svc.model:
@@ -412,7 +416,7 @@ async def _route(svc, t):
         return Selection(t, "interaction")
     if (
         not t.context
-        and not query.explicit_ids(text)
+        and not targets.explicit_ids(text)
         and not re.search(r"视频|播放|画面|片段|弹幕|评论|反馈|报告|投稿|第.{0,5}[秒分]", text)
         and _TECHNIQUE.search(text)
         and _KNOWLEDGE.search(text)
@@ -420,12 +424,11 @@ async def _route(svc, t):
         return _conversation(svc, t)
     scope = parse(text)
     if scope.conflict:
-        ids = _video_ids(replace(t, message=text))
-        vid = next(iter(ids)) if len(ids) == 1 else None
+        vid = targets.resolve(text, t.context.get("videoId")).video_id
         return query.clarify(
             "来源条件冲突，请重新说明任务以及需要的评论、弹幕或画面。",
             intentPending=True,
-            videoId=vid if valid_id(vid) else None,
+            videoId=vid,
             readable=True,
         )
     if scope.visual and not scope.sources:
@@ -446,7 +449,7 @@ async def _route(svc, t):
         return Selection(t, "video")
     if "DANMAKU" in scope.excluded and "弹幕" in text:
         return query.clarify("请确认要使用的材料，本次不会读取弹幕。")
-    if t.context.get("videoId") or query.explicit_ids(text):
+    if t.context.get("videoId") or targets.explicit_ids(text):
         audience = _AUDIENCE_CUE.search(text)
         footage = _FOOTAGE_CUE.search(text)
         if audience or footage:

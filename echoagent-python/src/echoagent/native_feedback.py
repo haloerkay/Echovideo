@@ -1,5 +1,6 @@
 """Feedback calls share a single verified waiting job; the model never owns its key."""
 
+from copy import deepcopy
 from dataclasses import replace
 from uuid import uuid4
 
@@ -9,20 +10,16 @@ from .feedback.materials import Materials
 from .feedback.recovery import recoverable, uncertain
 from .feedback.stores import JOBS, persist
 from .model import usage
+from .tool_guard import ensure
 
 SOURCES = {"analyze_comments": "COMMENT", "analyze_danmaku": "DANMAKU"}
-
-
-def ensure(ok):
-    if not ok:
-        raise AgentError("TASK_CONSTRAINT_VIOLATION")
 
 
 class FeedbackRun:
     def __init__(self, svc, task, conditions, *, guided=False):
         self.guided = guided
         self.svc, self.task, self.scope = svc, task, conditions
-        self.job = audience.new_job(svc, task, conditions["request"])
+        self.job = audience.new_job(svc, task, deepcopy(conditions["request"]))
         self.job.update(workflow="native-feedback-v1", instruction=task.message, planning_usage=[0, 0])
         self.sources = {}
         self.materials = None
@@ -48,31 +45,34 @@ class FeedbackRun:
         await persist(self.svc.store, self.task.principal.owner, self.job)
         return msg
 
-    def check(self, name, args, video_id):
+    def check(self, name, args, vision):
         report = self.scope["report"]
         requested = self.scope["request"]["sources"]
         if name in SOURCES:
             source = SOURCES[name]
             ensure(source in requested and source not in self.sources)
             if name == "analyze_danmaku":
-                ensure(args.get("video_evidence_id") == video_id)
+                ensure(args.get("video_evidence_id") == vision)
         elif name == "prepare_feedback_materials":
             ensure(report and not self.materials)
         elif name == "generate_feedback_report":
             ensure(report and self.materials and args["materials_id"] == self.materials)
         elif name == "create_feedback_report":
+            ensure(report)
             if "evidence_id" in args:
                 ensure(self.analysis and args == {"evidence_id": self.job["evidence_id"]})
             else:
                 expected = {s.lower() + "_evidence_id": self.sources.get(s) for s in requested}
-                ensure(report and all(expected.values()) and args == expected)
+                ensure(all(expected.values()) and args == expected)
         elif name == "analyze_feedback":
             # Arbitrary analysis UUIDs must never create a cross-run lookup capability.
             ensure("analysis_id" not in args and not self.analysis)
+        else:
+            raise AgentError("TOOL_NOT_AVAILABLE")
         if name in {"analyze_feedback", "generate_feedback_report", "create_feedback_report"}:
-            ensure(bool(video_id or self.job.get("video_fallback_reason")) == self.scope["vision"])
+            ensure(bool(vision or self.job.get("video_fallback_reason")) == self.scope["vision"])
             if name != "create_feedback_report":
-                ensure(args.get("video_evidence_id") == video_id)
+                ensure(args.get("video_evidence_id") == vision)
 
     async def reserve_video(self):
         ensure(not self.job.get("video_fallback_reason") and not self.job.get("video_reserved"))

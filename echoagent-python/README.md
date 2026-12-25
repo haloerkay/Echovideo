@@ -1,6 +1,6 @@
 # EchoAgent Python 服务
 
-**0.9.0** · [第九轮对照与复验命令](../docs/ROUND9.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v9`。旧数据升级前先核对执行策略和历史授权。
+**0.9.0** · [架构与交付检查](../docs/PHASE2.md) · [第九轮对照与复验命令](../docs/ROUND9.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v9`。旧数据升级前先核对执行策略和历史授权。
 
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 

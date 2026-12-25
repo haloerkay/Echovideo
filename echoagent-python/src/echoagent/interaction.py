@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import secrets
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
@@ -12,13 +13,13 @@ from weakref import WeakValueDictionary
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict
 
-from . import draft_plan
+from . import constraints, draft_plan, targets
 from .business import MAX_LONG, SHANGHAI, java_length, valid_id
 from .contracts import AgentError, Outcome, Task
 from .draft_plan import draft_conditions as draft_conditions
 from .feedback.workflow import playback_reply
 from .ledger import load
-from .query import clarify, explicit_ids
+from .query import clarify
 
 router = APIRouter()
 _DRAFTS = "creator_drafts"
@@ -181,8 +182,7 @@ async def _propose(
 
 async def execute(svc, task: Task) -> Outcome:
     from .video import analyze
-    from .video.analysis import current_window
-    from .video.playback import CURRENT, InvalidRange, bounds
+    from .video.playback import InvalidRange, Playback
 
     p, message = task.principal, task.message.strip()
     old = task.previous if task.reply_to and task.previous.get("draftPending") else {}
@@ -212,12 +212,12 @@ async def execute(svc, task: Task) -> Outcome:
             draftKindPending=True,
             draftInstruction=draft.material,
         )
-    targets = explicit_ids(message)
     page = task.context.get("videoId")
-    vid = next(iter(targets), page)
-    if len(targets) > 1 or (page and vid != page):
+    subject = targets.resolve(message, page)
+    vid = subject.video_id
+    if subject.conflict:
         return clarify("请只指定一个与当前页面一致的视频编号。")
-    if not valid_id(vid):
+    if not vid:
         return clarify("请指定一个视频编号，例如“视频1001”。", **pending, draftInstruction=message)
     conditions = draft.conditions(task, vid)
     if not conditions:
@@ -234,19 +234,13 @@ async def execute(svc, task: Task) -> Outcome:
         ):
             return clarify("如需修改取材条件，请重新说明视频、草稿类型和取材范围。")
         conditions = frozen
-    await svc.bridge.require(p, vid)
+    await targets.VideoAccess(vid).require(svc.bridge, p)
     kind = conditions["kind"]
     source_version = task.context.get("sourceVersion")
     try:
-        interval = bounds(message, feedback=conditions["feedback"])
-        if not interval and CURRENT.search(message):
-            end = task.context.get("playbackMs")
-            if not end or page != vid:
-                raise InvalidRange
-            start, end, source_version = await current_window(svc, p, vid, end, source_version)
-            interval = start, end
-        if correction and not interval:
-            raise InvalidRange
+        selection = Playback.parse(
+            message, task.context, vid, feedback=conditions["feedback"], required=bool(correction)
+        )
     except InvalidRange:
         label = "评论" if kind == "COMMENT" else "弹幕"
         return clarify(
@@ -256,17 +250,18 @@ async def execute(svc, task: Task) -> Outcome:
             draftConditions=conditions,
             draftRangePending=f"为视频{vid}生成{label}草稿",
         )
-    start, end = interval or (None, None)
+    start, end, source_version = await selection.resolve(svc, p, vid, source_version)
     facts = await analyze(svc, p, vid, start, end, source_version=source_version)
-    if facts.get("videoId") != int(vid):
-        raise AgentError("INVALID_EVIDENCE")
+    constraints.clip(facts, vid, source_version, start, end)
     evidence = [{"id": "e1", "videoContent": facts}]
     tools = ["analyze_video_content"]
     feedback = None
     if conditions["feedback"]:
         from .feedback import prepare_for_draft
 
-        feedback = await prepare_for_draft(svc, task, vid, conditions["feedback_request"])
+        expected = conditions["feedback_request"]
+        feedback = await prepare_for_draft(svc, task, vid, deepcopy(expected))
+        constraints.require(feedback.get("request") == expected)
         if not feedback.get("topics"):
             return clarify("没有可引用的反馈主题，请调整筛选范围或改用纯视频草稿。")
         evidence.append({"id": "e2", "feedback": feedback})

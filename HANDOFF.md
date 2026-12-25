@@ -1,14 +1,14 @@
 # EchoVideo 工程交接 · 2026-12-25
 
-**第九轮后第一阶段修复**　以 `a385bf5` 为基线，见[修复范围和复验方法](docs/PHASE1.md)。继续使用 `haloerkay/round9`。升级前先排空旧任务，尤其是已经选定目标、日期和播放区间的在途任务。修复不会重写历史证据或自动纠正旧报告。
+**最新接手点**　分支 `haloerkay/round9`，Python 0.9.0。第二阶段基于 [0bdaf3f](https://github.com/haloerkay/Echovideo/commit/0bdaf3f925b863fbee781ce30f3c87bf428942c1)，先看[任务约束、工具检查、交付与恢复](docs/PHASE2.md)。升级前排空旧任务，保留现有数据库、授权配置和历史证据。未合并主线或切换流量。
 
-**最新接手点**　分支 `haloerkay/round9`，Python 0.9.0，基于[第八轮 da4a3e3](https://github.com/haloerkay/Echovideo/commit/da4a3e3270eb03e45b5ded13b03ad0ae93db6ec5)。先读[第九轮实测、失败项与复验命令](docs/ROUND9.md)。Java 网站、原版 Agent、Vue 和 Python 服务仍是仓库内的独立源码。未合并主线或切换流量。
+**前序工作**　[第一阶段修复](docs/PHASE1.md)覆盖目标、日期、报告回读与续权问题。[第九轮实测](docs/ROUND9.md)保留当时真实模型的结果与失败项。本轮未重新测量这些指标。
 
 ```sh
 git clone --branch haloerkay/round9 https://github.com/haloerkay/Echovideo.git
 cd Echovideo
 git log -1 --oneline
-git diff --stat da4a3e3..HEAD
+git diff --stat 0bdaf3f..HEAD
 python3 scripts/run_site.py assistant
 ```
 

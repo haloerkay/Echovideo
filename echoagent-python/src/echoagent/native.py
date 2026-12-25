@@ -3,14 +3,27 @@
 import asyncio
 import json
 import re
+from copy import deepcopy
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
-from . import catalog, feedback, guided, history, interaction, native_dialog, query, response_plan, video
+from . import (
+    catalog,
+    constraints,
+    feedback,
+    guided,
+    history,
+    interaction,
+    native_dialog,
+    query,
+    response_plan,
+    tool_guard,
+    video,
+)
 from .contracts import AgentError, Outcome
 from .feedback.reading import search_feedback
 from .model import usage
-from .native_feedback import SOURCES, FeedbackRun, ensure
+from .native_feedback import SOURCES, FeedbackRun
 from .video import chat
 from .video.analysis import checked_source
 
@@ -52,6 +65,8 @@ class Session:
     """A fresh instance for one graph invocation, never copied from the prior turn."""
 
     def __init__(self, svc, task, plan):
+        # Tool grants and nested request conditions belong to this run alone.
+        plan = deepcopy(plan)
         self.svc, self.task, self.plan = svc, task, plan
         self.p, self.vid = task.principal, plan.vid
         self.active = set()
@@ -83,26 +98,33 @@ class Session:
         name = guided.initial_skill(self)
         if not name:
             return
-        ensure(name in self.plan.skills)
         args = {"name": name}
+        catalog.check_skill(args, self.active, self.plan.skills)
         await self.dispatch("read_skill", args)
         self.completed.append(("read_skill", args))
         self.host_skill = name
 
+    def draft_items(self):
+        return catalog.draft_items(
+            interaction._TOOLS[self.scope["kind"]],
+            self.scope.get("item_count"),
+            self.facts[self.vision],
+            self.facts.get(self.audience),
+        )
+
     def available(self):
-        names = catalog.allowed(*self.active) & (self.plan.tools | catalog.GENERAL)
-        if not self.plan.skills:
-            names.discard("read_skill")
-        return catalog.definitions(names, self.plan.skills)
+        names = catalog.granted(self.active, self.plan.skills, self.plan.tools)
+        items = None
+        if self.plan.kind == "draft" and self.vision and bool(self.audience) == self.scope["feedback"]:
+            items = self.draft_items()
+        return catalog.definitions(names, self.plan.skills, video_scope=self.scope, items=items)
 
     def _video_plan(self):
         steps = [
             {"name": "read_skill", "arguments": {"name": self.plan.skill}},
             {
                 "name": "analyze_video_content",
-                "arguments": {
-                    k: self.scope[k] for k in ("video_id", "start_ms", "end_ms") if k in self.scope
-                },
+                "arguments": catalog.video_arguments(self.scope),
             },
         ]
         if self.scope["report"]:
@@ -254,7 +276,7 @@ class Session:
         meter = usage.get()
         span = meter.observations[-1] if meter and meter.observations else {}
         try:
-            batch = self._validate(proposals)
+            batch = tool_guard.admit(self, proposals)
         except catalog.Rejected as error:
             span["validation"] = "INVALID_TOOL_BATCH" if error.duplicate else "INVALID_ARGUMENTS"
             span["issues"] = [issue["code"] for issue in error.issues]
@@ -263,67 +285,6 @@ class Session:
             span["validation"] = error.code
             raise
         span["validation"] = "ADMITTED"
-        return batch
-
-    def _validate(self, proposals):
-        batch = catalog.validate(proposals, self.active, skills=self.plan.skills, permitted=self.plan.tools)
-        if self.guided:
-            step = guided.next_step(self)
-            if step is None:
-                raise AgentError("NO_PROGRESS")
-            step.check(batch, self)
-        days = set(self.metrics)
-        for _, name, args in batch:
-            if (name, args) in self.completed:
-                raise AgentError("NO_PROGRESS")
-            if "video_id" in args:
-                ensure(str(args["video_id"]) == self.vid)
-            if name == "query_video_metrics":
-                ensure(args["date"] in self.scope["dates"] and args["date"] not in days)
-                days.add(args["date"])
-            elif name == "query_danmaku":
-                ensure(args == self.scope)
-            elif name == "analyze_video_content":
-                ensure(not self.vision)
-                for key in ("start_ms", "end_ms"):
-                    ensure(args.get(key) == self.scope.get(key))
-            elif name == "create_video_report":
-                ensure(self.vision and args["evidence_id"] == self.vision)
-            elif name == "read_history":
-                ensure(args.get("query", "") == self.scope["query"])
-            elif name == "read_report":
-                ensure(all(args[key] == value for key, value in self.scope.items()))
-            elif name in {"read_result", "search_feedback"}:
-                ensure(args["result_id"] in self.facts)
-                if self.plan.kind == "report":
-                    ensure(args["result_id"] == self.report)
-                else:
-                    ensure(not {"topic_id", "original_id", "section"} & args.keys())
-                if name == "read_result" and (order := history._ORDINAL.search(self.task.message)):
-                    position = int(native_dialog._NUMBERS.get(order[1], order[1]))
-                    ensure(
-                        args.get("section") == "topics"
-                        and args.get("offset", 0) == position - 1
-                        and args.get("limit") == 1
-                        and "topic_id" not in args
-                    )
-                if name == "search_feedback":
-                    ensure(args["query"].casefold() in self.task.message.casefold())
-                    quoted = re.findall(r'[“「"]([^”」"]+)[”」"]', self.task.message)
-                    if quoted:
-                        ensure(len(quoted) == 1 and args["query"] == quoted[0])
-            elif name.startswith("prepare_") and self.plan.kind == "draft":
-                ensure(args.get("kind", self.scope["kind"]) == self.scope["kind"])
-                if count := self.scope.get("item_count"):
-                    ensure(len(args["items"]) == count)
-                ensure(self.vision and args["video_evidence_id"] == self.vision)
-                ensure(bool(self.audience) == self.scope["feedback"])
-                ensure(args.get("feedback_evidence_id") == self.audience)
-            elif name == "analyze_feedback" and self.plan.kind == "draft":
-                ensure(not self.audience and self.vision and "analysis_id" not in args)
-                ensure(args.get("video_evidence_id", self.vision) == self.vision)
-            elif self.feedback:
-                self.feedback.check(name, args, self.vision)
         return batch
 
     async def correction(self, error):
@@ -416,7 +377,6 @@ class Session:
     async def call(self, name, args):
         svc, t, p = self.svc, self.task, self.p
         if name == "ask_clarification":
-            native_dialog.verify_text(args["question"])
             pending = {
                 "metric": "metricPending",
                 "overview": "metricPending",
@@ -542,6 +502,7 @@ class Session:
 
     async def vision_call(self):
         start, end = self.scope.get("start_ms"), self.scope.get("end_ms")
+        version = self.plan.source_version or self.task.context.get("sourceVersion")
         if self.feedback:
             await self.feedback.reserve_video()
         try:
@@ -551,7 +512,7 @@ class Session:
                 self.vid,
                 start,
                 end,
-                source_version=self.plan.source_version or self.task.context.get("sourceVersion"),
+                source_version=version,
                 refresh=bool(re.search("重新分析|强制刷新|重新识别", self.task.message)),
             )
         except AgentError as exc:
@@ -559,9 +520,7 @@ class Session:
                 raise
             await self.feedback.record_video(None, exc.code)
             return {"status": "VISION_UNAVAILABLE_FALLBACK", "reason": exc.code}
-        ensure(facts["videoId"] == int(self.vid))
-        if start is not None:
-            ensure((facts["startMs"], facts["endMs"]) == (start, end))
+        constraints.clip(facts, self.vid, version, start, end)
         if self.feedback:
             await self.feedback.record_video(facts)
         self.vision = reference()
@@ -586,7 +545,12 @@ class Session:
             return await history.read_result(*source, artifact_id=facts["artifact_id"], **params)
         _, rows, _ = await history.authorized_source(*source, facts["artifact_id"])
         result = search_feedback(rows, **params, include_context=False)
-        return {"historical": True, "source_run_id": facts["source_run_id"], **project(result)}
+        return {
+            **project(result),
+            "historical": True,
+            "source_run_id": facts["source_run_id"],
+            "artifact_id": facts["artifact_id"],
+        }
 
     def finish(self, text):
         """The planner cannot deliver business data, artifacts or publication receipts by assertion."""

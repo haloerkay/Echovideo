@@ -5,11 +5,12 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from .. import windows
+from .. import constraints, targets, windows
 from ..business import SHANGHAI, valid_id
 from ..contracts import AgentError, Outcome, Task
 from ..model import usage
-from ..query import _VIDEO, clarify, explicit_ids
+from ..query import clarify
+from ..targets import _VIDEO, explicit_ids
 from . import consent, scope
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
@@ -156,7 +157,7 @@ async def prepare_for_draft(svc, task: Task, video_id: str, request: dict) -> di
     materials = Materials(rows)
     topics = materials.rule_topics()
     cards = materials.confirm(topics)[0] if topics else []
-    await svc.bridge.require(task.principal, video_id)
+    await targets.VideoAccess(video_id).require(svc.bridge, task.principal)
     return {
         "videoId": int(video_id),
         "request": request,
@@ -319,9 +320,10 @@ async def _observe(svc, task, job, start=None, end=None):
         start, end = frozen
     if job.get("video_reserved"):
         raise AgentError("OPERATION_RESULT_UNKNOWN")
+    vid = str(job["request"]["videoId"])
+    version = job.get("required_version", task.context.get("sourceVersion"))
     if saved := job.get("video"):
-        if start is not None and (start, end) != (saved["startMs"], saved["endMs"]):
-            raise AgentError("INVALID_EVIDENCE")
+        constraints.clip(saved, vid, version, start, end)
         return
     if job.get("video_fallback_reason"):
         return
@@ -331,14 +333,8 @@ async def _observe(svc, task, job, start=None, end=None):
     await persist(svc.store, task.principal.owner, job)
 
     try:
-        facts = await analyze(
-            svc,
-            task.principal,
-            str(job["request"]["videoId"]),
-            start_ms=start,
-            end_ms=end,
-            source_version=job.get("required_version", task.context.get("sourceVersion")),
-        )
+        facts = await analyze(svc, task.principal, vid, start_ms=start, end_ms=end, source_version=version)
+        constraints.clip(facts, vid, version, start, end)
         job["video"] = {
             k: facts[k]
             for k in (
@@ -458,14 +454,15 @@ def new_job(svc, task: Task, request: dict, *, selection: scope.Scope | None = N
 
 async def prepare_snapshot(svc, task, job):
     p, store, request = task.principal, svc.store, job["request"]
-    await svc.bridge.require(p, str(request["videoId"]))
+    access = targets.VideoAccess(str(request["videoId"]))
+    await access.require(svc.bridge, p)
     if "manifest" in job:
         rows, receipt = await load_chunks(store, p.owner, job)
     else:
         rows, receipt = await export(svc.bridge, p, request)
         # Preserve the same payload order as a restart reading the source partitions.
         rows.sort(key=lambda u: request["sources"].index(u.source))
-        await svc.bridge.require(p, str(request["videoId"]))
+        await access.require(svc.bridge, p)
         job["manifest"] = await save_chunks(store, p.owner, job, rows, receipt)
     job.update(phase="ANALYZING", completed_work=1 + len(job.get("steps", {})), error_code="")
     await persist(store, p.owner, job)
@@ -585,7 +582,7 @@ async def _process(svc, task, job, message, *, literal=None):
             text += f"\n{topic['title']} · {rep['id']}「{rep['text']}」"
         return _result(job, text, data, tools + ["analyze_feedback", "read_result"])
     if job.get("video"):
-        await svc.bridge.require(task.principal, str(request["videoId"]))
+        await targets.VideoAccess(str(request["videoId"])).require(svc.bridge, task.principal)
         await attach_pictures(svc, task.principal, document)
     aid = "rp_" + str(uuid4())
     url = f"/api/agent/runs/{task.run_id}/reports/{aid}"
@@ -667,14 +664,13 @@ async def execute(svc, task: Task) -> Outcome:
     literal = quoted[1] if quoted else None
     if quoted:
         message = message[: quoted.start(1)] + message[quoted.end(1) :]
-    ids.update(explicit_ids(scope.unquoted(message)))
-    video_id = task.context.get("videoId")
-    if len(ids) > 1 or (ids and video_id and video_id not in ids) or not all(valid_id(v) for v in ids):
+    subject = targets.resolve(scope.unquoted(message), task.context.get("videoId"), supplied=frozenset(ids))
+    if subject.conflict:
         return Outcome(
             clarification="请只指定一个与当前页面一致的视频编号。",
             route="CLARIFY",
         )
-    video_id = next(iter(ids), video_id)
+    video_id = subject.video_id
     control = scope.unquoted(message)
     historic = re.search(r"刚才|刚刚|上次|上轮|上一轮|历史|之前", control)
     if literal is None and (
@@ -688,7 +684,7 @@ async def execute(svc, task: Task) -> Outcome:
         facts, rows, generated = await authorized_source(
             svc, task, job["job_id"], job["evidence_id"], job.get("artifact_id")
         )
-        await svc.bridge.require(p, str(job["request"]["videoId"]))
+        await targets.VideoAccess(str(job["request"]["videoId"])).require(svc.bridge, p)
         result = _search(job, rows, message, historical=True, facts=facts)
         if result.evidence:
             result.evidence[0]["id"] = "fb_" + uuid4().hex
@@ -731,27 +727,27 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
                 job["include_visual"] = False
             job["require_visual"] = require_visual(svc, message) and not literal and not job["feedback_only"]
             if job["require_visual"] or job["include_visual"]:
-                from ..video.playback import InvalidRange, bounds
+                from ..video.playback import InvalidRange, Playback
 
                 correcting = task.reply_to and task.previous.get("feedbackRangePending")
-                playback = task.message if correcting else message
+                clean = scope.unquoted(task.message if correcting else message)
                 try:
-                    clean = scope.unquoted(playback)
-                    interval = bounds(clean, feedback=True)
-                    if not interval and re.search(r"当前播放|当前片段|(?:当前|刚才|这段)(?:的)?画面", clean):
-                        anchor = task.context.get("playbackMs")
-                        if task.context.get("videoId") != video_id or not anchor:
-                            raise InvalidRange
-                        # Either authorization can expire before we know the duration.
-                        # Persist the cursor with the waiting job until its range is bound.
-                        job["video_anchor_ms"] = anchor
+                    selection = Playback.parse(
+                        clean,
+                        task.context,
+                        video_id,
+                        feedback=True,
+                        required=bool(correcting),
+                        current=bool(re.search(r"当前播放|当前片段|(?:当前|刚才|这段)(?:的)?画面", clean)),
+                    )
+                    if selection.anchor_ms:
+                        # Persist the cursor before authorization. Only an authorized
+                        # media source can turn it into a bounded sampling interval.
+                        job["video_anchor_ms"] = selection.anchor_ms
                         if version := task.context.get("sourceVersion"):
                             job["required_version"] = version
-                    elif correcting and not interval:
-                        raise InvalidRange
-                    if interval:
-                        # The posting dates and the visual clip are independent constraints.
-                        job["video_interval"] = list(interval)
+                    elif selection.interval:
+                        job["video_interval"] = list(selection.interval)
                 except InvalidRange:
                     return _pending(
                         task, message, "请指定一个完整的画面区间，例如00:02到00:06，最长120秒。", video_id
@@ -772,7 +768,8 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
             raise AgentError("INVALID_OPERATION_STATE")
         if datetime.now(UTC) >= datetime.fromisoformat(job["deadline"]):
             raise AgentError("DEADLINE_EXCEEDED")
-        await svc.bridge.require(p, video_id)
+        access = targets.VideoAccess(video_id)
+        await access.require(svc.bridge, p)
         pending_anchor = "video_anchor_ms" in job
         if pending_anchor:
             from ..video.analysis import current_window
@@ -792,7 +789,7 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
             await persist(svc.store, p.owner, job)
             pending_admission = False
         result = await _process(svc, task, job, message, literal=literal)
-        await svc.bridge.require(p, video_id)
+        await access.require(svc.bridge, p)
         job.update(
             phase="NEEDS_INPUT" if result.clarification else "READY",
             completed_work=2 + len(job.get("steps", {})),

@@ -5,6 +5,7 @@ suffix of a malformed time (e.g. the last two fields of 01:02:03).
 """
 
 import re
+from dataclasses import dataclass
 
 _JOIN = r"\s*(?:至|到|–|—|-|~|～)\s*"
 _NUMBER = r"[0-9]{1,6}(?:\.[0-9]{1,3})?"
@@ -77,3 +78,39 @@ def bounds(message, *, transcript=False, feedback=False):
     if not 0 <= start < end <= min(3_600_000, start + (300_000 if transcript else 120_000)):
         raise InvalidRange
     return start, end
+
+
+@dataclass(frozen=True, slots=True)
+class Playback:
+    """Explicit milliseconds take precedence. A cursor is local to a video page."""
+
+    interval: tuple[int, int] | None = None
+    anchor_ms: int | None = None
+
+    @classmethod
+    def parse(cls, message, context, vid, *, transcript=False, feedback=False, current=None, required=False):
+        interval = bounds(message, transcript=transcript, feedback=feedback)
+        if interval:
+            return cls(interval=interval)
+        if current is None:
+            current = CURRENT.search(message)
+        if current:
+            anchor = context.get("playbackMs")
+            if context.get("videoId") != vid or not anchor:
+                raise MissingCursor
+            return cls(anchor_ms=anchor)
+        if required:
+            raise InvalidRange
+        return cls()
+
+    async def resolve(self, svc, principal, vid, version):
+        if self.anchor_ms is not None:
+            from .analysis import current_window
+
+            return await current_window(svc, principal, vid, self.anchor_ms, version)
+        start, end = self.interval or (None, None)
+        return start, end, version
+
+
+class MissingCursor(InvalidRange):
+    """The page has no usable cursor for this video."""

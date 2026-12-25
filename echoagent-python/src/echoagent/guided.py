@@ -48,7 +48,7 @@ class Step:
     fields: tuple[str, ...] = ()
 
     def schemas(self, session):
-        if self.name not in catalog.allowed(*session.active) & (session.plan.tools | catalog.GENERAL):
+        if self.name not in catalog.granted(session.active, session.plan.skills, session.plan.tools):
             raise AgentError("TOOL_NOT_AVAILABLE")
         functions = catalog.definitions({self.name, "ask_clarification"}, session.plan.skills)
         # Expanding the 2,000-character question into a constrained-decoding
@@ -58,52 +58,10 @@ class Step:
         clarify["parameters"]["properties"]["question"].pop("maxLength", None)
         definition = next(f["function"] for f in functions if f["function"]["name"] == self.name)
         schema = definition["parameters"]
-        props = schema["properties"]
-        available = self.args.keys() | set(self.fields)
-        schema["properties"] = {k: v for k, v in props.items() if k in available}
-        for key, value in self.args.items():
-            props[key]["enum"] = [value]
-            # Bound values are already defined by the plan and its prompt.
-            props[key].pop("description", None)
+        catalog.bind(schema, self.args, self.fields)
         if "items" in self.fields:
-            items = props["items"]
-            if count := session.scope.get("item_count"):
-                items.update(minItems=count, maxItems=count)
-            entry = items["items"]
-            fields = entry["properties"]
-            if session.audience:
-                topics = session.facts[session.audience]["topics"]
-                fields["feedback_topic_id"]["enum"] = [topic["id"] for topic in topics]
-            else:
-                del fields["feedback_topic_id"]
-            if "playback_ms" in fields:
-                source = session.facts[session.vision]
-                fields["playback_ms"].update(minimum=source["startMs"], maximum=source["endMs"] - 1)
-            entry["required"] = sorted(fields)
-        schema["required"] = sorted(set(schema["required"]) | self.args.keys())
-        schema["additionalProperties"] = False
+            schema["properties"]["items"] = session.draft_items()
         return functions
-
-    def check(self, batch, session):
-        if len(batch) != 1:
-            raise AgentError("INVALID_TOOL_CALL")
-        _, name, args = batch[0]
-        if name == "ask_clarification":
-            return
-        if name != self.name:
-            raise AgentError("TOOL_NOT_AVAILABLE")
-        if args.keys() - self.args.keys() - set(self.fields) or any(
-            args.get(key) != value for key, value in self.args.items()
-        ):
-            raise AgentError("TASK_CONSTRAINT_VIOLATION")
-
-        # A provider may ignore the dynamic schema even when its wire format
-        # is valid. Reject unbound topic IDs and timestamps before dispatch.
-        if "items" in self.fields:
-            functions = self.schemas(session)
-            params = next(f["function"]["parameters"] for f in functions if f["function"]["name"] == name)
-            if catalog.argument_issue(params, args):
-                raise AgentError("TASK_CONSTRAINT_VIOLATION")
 
     def prompt(self, session, messages):
         action = {"name": self.name, "arguments": self.args}
@@ -161,7 +119,7 @@ def next_step(session):
         return Step("read_video_transcript", {}, ("query",))
     if kind == "feedback":
         if scope["vision"] and not (s.vision or s.feedback.job.get("video_fallback_reason")):
-            return Step("analyze_video_content", {"video_id": scope["video_id"]})
+            return Step("analyze_video_content", catalog.video_arguments(scope))
         source = {"video_evidence_id": s.vision} if s.vision else {}
         if not scope["report"]:
             return Step("analyze_feedback", source)
@@ -169,9 +127,7 @@ def next_step(session):
             return Step("prepare_feedback_materials", {})
         return Step("generate_feedback_report", dict(materials_id=s.feedback.materials, **source))
     if not s.vision:
-        return Step(
-            "analyze_video_content", {k: scope[k] for k in ("video_id", "start_ms", "end_ms") if k in scope}
-        )
+        return Step("analyze_video_content", catalog.video_arguments(scope))
     if kind == "video":
         return Step("create_video_report", {"evidence_id": s.vision}) if scope["report"] else None
     if kind == "draft":

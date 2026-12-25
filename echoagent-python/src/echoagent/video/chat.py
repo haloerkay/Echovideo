@@ -4,12 +4,12 @@ import re
 from html import escape
 from uuid import uuid4
 
-from ..business import valid_id
+from .. import constraints, targets
 from ..contracts import Outcome, Task
-from ..query import explicit_ids
-from .analysis import analyze, analyze_current, current_window
+from .analysis import analyze, analyze_current
 from .bridge import changed, check, now, video, window
-from .playback import CURRENT, InvalidRange, bounds
+from .playback import CURRENT, InvalidRange, MissingCursor, Playback
+from .playback import bounds as bounds
 from .transcripts import Query, read
 
 SCREEN = re.compile(r"读屏|屏幕.*(?:文字|显示|写|字样)|画面.*(?:文字|写着|字幕)|可见文字")
@@ -117,21 +117,17 @@ async def execute(svc, task: Task):
             message = message + " " + task.previous["message"]
         ctx = ctx or task.previous.get("context", {})
     v = video(svc)
-    explicit = explicit_ids(message)
-    vid = next(iter(explicit), None) or ctx.get("videoId") or task.previous.get("videoId")
+    subject = targets.resolve(message, ctx.get("videoId"), fallback=task.previous.get("videoId"))
+    vid = subject.video_id
     meta = {"readable": True}
 
     def clarify(prompt):
         meta["videoPending"] = True
         return Outcome(clarification=prompt, meta=meta, tools=["ask_clarification"])
 
-    if (
-        len(explicit) > 1
-        or (explicit and ctx.get("videoId", vid) != vid)
-        or (correcting and task.previous.get("videoId") != vid)
-    ):
+    if subject.conflict or (correcting and task.previous.get("videoId") != vid):
         return clarify("请指定一条需要分析的视频。")
-    if not valid_id(vid):
+    if not vid:
         return clarify("请打开目标视频，或提供视频编号。")
     meta["videoId"] = vid
     source_version = ctx.get("sourceVersion") if ctx.get("videoId") == vid else None
@@ -141,25 +137,30 @@ async def execute(svc, task: Task):
     if correcting:
         screen, report_required, speech = (correcting[key] for key in ("screen", "report", "speech"))
     try:
-        bounded = bounds(message, transcript=speech)
-        if correcting and not bounded and not CURRENT.search(message):
-            raise InvalidRange
+        selection = Playback.parse(
+            message,
+            ctx,
+            vid,
+            transcript=speech,
+            current=screen or CURRENT.search(message),
+            required=bool(correcting),
+        )
+    except MissingCursor:
+        return clarify("请在对应的视频页面提供当前播放点，或说明起止时间。")
     except InvalidRange:
         meta["videoRangePending"] = {"screen": screen, "report": report_required, "speech": speech}
         return clarify(
             "请提供一个完整播放区间，例如第2秒到第6秒或00:02至00:06。结束位置最多为1小时，视频分析限120秒，转写检索限300秒。"
         )
-    start = end = None
+    bounded = selection.interval
     if bounded:
-        start, end = bounded
         meta["windowSource"] = "explicit_range"
-    elif CURRENT.search(message) or screen:
-        end = ctx.get("playbackMs")
-        if ctx.get("videoId") != vid or not end:
-            return clarify("请在对应的视频页面提供当前播放点，或说明起止时间。")
-        if not speech:
-            start, end, source_version = await current_window(svc, task.principal, vid, end, source_version)
+    elif selection.anchor_ms:
         meta["windowSource"] = "current_playback_default"
+    if speech and selection.anchor_ms:
+        start, end = None, selection.anchor_ms
+    else:
+        start, end, source_version = await selection.resolve(svc, task.principal, vid, source_version)
     if speech:
         if report_required or end is None or not source_version:
             return clarify("转写问答需要播放器当前的视频版本和播放点或明确区间，暂不支持生成转写报告。")
@@ -177,12 +178,14 @@ async def execute(svc, task: Task):
     refresh = bool(re.search("重新分析|强制刷新|重新识别", message))
     if meta.get("windowSource") == "current_playback_default" and not (screen or refresh or report_required):
         parts = await analyze_current(svc, task.principal, vid, start, end, source_version)
+        constraints.coverage(parts, vid, source_version, start, end)
     else:
         parts = [
             await analyze(
                 svc, task.principal, vid, start, end, source_version, screen=screen, refresh=refresh
             )
         ]
+        constraints.clip(parts[0], vid, source_version, start, end)
     facts = parts[0]
     meta["videoEvidence"] = {"videoId": vid, "sourceVersion": facts["sourceVersion"]}
     outcome = Outcome(

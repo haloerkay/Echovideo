@@ -65,12 +65,59 @@ def allowed(*skills):
     return (GENERAL.union(*(SKILLS[k] for k in skills))) & TOOLS
 
 
-def definitions(names, skills):
+def granted(active, skills, permitted):
+    """The same intersection controls both discovery and admission."""
+    names = allowed(*set(active).intersection(skills))
+    if permitted is not None:
+        names &= permitted | GENERAL
+    if not skills:
+        names.discard("read_skill")
+    return names
+
+
+def video_arguments(scope):
+    return {key: scope[key] for key in ("video_id", "start_ms", "end_ms") if key in scope}
+
+
+def bind(schema, fixed, fields=()):
+    """Narrow a fresh tool definition to host bindings and editable fields."""
+    props = schema["properties"]
+    available = fixed.keys() | set(fields)
+    schema["properties"] = {k: v for k, v in props.items() if k in available}
+    for key, value in fixed.items():
+        props[key]["enum"] = [value]
+        props[key].pop("description", None)
+    schema["required"] = sorted(set(schema["required"]) | fixed.keys())
+    schema["additionalProperties"] = False
+
+
+def draft_items(tool, count, source, feedback):
+    """The typed draft contract also applies to the generic creator tool."""
+    items = deepcopy(BASELINE["tools"][tool]["inputSchema"]["properties"]["items"])
+    if count:
+        items.update(minItems=count, maxItems=count)
+    entry = items["items"]
+    fields = entry["properties"]
+    if feedback:
+        fields["feedback_topic_id"]["enum"] = [topic["id"] for topic in feedback["topics"]]
+    else:
+        del fields["feedback_topic_id"]
+    if "playback_ms" in fields:
+        fields["playback_ms"].update(minimum=source["startMs"], maximum=source["endMs"] - 1)
+    entry["required"] = sorted(fields)
+    return items
+
+
+def definitions(names, skills, *, video_scope=None, items=None):
     result = []
     for name in sorted(names):
         params = deepcopy(BASELINE["tools"][name]["inputSchema"])
         if name == "read_skill":
             params["properties"]["name"]["enum"] = sorted(skills)
+        if name == "analyze_video_content" and video_scope is not None:
+            bind(params, video_arguments(video_scope))
+        if items is not None and "items" in params["properties"]:
+            params["properties"]["items"] = deepcopy(items)
         result.append(
             {
                 "type": "function",
@@ -84,13 +131,23 @@ def definitions(names, skills):
     return result
 
 
+def check_skill(args, active, skills):
+    name = args["name"]
+    if name not in skills:
+        raise AgentError("TOOL_NOT_AVAILABLE")
+    if "resource" in args:
+        if name not in active or args["resource"] not in REFERENCES.get(name, {}):
+            raise AgentError("INVALID_TOOL_CALL")
+    elif {"offset", "limit"} & args.keys():
+        raise AgentError("INVALID_TOOL_CALL")
+
+
 def read_skill(args, active, grants):
+    check_skill(args, active, SKILLS)
     name = args["name"]
     refs = REFERENCES.get(name, {})
     if "resource" in args:
         key = args["resource"]
-        if name not in active or key not in refs:
-            raise AgentError("INVALID_TOOL_CALL")
         text = refs[key]
         start = args.get("offset", 0)
         end = min(start + args.get("limit", 2048), len(text))
@@ -99,8 +156,6 @@ def read_skill(args, active, grants):
             "resource": key,
             "page": {"text": text[start:end], "next_offset": end, "complete": end == len(text)},
         }
-    if {"offset", "limit"} & args.keys():
-        raise AgentError("INVALID_TOOL_CALL")
     return {
         "skill": {"name": name, "version": BASELINE["skills"][name]["version"], "instructions": GUIDES[name]},
         "tools": sorted(SKILLS[name] & grants),
@@ -175,9 +230,7 @@ def validate(batch, active, *, skills=None, permitted=None):
     if isinstance(active, bool):  # Initial Python API represented discovery by a boolean.
         active = {"resource-discovery"} if active else set()
     skills = SKILLS.keys() if skills is None else skills
-    grants = allowed(*active)
-    if permitted is not None:
-        grants &= permitted | GENERAL
+    grants = granted(active, skills, permitted)
     prepared, ids, issues = [], set(), []
     if not isinstance(batch, list) or not 1 <= len(batch) <= 4:
         raise AgentError("INVALID_TOOL_CALL")
@@ -206,9 +259,7 @@ def validate(batch, active, *, skills=None, permitted=None):
                 issues.append({"call_index": len(prepared) - 1, "path": issue[0], "code": issue[1]})
                 continue
             if name == "read_skill":
-                if args["name"] not in skills:
-                    raise AgentError("TOOL_NOT_AVAILABLE")
-                read_skill(args, active, TOOLS)
+                check_skill(args, active, skills)
             if name == "search_my_videos" and (
                 ("start_date" in args) != ("end_date" in args)
                 or "start_date" in args

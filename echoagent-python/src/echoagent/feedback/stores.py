@@ -61,6 +61,10 @@ async def save_job(tx, owner, rid, row, job):
     await tx.put(owner, "runs", rid, row)
 
 
+def _handoff(result, calls, tokens):
+    return dict(outcome=asdict(result), calls=calls, tokens=tokens)
+
+
 async def persist(store, owner: str, job: dict, *, result=None):
     # The session may have been deleted or this turn superseded during a remote call.
     async with store.transaction() as tx:
@@ -71,8 +75,8 @@ async def persist(store, owner: str, job: dict, *, result=None):
         if (
             row.get("deliveryHash")
             or (previous or {}).get("checkpoint") != job.get("checkpoint")
-            or previous
-            and previous.get("evidence_id") != job["evidence_id"]
+            or previous is not None
+            and any(previous.get(key) != job.get(key) for key in ("evidence_id", "request", "demo"))
         ):
             raise AgentError("INVALID_OPERATION_STATE")
         phase = job.get("phase")
@@ -88,9 +92,7 @@ async def persist(store, owner: str, job: dict, *, result=None):
             # Separate the paid result from the user-visible artifact. A crash at
             # handoff must not require another provider request.
             meter = usage.get()
-            delivery = dict(
-                outcome=asdict(result), calls=meter.calls if meter else 0, tokens=meter.tokens if meter else 0
-            )
+            delivery = _handoff(result, meter.calls if meter else 0, meter.tokens if meter else 0)
             row["deliveryHash"] = fingerprint([owner, rid, delivery])
             await tx.put(owner, "pending_delivery", rid, delivery)
         await save_job(tx, owner, rid, row, job)
@@ -160,3 +162,27 @@ async def load_chunks(store, owner: str, job: dict) -> tuple[list[Unit], Receipt
     if len(rows) != len({u.id for u in rows}) or counts(rows) != receipt.counts:
         raise AgentError("STORAGE_CORRUPT")
     return rows, receipt
+
+
+async def verify_handoff(tx, owner, rid, row, out, calls, tokens):
+    """Commit only the acknowledged result, including its original report and meter."""
+    job = await checked_job(tx, owner, rid, row)
+    if not job or not row.get("deliveryHash"):
+        raise AgentError("INVALID_OPERATION_STATE")
+    observed = _handoff(out, calls, tokens)
+    if row["deliveryHash"] != fingerprint([owner, rid, observed]):
+        raise AgentError("INVALID_EVIDENCE")
+    if out.clarification:
+        return
+    receipt = out.evidence[0] if len(out.evidence) == 1 else {}
+    facts = receipt.get("feedback", {})
+    if (
+        receipt.get("id") != job["evidence_id"]
+        or facts.get("jobId") != rid
+        or facts.get("request") != job["request"]
+        or facts.get("demo") is not job["demo"]
+        or out.meta.get("feedbackRunId") != rid
+        or out.meta.get("videoId") != str(job["request"]["videoId"])
+        or out.meta.get("readable")
+    ):
+        raise AgentError("INVALID_EVIDENCE")

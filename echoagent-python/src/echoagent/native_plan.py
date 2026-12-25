@@ -2,15 +2,13 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import timedelta
 
-from . import history, interaction, query, windows
-from .business import java_length, valid_id
-from .contracts import AgentError
+from . import history, interaction, query, targets
+from .business import java_length
 from .feedback import workflow as audience
 from .feedback.scope import parse, unquoted
 from .video import chat
-from .video.analysis import current_window
+from .video.playback import Playback
 
 
 @dataclass
@@ -35,10 +33,7 @@ class Plan:
     def access(self):
         if not self.vid:
             return {}
-        grant = {"videoId": self.vid, "readable": self.kind in {"video", "transcript"}}
-        if self.source_version:
-            grant["videoEvidence"] = {"videoId": self.vid, "sourceVersion": self.source_version}
-        return grant
+        return targets.VideoAccess.for_kind(self.vid, self.kind).metadata(self.source_version)
 
 
 async def freeze(svc, t, target):
@@ -54,12 +49,10 @@ async def freeze(svc, t, target):
     ):
         return None
     page = t.context.get("videoId")
-    ids = query.explicit_ids(message)
-    if page:
-        ids.add(page)
-    if len(ids) > 1 or not all(map(valid_id, ids)):
+    subject = targets.resolve(message, page)
+    if subject.conflict:
         return None
-    vid = next(iter(ids), None)
+    vid = subject.video_id
 
     if target == "history":
         if match := history._MESSAGES.search(message):
@@ -81,28 +74,14 @@ async def freeze(svc, t, target):
     if target == "query":
         if "弹幕" not in message or query._recall(message) or "《" in message:
             return None
-        stripped = windows.normalize(query._VIDEO.sub("", message), t.today)
-        if not re.search("对比|比较|分别", stripped):
-            try:
-                span = query.overview_window(t, stripped)
-            except AgentError:
-                return None
-            if span:
-                cond.update(start=span[0].isoformat(), end=span[1].isoformat())
-                return Plan("overview", "danmaku-analysis", {"query_danmaku"}, cond, vid)
-        dates = query._DATE.findall(stripped)
-        if query.unsupported_day_filter(stripped, comparison=len(dates) == 2):
+        scope = query.metric_scope(t, demo=svc.settings.bridge_url is None)
+        if not scope.valid or scope.video_id != vid:
             return None
-        if not dates and t.requested_at:
-            end = windows.anchor(t)
-            cond.update(start=(end - timedelta(days=7)).isoformat(), end=end.isoformat())
+        if scope.window:
+            start, end = scope.window
+            cond.update(start=start.isoformat(), end=end.isoformat())
             return Plan("overview", "danmaku-analysis", {"query_danmaku"}, cond, vid)
-        days = [query._day(raw, t.today) for raw in dates]
-        if not 1 <= len(days) <= 2 or None in days or len(set(days)) != len(days):
-            return None
-        if len(days) == 2 and not re.search(r"对比|比较|分别|和|与", message):
-            return None
-        cond.update(dates=[day.isoformat() for day in days], metric="bullet_count")
+        cond.update(dates=list(scope.dates), metric="bullet_count")
         return Plan("metric", "video-metrics", {"query_video_metrics"}, cond, vid)
 
     if target == "feedback":
@@ -150,30 +129,33 @@ async def freeze(svc, t, target):
     if chat.SCREEN.search(message):
         return None
     try:
-        bounded = chat.bounds(message, transcript=speech, feedback=bool(draft and draft["feedback"]))
+        selection = Playback.parse(
+            message, t.context, vid, transcript=speech, feedback=bool(draft and draft["feedback"])
+        )
     except chat.InvalidRange:
         return None
     source_version = None
-    if bounded:
-        start, end = bounded
+    if selection.interval:
+        start, end = selection.interval
         cond.update(start_ms=start, end_ms=end)
-    elif chat.CURRENT.search(message):
-        end = t.context.get("playbackMs")
-        if not end or page != vid:
-            return None
+    elif selection.anchor_ms:
         if target == "video" and not speech and "报告" not in message:
             return None
         if speech:
-            cond.update(anchor_ms=end)
+            cond.update(anchor_ms=selection.anchor_ms)
         else:
             if target == "interaction":
-                await svc.bridge.require(t.principal, vid)
-            start, end, source_version = await current_window(
-                svc, t.principal, vid, end, t.context.get("sourceVersion")
+                await targets.VideoAccess(vid).require(svc.bridge, t.principal)
+            start, end, source_version = await selection.resolve(
+                svc, t.principal, vid, t.context.get("sourceVersion")
             )
             cond.update(start_ms=start, end_ms=end)
     if speech:
-        if not t.context.get("sourceVersion") or not ("anchor_ms" in cond or bounded) or "报告" in message:
+        if (
+            not t.context.get("sourceVersion")
+            or not ("anchor_ms" in cond or selection.interval)
+            or "报告" in message
+        ):
             return None
         return Plan("transcript", "video-content", {"read_video_transcript"}, cond, vid)
     tools = {"analyze_video_content", "read_result"}
