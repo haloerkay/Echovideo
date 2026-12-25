@@ -1,6 +1,7 @@
 """One fenced writer. No remote calls within a transaction."""
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -46,6 +47,7 @@ async def uninterrupted(operation):
 class Tx:
     def __init__(self, conn):
         self.conn = conn
+        self.changed_runs = set()
 
     async def execute(self, statement, parameters=None):
         return await uninterrupted(self.conn.execute(statement, parameters))
@@ -69,13 +71,18 @@ class Tx:
         return dict(rows.all())
 
     async def put(self, owner, ns, key, value):
-        if await self.get(owner, ns, key) is None:
+        old = await self.get(owner, ns, key)
+        if old is None:
             await self.execute(insert(docs).values(owner=owner, namespace=ns, name=key, body=value))
         else:
             await self.execute(update(docs).where(self.scope(owner, ns, key)).values(body=value))
+        if ns == "runs" and len((old or {}).get("events", [])) != len(value.get("events", [])):
+            self.changed_runs.add((owner, key))
 
     async def delete(self, owner, ns, key):
         await self.execute(delete(docs).where(self.scope(owner, ns, key)))
+        if ns == "runs":
+            self.changed_runs.add((owner, key))
 
     async def scan(self, owner, ns):
         rows = await self.execute(
@@ -92,6 +99,7 @@ class Store:
         self.conn = None
         self.mysql = self.engine.dialect.name == "mysql"
         self.lease = None
+        self.on_run_commit = None
 
     async def start(self):
         try:
@@ -132,6 +140,17 @@ class Store:
         if self.file:
             self.file.close()
 
+    async def _commit(self, tx):
+        # Shield the notification together with COMMIT, even when the caller disconnects.
+        await self.conn.commit()
+        if self.on_run_commit:
+            for owner, rid in tx.changed_runs:
+                try:
+                    self.on_run_commit(owner, rid)
+                except Exception:
+                    # A durable write is successful even if the optional hint failed.
+                    logging.getLogger(__name__).warning("Run notification failed")
+
     @asynccontextmanager
     async def transaction(self):
         async with self.lock:
@@ -151,11 +170,10 @@ class Store:
                     if active != 1:
                         raise AgentError("STORAGE_FENCED", 409)
                 yield tx
+                await uninterrupted(self._commit(tx))
             except BaseException:
                 await uninterrupted(self.conn.rollback())
                 raise
-            else:
-                await uninterrupted(self.conn.commit())
 
     async def get(self, owner, namespace, key):
         async with self.transaction() as tx:

@@ -1,22 +1,20 @@
 """Public Java-compatible HTTP surface. Start one Uvicorn worker per database."""
 
-import asyncio
-import json
 import re
 from contextlib import asynccontextmanager
 from uuid import UUID
 
 from fastapi import APIRouter, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import business, feedback, interaction, memory, telemetry, video
 from .config import Settings
 from .contracts import AgentError
-from .ledger import ACTIVE
 from .service import Service
+from .sse_hub import RunEvents
 
 
 class Page(BaseModel):
@@ -119,38 +117,7 @@ async def evidence(request: Request, id: UUID, evidenceId: str):
 @router.get("/runs/{id}/events")
 async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-Event-ID")):
     svc, p = await actor(request)
-    first = await svc.record(p, id)
-    if after < 0 or after > len(first["events"]):
-        raise AgentError("INVALID_CURSOR")
-    if svc.streams.locked():
-        raise AgentError("CAPACITY_EXCEEDED", 429)
-    svc.reconnect(p, first)
-    await svc.streams.acquire()
-
-    async def send():
-        try:
-            row, cursor = first, after
-            async with asyncio.timeout(60):
-                while True:
-                    for evt in row["events"][cursor:]:
-                        cursor = evt["sequence"]
-                        data = json.dumps(evt, ensure_ascii=False, separators=(",", ":"))
-                        yield f"id:{cursor}\nevent:{evt['type']}\ndata:{data}\n\n"
-                    if row["snapshot"]["status"] not in ACTIVE:
-                        return
-                    await asyncio.sleep(0.1)
-                    # Recheck authorization before newly committed answers are sent.
-                    row = await svc.record(p, id)
-                    if svc.bridge.base_url and len(row["events"]) > cursor:
-                        renewed = await svc.authenticate(request)
-                        if renewed.owner != p.owner:
-                            return
-        except (TimeoutError, AgentError):
-            return
-        finally:
-            svc.streams.release()
-
-    return StreamingResponse(send(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
+    return RunEvents(request, svc, p, str(id), after)
 
 
 @router.get("/sessions/{id}/messages")

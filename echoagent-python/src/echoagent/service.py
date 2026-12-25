@@ -14,6 +14,7 @@ from .ledger import ACTIVE, Ledger, fingerprint, policy, scope_fingerprint
 from .model import Usage, usage
 from .objects import Vault, verify_staged
 from .registry import Registry
+from .sse_hub import SSEHub
 from .store import Store
 from .targets import VideoAccess
 from .task_view import EXPERIMENTS, PROJECTED, task_view
@@ -26,6 +27,8 @@ class Service:
     def __init__(self, settings, transport=None):
         self.settings = settings
         self.store = Store(settings.database)
+        self.sse = SSEHub()
+        self.store.on_run_commit = self.sse.notify
         self.vault = Vault(self.store, settings)
         self.ledger = Ledger(self.store, settings)
         self.client = httpx.AsyncClient(
