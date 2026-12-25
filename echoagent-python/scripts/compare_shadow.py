@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from blind_contract import SHA256, load
 from evaluate_blind import code_hash, run_case, sandbox
-from shadow_stub import message
+from shadow_stub import EXTENDED_STUB, message
 
 from echoagent import preparation
 from echoagent.business import SHANGHAI, Business
@@ -85,7 +85,7 @@ def reason_code(value):
     return value if isinstance(value, str) and re.fullmatch("[a-z_]{1,48}", value) else "unspecified"
 
 
-async def observe(task, *, blocked=None, revoked=False):
+async def observe(task, *, blocked=None, revoked=False, extended=False):
     """The planner never receives a Case, fixture labels, legacy result or ambient Service."""
     if task is None:
         return Observation((), "admission", reason="not_admitted")
@@ -103,7 +103,8 @@ async def observe(task, *, blocked=None, revoked=False):
             candidates, "guard", reason=reason_code(error.code.lower()), acl_checks=read_only.bridge.checks
         )
     try:
-        proposal = parse_proposal(message(prep), prep)
+        response = message(prep, extended=True) if extended else message(prep)
+        proposal = parse_proposal(response, prep)
     except AgentError as error:
         return Observation(
             candidates, "protocol", reason=reason_code(error.code.lower()), acl_checks=read_only.bridge.checks
@@ -131,7 +132,7 @@ async def observe(task, *, blocked=None, revoked=False):
     return obs
 
 
-async def replay(case):
+async def replay(case, *, extended=False):
     # Capture the trusted input *before* the final turn can create artifacts or update history.
     # A rejected request must never borrow the previous turn's captured Task.
     svc = Service(Settings())
@@ -165,7 +166,7 @@ async def replay(case):
         task, blocked = None, None
     else:
         task, blocked = captured[-1]
-    obs = await observe(task, blocked=blocked, revoked=case.scenario == "revoked")
+    obs = await observe(task, blocked=blocked, revoked=case.scenario == "revoked", extended=extended)
     return diagnose(case, task, legacy, obs)
 
 
@@ -374,11 +375,11 @@ def summarize(rows):
     )
 
 
-async def evaluate():
+async def evaluate(*, extended=False):
     suite = load()
     day = datetime.now(SHANGHAI).date()
     with sandbox(None):
-        rows = [await replay(case) for case in suite.cases]
+        rows = [await replay(case, extended=extended) for case in suite.cases]
     if datetime.now(SHANGHAI).date() != day:
         raise RuntimeError("Rerun without crossing Shanghai midnight")
     digest = hashlib.sha256()
@@ -391,7 +392,7 @@ async def evaluate():
         observer_sha256=digest.hexdigest(),
         date=day.isoformat(),
         legacy="rules",
-        shadow="offline-protocol-stub",
+        shadow=EXTENDED_STUB if extended else "offline-protocol-stub",
         shadow_dispatch=False,
         semantic_quality="NOT_ASSESSED",
         summary=summarize(rows),
@@ -401,11 +402,14 @@ async def evaluate():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--extended", action="store_true", help="Use the autonomous mock proposal policy on legacy inputs"
+    )
     parser.add_argument("--output", type=Path, required=True, help="New JSON report, never overwritten")
     args = parser.parse_args(argv)
     if args.output.exists():
         parser.error("Report already exists")
-    report = asyncio.run(evaluate())
+    report = asyncio.run(evaluate(extended=args.extended))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf8", newline="\n") as f:
         f.write(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

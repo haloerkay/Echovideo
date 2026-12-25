@@ -3,6 +3,8 @@
 import json
 import re
 
+EXTENDED_STUB = "offline-protocol-stub-extended"
+
 # Reproducible lexical cues for a bounded exercise of the wire format, not a semantic oracle.
 # No provider traffic, tool invocation, access decision or production routing in this file.
 _SEQUENCE = re.compile(r"然后|接着|随后|之后|最后|[，,；;]\s*再")
@@ -24,16 +26,52 @@ _DATE_FOLLOW = re.compile(
     r"昨日|前日|昨儿|今儿|往前|往后|再早|隔天|挪|上一个|同日|同天|同样|照旧|相同|切到|切至"
 )
 _AMBIGUOUS = re.compile(r"要么|还是.*(?:不确定|没想好)|只想做一|先问|让我选|暂时不|哪一")
+_WRITTEN = re.compile(r"评论|留言|热评|弹幕|观众|反馈|吐槽|粉丝")
+_VISUAL = re.compile(
+    r"视频内容|内容报告|画面|镜头|片段|开场|出镜|剧情|视频概览|全片|完整视频|整[段条部]视频|同一(?:个)?区间"
+)
+_REPORT = re.compile(r"报告|简报|报表")
+_NO_REPORT = re.compile(
+    r"(?:不要|不用|无需|不必|别|不)(?:再)?(?:生成|做|出|写|创建)?(?:反馈|分析)?(?:报告|简报|报表)"
+)
+_PREVIOUS = re.compile(r"历史|回读|打开|查看|上次|上轮|之前|刚才|刚刚|前一")
+_DRAFT = re.compile(r"(?:起草|拟|(?<!转)写|准备).{0,16}(?:评论|弹幕)")
+_QUALITATIVE = re.compile(r"反馈|吐槽|意见|留言|热评|情绪|态度|建议|主题|说了什么|评价|观点|看法|弹幕内容")
 
 
 def _action(clause):
     return next((name for name, cue in _CUES if re.search(cue, clause)), None)
 
 
-def message(prep):
-    """Keep the round-two lexical policy fixed for the compiler comparison."""
+def _extended_action(clause):
+    """Disambiguate the requested output from its sources, independent of word order."""
+    text = _NO_REPORT.sub("", clause)
+    if "草稿" in text:
+        return "draft"
+    if _REPORT.search(text):
+        if _PREVIOUS.search(text):
+            return "history"
+        if _WRITTEN.search(text):
+            return "report"
+        if _VISUAL.search(text):
+            return "video_report"
+        return "report"
+    if _DRAFT.search(text):
+        return "draft"
+    if _WRITTEN.search(text) and _QUALITATIVE.search(text):
+        return "feedback"
+    if action := _action(text):
+        return action
+    if _CATALOG.search(text):
+        return "catalog"
+    if _VISUAL.search(text):
+        return "video"
+
+
+def message(prep, *, extended=False):
+    """Keep the round-two lexical policy as the default compiler comparison."""
     facts = {f.ref: f.value for f in prep.facts}
-    proposal = propose(facts, prep.candidates.intents, extended=False)
+    proposal = propose(facts, prep.candidates.intents, extended=extended)
     return {"role": "assistant", "content": json.dumps(proposal, ensure_ascii=False)}
 
 
@@ -43,9 +81,7 @@ def propose(facts, candidates, *, extended):
     actions = []
     if not _AMBIGUOUS.search(text):
         for part in _SEQUENCE.split(text):
-            action = _action(part)
-            if extended and not action and _CATALOG.search(part):
-                action = "catalog"
+            action = _extended_action(part) if extended else _action(part)
             # Two explicitly sequenced goals can use the same action. Keep both
             # on the execution path so a compound request cannot become a single read.
             if action and (extended or action not in actions):
@@ -70,13 +106,20 @@ def propose(facts, candidates, *, extended):
         refs = [name for name in ("message", "today", "video", "page_video") if name in facts]
         if not ({"video", "page_video"} & facts.keys()) and "history_video" in facts:
             refs.append("history_video")
+        count = None
+        if extended and action == "draft" and len(actions) == 1:
+            if "kind" in facts:
+                refs.append("kind")
+            if re.fullmatch(r"[1-9]|10", str(facts.get("count", ""))):
+                count = int(facts["count"])
+                refs.append("count")
         steps.append(
             dict(
                 id=f"s{n}",
                 action=action,
                 depends_on=[f"s{n - 1}"] if n > 1 else [],
                 fact_refs=refs,
-                count=None,
+                count=count,
             )
         )
     return dict(

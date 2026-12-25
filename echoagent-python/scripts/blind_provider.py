@@ -109,6 +109,8 @@ def make_service(mode, *, model=None, local_port=None, base_url=None, api_key_en
 
 def _draft_items(schema):
     fields = schema["items"]["properties"]
+    if "feedback_topic_id" in fields and not fields["feedback_topic_id"].get("enum"):
+        return None
     items = []
     for index in range(schema.get("minItems", 1)):
         item = {"text": f"建议 {index + 1}，这里能再举个例子吗？"}
@@ -232,7 +234,11 @@ class MockStrongModel:
                 if name not in tools:
                     name, args = "ask_clarification", {"question": "请确认任务所需条件。"}
                 if name in ("prepare_comment_draft", "prepare_danmaku_draft"):
-                    args["items"] = _draft_items(tools[name]["properties"]["items"])
+                    items = _draft_items(tools[name]["properties"]["items"])
+                    if items:
+                        args["items"] = items
+                    else:
+                        name, args = "ask_clarification", {"question": "请提供可引用的反馈主题。"}
                 function = {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}
                 call = {"type": "function", "id": f"mock_{next(self._calls)}", "function": function}
                 message = {"tool_calls": [call]}

@@ -17,6 +17,7 @@ from blind_probe import submit
 from blind_provider import make_service
 from blind_score import score, summarize
 from evaluate_model import isolated
+from shadow_stub import EXTENDED_STUB
 
 from echoagent.business import SHANGHAI
 from echoagent.config import Settings
@@ -114,6 +115,8 @@ async def evaluate(
     summary = summarize(rows)
     if autonomous:
         summary["autonomous"] = summarize_autonomous(rows)
+        if mock:
+            summary["autonomous"]["proposal_stub"] = EXTENDED_STUB
     return dict(
         schema="blind-eval-v1",
         suite=suite.version,
