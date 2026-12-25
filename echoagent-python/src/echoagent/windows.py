@@ -84,6 +84,13 @@ def anchor(task):
     return (task.requested_at or datetime.now(UTC)).astimezone(SHANGHAI).replace(microsecond=0, tzinfo=None)
 
 
+def proposal_days(text):
+    """Normalize whole spoken days for plan-v1 only. Legacy date policy stays frozen."""
+    text = re.sub(r"昨(?:日|儿个?)", "昨天", text)
+    # Avoid suffix matches in incomplete expressions such as “大大前日” or “目前日期”.
+    return re.sub(r"(?<![前大目当提])(大?)前日(?!期)", r"\1前天", text)
+
+
 def normalize(text, today):
     """Normalize before admission into both the native and deterministic paths."""
 

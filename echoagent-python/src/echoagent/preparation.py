@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from . import draft_plan, query, targets, windows
+from . import draft_plan, query, read_bindings, targets, windows
 from .business import valid_id
 from .contracts import AgentError, Outcome, Task
 from .feedback.scope import parse, unquoted
@@ -194,6 +194,7 @@ def prepare(task: Task) -> PreparationInput:
     """Never expose a Principal, answer text, raw history, grants or a service handle."""
     text = unquoted(task.message)
     facts = [Fact("message", text, "message"), Fact("today", task.today.isoformat(), "clock")]
+    text = read_bindings.normalize_target(windows.proposal_days(text))
     missing = []
     scope = parse(text)
     banned = ["publish", *scope.excluded]
@@ -227,6 +228,8 @@ def prepare(task: Task) -> PreparationInput:
             values = query._previous_metrics(task, demo=data.get("demo") is True)
             if values:
                 facts.append(Fact("history_date", values[0]["date"], "history"))
+    elif read_bindings.next_catalog(task):
+        facts.append(Fact("history_kind", "catalog", "history"))
     if explicit or page:
         if targets.resolve(text, page, supplied=frozenset(explicit)).conflict:
             missing.append("unambiguous_video")

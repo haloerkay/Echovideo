@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from . import draft_plan, history, preparation, query, structured, targets, windows
+from . import draft_plan, history, preparation, query, read_bindings, structured, targets, windows
 from .business import SHANGHAI
 from .contracts import AgentError, Outcome, Task
 from .feedback import scope
@@ -181,18 +181,24 @@ class BoundPlan:
     intent: Intent
     steps: tuple[BoundStep, ...]
     version: Literal["bound-v1"] = "bound-v1"
-    # Only an observation, even when all steps bind. No token or permission object is stored.
+    # Binding alone never grants execution. Only the opt-in adapter can issue a new Plan.
     execution_enabled: Literal[False] = False
 
 
 def _ask(reason: str) -> Outcome:
-    return Outcome(clarification="请补充或核对任务条件。", meta={"reason": reason})
+    hints = {
+        "metric_scope": "请指定一个本人视频和一个已结束的自然日。要比较两天，请明确列出两个日期。",
+        "catalog_scope": "请说明要搜索的本人视频标题、分页或发布日期范围。",
+        "time": "请用明确的日期或起止时间说明统计范围。",
+        "video_conflict": "请求与页面中的视频不一致，请确认一个目标视频。",
+    }
+    return query.clarify(hints.get(reason, "请补充或核对任务条件。"), reason=reason)
 
 
 _CHAIN = re.compile(
     r"(?:[，,；;。]\s*)?(?:然后|接着|随后|接下来|再(?=查|取|分析|看|生|做|给|按|根据|据|为|写|拟|只|把))"
 )
-_TIME_HINT = re.compile(r"昨日|昨儿|前日|今儿|周前|哪天|几点|上旬|下旬|同(?:一)?(?:天|日期|时段|时间)")
+_TIME_HINT = re.compile(r"前日|今日|今儿|今天|明日|后日|周前|哪天|几点|[上中下]旬|同(?:一)?(?:时段|时间)")
 _NO_REPORT = re.compile(
     r"(?:不(?:要|用|必|需|需要)?|无需|禁止|别)(?:再)?(?:生成|做|出|写|创建)?(?:反馈|分析)?(?:报告|简报|报表)"
 )
@@ -311,9 +317,11 @@ def _historical(task, vid, conditions):
     return "resource-discovery"
 
 
-def _bind_action(step, task, vid, conditions, *, demo):
+def _bind_action(step, task, vid, conditions, *, demo, original):
     action, text = step.action, task.message
-    if _TIME_HINT.search(text):
+    if _TIME_HINT.search(re.sub(r"不包?含今天", "", text)) or (
+        action != "metric" and re.search(r"同(?:一)?(?:天|日期)", text)
+    ):
         # Don't replace an unsupported explicit time with the seven-day default.
         return _ask("time")
     report_requested = bool(audience._REPORT.search(_NO_REPORT.sub("", text)))
@@ -322,39 +330,21 @@ def _bind_action(step, task, vid, conditions, *, demo):
     if action not in {"draft", "conversation"} and "草稿" in text:
         return _ask("draft_scope")
     if action in {"metric", "overview"}:
-        selection = scope.parse(text)
-        if (
-            selection.conflict
-            or "DANMAKU" in selection.excluded
-            or query._recall(text)
-            or selection.visual
-            or report_requested
-            or re.search("评论|反馈|观众|留言", text)
-        ):
+        if report_requested or original != scope.unquoted(original):
             return _ask("metric_scope")
-        resolved = query.metric_scope(task, demo=demo)
-        if not resolved.valid or resolved.search is not None or vid and resolved.video_id != vid:
+        bound = read_bindings.statistics(task, vid, demo=demo, overview=action == "overview")
+        if not bound:
             return _ask("metric_scope")
-        conditions["video_id"] = int(resolved.video_id)
-        if action == "metric":
-            if not resolved.dates:
-                return _ask("date")
-            dates = resolved.dates if resolved.ordered else tuple(sorted(resolved.dates))
-            conditions.update(dates=dates, metric="bullet_count")
-            return "video-metrics"
-        if not resolved.window or task.requested_at is None:
-            return _ask("window")
-        start, end = resolved.window
-        conditions.update(start=start.isoformat(), end=end.isoformat())
-        return "danmaku-analysis"
+        conditions.update(bound)
+        return "video-metrics" if action == "metric" else "danmaku-analysis"
     if action == "conversation":
         if vid or re.search("视频|报告|历史|评论|弹幕|反馈|草稿", text):
             return _ask("unsupported_scope")
         return None
     if action == "catalog":
-        if not query._SEARCH.fullmatch(text.strip("，。？！,.?! ")) or vid:
+        if vid or not (filters := read_bindings.catalog(replace(task, message=original))):
             return _ask("catalog_scope")
-        conditions.update(offset=0, limit=10)
+        conditions.update(filters)
         return "resource-discovery"
     if not vid:
         return _ask("video")
@@ -364,6 +354,13 @@ def _bind_action(step, task, vid, conditions, *, demo):
     if action in {"feedback", "report"}:
         if report_requested != (action == "report") or _HISTORY.search(text):
             return _ask("report_scope")
+        if (
+            action == "feedback"
+            and scope.parse(text).sources == ("DANMAKU",)
+            and not re.search(r"反馈|意见|总结|内容|情绪|建议|态度|主题|说了什么|评价|观点|趋势", text)
+        ):
+            # A bare “分析弹幕” can refer to counts or qualitative feedback.
+            return _ask("ambiguous")
         return _collection(task, vid, conditions)
     if action == "draft":
         draft = draft_plan.parse(text)
@@ -434,6 +431,7 @@ async def compile_proposal(
     text = scope.unquoted(task.message)
     if targets.explicit_ids(task.message) != targets.explicit_ids(text):
         return _ask("quoted_target")
+    text = read_bindings.normalize_target(windows.proposal_days(text))
     page = task.context.get("videoId")
     explicit = frozenset({facts["video"]}) if "video" in facts else frozenset()
     target = targets.resolve(text, page, supplied=explicit)
@@ -441,7 +439,12 @@ async def compile_proposal(
         return _ask("video_conflict")
     vid = target.video_id
     source = "message" if target.explicit else "page" if page else "history"
-    if not vid and facts.get("history_video") and (_REFERENCE.search(text) or _HISTORY.search(text)):
+    if (
+        not vid
+        and facts.get("history_video")
+        and proposal.intent not in {"metric", "overview", "catalog"}
+        and (_REFERENCE.search(text) or _HISTORY.search(text))
+    ):
         if "换一" in text or "另一" in text:
             return _ask("video")
         vid = facts["history_video"]
@@ -465,7 +468,12 @@ async def compile_proposal(
         conditions = {}
         try:
             skill = _bind_action(
-                step, request, vid, conditions, demo=getattr(svc.bridge, "base_url", None) is None
+                step,
+                request,
+                vid,
+                conditions,
+                demo=getattr(svc.bridge, "base_url", None) is None,
+                original=task.message if len(clauses) == 1 else clause,
             )
         except AgentError as exc:
             if exc.code in {"INVALID_ANALYSIS_RANGE", "INVALID_REQUEST"}:
@@ -482,6 +490,8 @@ async def compile_proposal(
             provenance["dates"] = "history"
         if "start" in conditions:
             provenance["start"] = provenance["end"] = "message+clock"
+        if step.action == "catalog" and "下一页" in clause:
+            provenance.update({key: "history" for key in conditions})
         if step.action == "history":
             provenance.update({key: "history" for key in ("origin", "sources", "start", "end")})
         bound.append(
