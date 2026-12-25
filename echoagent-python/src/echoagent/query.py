@@ -17,8 +17,9 @@ _CHANGE = re.compile(
     r"(?:那\s*)?(?:改查|改为|改成|改到|换成|再查(?:一下)?|同一(?:个|条)?视频|那个视频|刚才的视频|它)?"
     r"\s*(?:" + _DATE.pattern + "|" + windows.SHORT_DAY + r")\s*(?:的?呢|怎么样)?[。？?]?"
 )
+_DAY_BACK = re.compile(r"(?:那\s*)?(?:再\s*)?(?:往前|向前)\s*[一1]\s*天\s*(?:的?呢|怎么样)?[。？?]?")
 _SWITCH = re.compile(
-    rf"(?:那|(?:那)?(?:换成|改查|换到|改成|再查))?\s*{_VIDEO.pattern}"
+    rf"(?:那\s*)?(?:换成|改查|换到|改成|再查|切换?到)?\s*{_VIDEO.pattern}"
     rf"\s*(?:{_DATE.pattern})?\s*(?:的?呢|怎么样)?[。？?]?",
     re.IGNORECASE,
 )
@@ -104,6 +105,7 @@ def matches(message: str) -> bool:
         or "弹幕" in message
         or bool(_VIDEO.search(message))
         or bool(_CHANGE.fullmatch(message.strip()))
+        or bool(_DAY_BACK.fullmatch(message.strip()))
     )
 
 
@@ -176,19 +178,36 @@ def previous_video(task: Task) -> str | None:
     return video
 
 
-def _previous(task: Task, demo: bool) -> dict | None:
+def _previous_metrics(task: Task, demo: bool) -> tuple[dict, ...]:
+    """Verify the entire prior selection before inheriting even one calendar day."""
     prior = task.previous
     receipts = prior.get("evidence") or []
-    video, day = previous_video(task), prior.get("metricDate")
-    if not video or not day or len(receipts) != 1 or prior.get("metricOwner") != task.principal.owner:
-        return None
-    receipt = receipts[0]
-    if int(video) not in (receipt.get("owner") or {}).get("videoIds", []):
-        return None
-    try:
-        return _verified(receipt.get("data") or {}, video, day, demo)
-    except AgentError:
-        return None
+    video = previous_video(task)
+    if not video or len(receipts) not in (1, 2):
+        return ()
+    facts = []
+    for receipt in receipts:
+        data = receipt.get("data")
+        if receipt["owner"].get("videoIds") != [int(video)] or not isinstance(data, dict):
+            return ()
+        day = data.get("date")
+        try:
+            # An older receipt can still identify the video when the user gives a new date.
+            # Apply the 30-day limit to the dates selected for this request in _bind_time.
+            parsed = date.fromisoformat(day)
+            if parsed.isoformat() != day or parsed >= task.today:
+                return ()
+            facts.append(_verified(data, video, day, demo))
+        except (AgentError, TypeError, ValueError):
+            return ()
+    if len(facts) == 1:
+        if prior.get("metricOwner") != task.principal.owner or prior.get("metricDate") != facts[0]["date"]:
+            return ()
+    else:
+        dates = sorted({fact["date"] for fact in facts})
+        if len(dates) != 2 or prior.get("comparedDates") != dates or receipts[0]["id"] == receipts[1]["id"]:
+            return ()
+    return tuple(facts)
 
 
 async def _daily(bridge: Business, task: Task, vid: str, day: str, reuse: dict | None) -> Outcome:
@@ -441,9 +460,24 @@ def metric_scope(task: Task, *, demo: bool) -> MetricScope:
     bare_day = bool(not reply and dates and _CHANGE.fullmatch(message))
     switching = bool(not reply and target.explicit and _SWITCH.fullmatch(message))
     date_followup = bool(dates and ("弹幕" in message or bare_day))
-    prior = _previous(task, demo) if recall or date_followup or switching else None
+    step_back = bool(not task.reply_to and _DAY_BACK.fullmatch(message))
+    history = _previous_metrics(task, demo) if recall or date_followup or switching or step_back else ()
+    prior = history[0] if len(history) == 1 else None
+    if step_back:
+        if not prior or (vid and vid != str(prior["videoId"])):
+            return MetricScope(None, problem="请明确要查询的视频编号和作为起点的单个日期。")
+        # The previous receipt is the anchor even if the conversation crossed midnight.
+        anchor = _day(prior["date"], task.today)
+        if not anchor:
+            return MetricScope(str(prior["videoId"]), problem=_DATE_HINT)
+        day = anchor - timedelta(days=1)
+        return _bind_time(task, MetricScope(str(prior["videoId"])), "", [day.isoformat()], {})
     if switching:
-        # Only the day carries across a named target change. Always issue a fresh read.
+        # Carry dates only. The new target requires its own creator grant and fresh reads.
+        if len(history) == 2 and not dates:
+            return _bind_time(
+                task, MetricScope(vid, comparison=True), "", sorted(fact["date"] for fact in history), {}
+            )
         if not prior:
             return MetricScope(vid, problem="请说明需要查询的视频、指标和日期。")
         dates = dates or [prior["date"]]
@@ -572,6 +606,9 @@ async def _execute_metric(bridge: Business, task: Task, scope: MetricScope) -> O
             await access.require(bridge, p)
             results.append(await _daily(bridge, task, vid, selected, None))
         return comparison(results, vid)
-    return await _daily(
-        bridge, task, vid, scope.dates[0], _previous(task, bridge.base_url is None) if scope.recall else None
-    )
+    if scope.recall:
+        history = _previous_metrics(task, bridge.base_url is None)
+        if len(history) != 1:
+            raise AgentError("INVALID_EVIDENCE")
+        return await _daily(bridge, task, vid, scope.dates[0], history[0])
+    return await _daily(bridge, task, vid, scope.dates[0], None)

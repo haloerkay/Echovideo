@@ -492,7 +492,24 @@ def main():
     )
     parser.add_argument("--minio-server", type=Path, help="Disposable MinIO for the extra media checks")
     parser.add_argument("--ffmpeg", type=Path, help="FFmpeg executable for the silent synthetic clip")
+    parser.add_argument(
+        "--daily-output",
+        type=Path,
+        help="Run only the isolated daily follow-up checks, writing a new sanitized JSON report",
+    )
+    parser.add_argument(
+        "--browser-dist",
+        type=Path,
+        help="Exercise the daily fixture via a local Vue build and Playwright (requires --daily-output)",
+    )
     args = parser.parse_args()
+    if args.browser_dist and not args.daily_output:
+        parser.error("--browser-dist requires --daily-output")
+    if args.daily_output:
+        if args.minio_server or args.ffmpeg:
+            parser.error("Daily checks and media checks use different video fixtures")
+        if args.daily_output.exists() or args.daily_output.is_symlink():
+            parser.error("Choose a new --daily-output path")
     if (args.minio_server or args.ffmpeg) and not (args.minio_server and args.ffmpeg and args.redis_server):
         parser.error("Media checks require --ffmpeg, --minio-server and --redis-server together")
     for key in list(os.environ):
@@ -536,6 +553,33 @@ def main():
             ) as (port, reader, sql),
             website(java, work, port, reader, sql, redis, objects) as (url, password),
         ):
+            if args.daily_output:
+                if args.browser_dist:
+                    if __package__:
+                        from .browser_probe import verify_browser
+                    else:
+                        from browser_probe import verify_browser
+
+                    report = verify_browser(url, sql, password, args.browser_dist, bool(redis))
+                    total = report["total"]
+                else:
+                    if __package__:
+                        from .daily_probe import verify_daily
+                    else:
+                        from daily_probe import verify_daily
+
+                    report = verify_daily(
+                        url, sql, login(url, 43, password), login(url, 88, password), finish, bool(redis)
+                    )
+                    total = len(report["turns"])
+                args.daily_output.parent.mkdir(parents=True, exist_ok=True)
+                with args.daily_output.open("x", encoding="utf-8") as output:
+                    json.dump(report, output, ensure_ascii=False, indent=2)
+                    output.write("\n")
+                print("Daily metric checks:", report["passed"], "/", total)
+                if report["passed"] != total:
+                    raise SystemExit(1)
+                return
             verify(work, url, password, sql, redis)
             if objects:
                 verify_media(

@@ -1,0 +1,2 @@
+# Sealed evaluation sets are identified by their exact UTF-8 bytes.
+*.json text eol=lf

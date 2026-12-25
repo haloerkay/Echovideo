@@ -1,0 +1,267 @@
+{
+  "sessions": "in_memory_double",
+  "days": [
+    "2026-12-24",
+    "2026-12-23",
+    "2026-12-22"
+  ],
+  "sql_counts": {
+    "1001": [
+      4,
+      2,
+      0
+    ],
+    "1002": [
+      1,
+      3,
+      0
+    ],
+    "2001": [
+      1,
+      0,
+      0
+    ]
+  },
+  "mode": "business",
+  "chromium": "153.0.8010.12",
+  "scenarios": [
+    {
+      "id": "A1",
+      "pageVideo": null,
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "查视频1001昨天的弹幕数",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "value": 4
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-24"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 2,
+          "prompt": "那前天呢",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "value": 2
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-23"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 3,
+          "prompt": "再往前一天",
+          "replyToPrevious": false,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "facts": [],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-22"
+          ],
+          "passed": false
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "pageVideo": null,
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "对比视频1001昨天和前天的弹幕数",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "value": 2
+            },
+            {
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "value": 4
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-23",
+            "2026-12-24"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 2,
+          "prompt": "换成视频1002",
+          "replyToPrevious": false,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "facts": [],
+          "expectedTarget": 1002,
+          "expectedDates": [
+            "2026-12-23",
+            "2026-12-24"
+          ],
+          "passed": false
+        },
+        {
+          "turn": 3,
+          "prompt": "换成视频2001",
+          "replyToPrevious": true,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "facts": [],
+          "expectedTarget": "FORBIDDEN",
+          "expectedDates": [],
+          "passed": false
+        }
+      ]
+    },
+    {
+      "id": "A3-page",
+      "pageVideo": "1001",
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "查视频1002昨天的弹幕数",
+          "replyToPrevious": false,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "facts": [],
+          "expectedTarget": "NEEDS_INPUT",
+          "expectedDates": [],
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "A3-days",
+      "pageVideo": null,
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "分别查视频1001昨天的弹幕数",
+          "replyToPrevious": false,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "facts": [],
+          "expectedTarget": "NEEDS_INPUT",
+          "expectedDates": [],
+          "passed": true
+        },
+        {
+          "turn": 2,
+          "prompt": "昨天和前天",
+          "replyToPrevious": true,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "value": 2
+            },
+            {
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "value": 4
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-23",
+            "2026-12-24"
+          ],
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "passed": 6,
+  "total": 9
+}

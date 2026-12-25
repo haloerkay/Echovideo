@@ -1,0 +1,273 @@
+{
+  "mode": "webdemo",
+  "chromium": "153.0.8010.12",
+  "scenarios": [
+    {
+      "id": "A1",
+      "pageVideo": null,
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "查视频1001昨天的弹幕数",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "display": "视频 1001 在 2026-12-24 的弹幕数为 128 条。（演示模拟数据）",
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "value": 128
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-24"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 2,
+          "prompt": "那前天呢",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "display": "视频 1001 在 2026-12-23 的弹幕数为 128 条。（演示模拟数据）",
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "value": 128
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-23"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 3,
+          "prompt": "再往前一天",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "display": "视频 1001 在 2026-12-22 的弹幕数为 128 条。（演示模拟数据）",
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-22",
+              "value": 128
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-22"
+          ],
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "pageVideo": null,
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "对比视频1001昨天和前天的弹幕数",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "display": "视频 1001 在 2026-12-23 留存弹幕 128 条，2026-12-24 为 128 条，后一天较前一天持平（上海时间）。（演示模拟数据）",
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "value": 128
+            },
+            {
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "value": 128
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-23",
+            "2026-12-24"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 2,
+          "prompt": "换成视频1002",
+          "replyToPrevious": false,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "display": "视频 1002 在 2026-12-23 留存弹幕 128 条，2026-12-24 为 128 条，后一天较前一天持平（上海时间）。（演示模拟数据）",
+          "facts": [
+            {
+              "videoId": 1002,
+              "date": "2026-12-23",
+              "value": 128
+            },
+            {
+              "videoId": 1002,
+              "date": "2026-12-24",
+              "value": 128
+            }
+          ],
+          "expectedTarget": 1002,
+          "expectedDates": [
+            "2026-12-23",
+            "2026-12-24"
+          ],
+          "passed": true
+        },
+        {
+          "turn": 3,
+          "prompt": "换成视频2001",
+          "replyToPrevious": false,
+          "status": "FAILED",
+          "error": "FORBIDDEN",
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "ERROR",
+            "DONE"
+          ],
+          "display": "你没有权限",
+          "facts": [],
+          "expectedTarget": "FORBIDDEN",
+          "expectedDates": [],
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "A3-page",
+      "pageVideo": "1001",
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "查视频1002昨天的弹幕数",
+          "replyToPrevious": false,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "display": "视频编号有冲突或无效，请重新指定一个视频编号和查询日期。",
+          "facts": [],
+          "expectedTarget": "NEEDS_INPUT",
+          "expectedDates": [],
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "A3-days",
+      "pageVideo": null,
+      "reloadLast": true,
+      "turns": [
+        {
+          "turn": 1,
+          "prompt": "分别查视频1001昨天的弹幕数",
+          "replyToPrevious": false,
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "CLARIFICATION",
+            "DONE"
+          ],
+          "display": "请明确要比较的两个已结束的自然日，例如昨天和前天。",
+          "facts": [],
+          "expectedTarget": "NEEDS_INPUT",
+          "expectedDates": [],
+          "passed": true
+        },
+        {
+          "turn": 2,
+          "prompt": "昨天和前天",
+          "replyToPrevious": true,
+          "status": "SUCCEEDED",
+          "error": null,
+          "sse": [
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "PROGRESS",
+            "ANSWER",
+            "DONE"
+          ],
+          "display": "视频 1001 在 2026-12-23 留存弹幕 128 条，2026-12-24 为 128 条，后一天较前一天持平（上海时间）。（演示模拟数据）",
+          "facts": [
+            {
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "value": 128
+            },
+            {
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "value": 128
+            }
+          ],
+          "expectedTarget": 1001,
+          "expectedDates": [
+            "2026-12-23",
+            "2026-12-24"
+          ],
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "passed": 9,
+  "total": 9
+}

@@ -1,0 +1,225 @@
+{
+  "mode": "spring-mvc-jwt-mysql",
+  "sessions": "in_memory_double",
+  "client": "fastapi_testclient",
+  "synthetic_rows": true,
+  "timezone": "Asia/Shanghai",
+  "days": [
+    "2026-12-24",
+    "2026-12-23",
+    "2026-12-22"
+  ],
+  "sql_counts": {
+    "1001": [
+      4,
+      2,
+      0
+    ],
+    "1002": [
+      1,
+      3,
+      0
+    ],
+    "2001": [
+      1,
+      0,
+      0
+    ]
+  },
+  "passed": 5,
+  "turns": [
+    {
+      "case": "A1.1",
+      "prompt": "查视频1001昨天的弹幕数",
+      "status": "SUCCEEDED",
+      "error": null,
+      "expected": [
+        [
+          1001,
+          "2026-12-24",
+          4
+        ]
+      ],
+      "observed": [
+        [
+          1001,
+          "2026-12-24",
+          4
+        ]
+      ],
+      "metric_requests": [
+        [
+          1001,
+          "2026-12-24"
+        ]
+      ],
+      "events": 5,
+      "passed": true
+    },
+    {
+      "case": "A1.2",
+      "prompt": "那前天呢",
+      "status": "SUCCEEDED",
+      "error": null,
+      "expected": [
+        [
+          1001,
+          "2026-12-23",
+          2
+        ]
+      ],
+      "observed": [
+        [
+          1001,
+          "2026-12-23",
+          2
+        ]
+      ],
+      "metric_requests": [
+        [
+          1001,
+          "2026-12-23"
+        ]
+      ],
+      "events": 5,
+      "passed": true
+    },
+    {
+      "case": "A1.3",
+      "prompt": "再往前一天",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "expected": [
+        [
+          1001,
+          "2026-12-22",
+          0
+        ]
+      ],
+      "observed": [],
+      "metric_requests": [],
+      "events": 4,
+      "passed": false
+    },
+    {
+      "case": "A1-direct.1",
+      "prompt": "查视频1001昨天的弹幕数",
+      "status": "SUCCEEDED",
+      "error": null,
+      "expected": [
+        [
+          1001,
+          "2026-12-24",
+          4
+        ]
+      ],
+      "observed": [
+        [
+          1001,
+          "2026-12-24",
+          4
+        ]
+      ],
+      "metric_requests": [
+        [
+          1001,
+          "2026-12-24"
+        ]
+      ],
+      "events": 5,
+      "passed": true
+    },
+    {
+      "case": "A1-direct.2",
+      "prompt": "那再往前一天呢？",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "expected": [
+        [
+          1001,
+          "2026-12-23",
+          2
+        ]
+      ],
+      "observed": [],
+      "metric_requests": [],
+      "events": 4,
+      "passed": false
+    },
+    {
+      "case": "A2.1",
+      "prompt": "对比视频1001昨天和前天的弹幕数",
+      "status": "SUCCEEDED",
+      "error": null,
+      "expected": [
+        [
+          1001,
+          "2026-12-24",
+          4
+        ],
+        [
+          1001,
+          "2026-12-23",
+          2
+        ]
+      ],
+      "observed": [
+        [
+          1001,
+          "2026-12-23",
+          2
+        ],
+        [
+          1001,
+          "2026-12-24",
+          4
+        ]
+      ],
+      "metric_requests": [
+        [
+          1001,
+          "2026-12-23"
+        ],
+        [
+          1001,
+          "2026-12-24"
+        ]
+      ],
+      "events": 6,
+      "passed": true
+    },
+    {
+      "case": "A2.2",
+      "prompt": "换成视频1002",
+      "status": "NEEDS_INPUT",
+      "error": null,
+      "expected": [
+        [
+          1002,
+          "2026-12-24",
+          1
+        ],
+        [
+          1002,
+          "2026-12-23",
+          3
+        ]
+      ],
+      "observed": [],
+      "metric_requests": [],
+      "events": 4,
+      "passed": false
+    },
+    {
+      "case": "A2.3",
+      "prompt": "那换成视频2001呢？",
+      "status": "FAILED",
+      "error": "FORBIDDEN",
+      "expected": [],
+      "observed": [],
+      "metric_requests": [],
+      "events": 4,
+      "passed": true
+    }
+  ]
+}

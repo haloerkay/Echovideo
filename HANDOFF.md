@@ -1,8 +1,8 @@
 # EchoVideo 工程交接
 
-**更新于 2026-12-25，上海时间**　工作分支 `haloerkay/round9`，代码基线 [10fce9a](https://github.com/haloerkay/Echovideo/commit/10fce9ae7c0e43f379bb476cccc08f09232ddcf2)。Python 包版本 `0.9.0`，[新任务执行策略](echoagent-python/src/echoagent/task_view.py#L9) `echovideo-python-v9`。本次交接另做文档提交，因此拉取后 `HEAD` 会晚于代码基线。
+**更新于 2026-12-25，上海时间**　已核对五个远程分支，`haloerkay/round9` 包含其余四个分支的全部提交。本批从 [2a27ece](https://github.com/haloerkay/Echovideo/commit/2a27ece7b7dc06ee3444680867534e8f3c1de3d1) 接续，第二阶段代码基线为 `10fce9a`。Python 包版本 `0.9.0`，[新任务执行策略](echoagent-python/src/echoagent/task_view.py#L9) `echovideo-python-v9`。
 
-**当前结论**　第一阶段已修复已知错误，第二阶段已将任务约束、工具检查和交付校验集中起来。Python 助手能独立演示，具备与 Java 业务桥联调的基础。**第三阶段尚未执行完整验收。** 下一次开发先用同一组业务事实验证浏览器、Java、Python 和真实模型能否闭环，保留失败原始记录，再决定哪些功能需要修改。暂不建议切换生产流量或下线 Java Agent。
+**当前结论**　[第三阶段首批验收](docs/PHASE3.md)已完成 A1 至 A3 的日指标链路。修复连续日期递推和双日比较换片。Chromium 实际操作 Vue，使用网站登录接口、Python Agent、Java 业务桥和隔离 MySQL 后，9 轮由 6 轮符合预期提高到全部符合。登录状态使用内存替身，未接真实模型或生产设施，尚未完成整站替换验收。
 
 [接手步骤](#接手步骤) · [进度与范围](#进度与范围) · [证据与差距](#证据与差距) · [源码路线](#源码路线) · [启动和复验](#启动和复验) · [第三阶段计划](#第三阶段计划) · [故障处理](#故障处理) · [交接清单](#交接清单)
 
@@ -10,7 +10,7 @@
 
 1. **先核对仓库。** 本文所有路径均相对 `haloerkay/Echovideo` 仓库根目录。外层工作区若另有同名交接文件，以当前 Git 根目录为准。交接时远程 `main` 在第六轮 `4688229`，不能用默认分支判断当前进度。普通克隆已含网站、Vue、两种 Agent 和素材，子模块数为零。
 2. **先跑可控基线。** 新机器从[启动和复验](#启动和复验)的本地助手和专项测试开始。具备隔离业务环境时，优先核对登录、日指标与报告回读。仅有模型服务时，可单独重跑固定题集，标明使用合成业务。两条验证线可以独立推进。
-3. **先保留原始失败。** 复现一次“昨天 → 再往前一天”和“双日比较 → 换成另一条视频”。记录每轮的目标、日期、回执和终态。已有结果见[固定题重放](docs/phase2-dialog-replay.json)。不要提前用这些题调参，再把同一组当作独立盲测。
+3. **先保留原始失败。** 对照[第三阶段验证记录](docs/PHASE3.md)复验 A1 至 A3。下一批围绕反馈与视频两种报告的交叉回读，先记录原始运行、证据和产物，再执行历史读取。已有固定题继续用于回归，留出题另行封存。
 4. **再开始改代码。** 优先处理错误视频、错误日期、越权、重复写入和恢复错配。先补最小失败用例，修复后跑对应专项与全量回归。自然语言质量和推理成本单独评估。
 
 新目录可直接克隆指定分支。
@@ -47,7 +47,7 @@ git diff --stat 10fce9a..HEAD
 | 第九轮 | 结构化输出、对话与偏好评测、网站媒体授权撤销和换版复验 | [第九轮](docs/ROUND9.md) · `a385bf5` |
 | 第九轮后第一阶段 | 视频换片与冲突、否定日期、历史报告与分页、工具响应结束标记、播放点越界、冻结及续权竞态 | [已知问题修复](docs/PHASE1.md) · `0bdaf3f` |
 | 第九轮后第二阶段 | 统一目标、时间与授权要求，整批工具预检，核对请求与证据、暂存报告和已确认结果，拆分前台执行与后台恢复 | [架构及验收](docs/PHASE2.md) · `10fce9a` |
-| 第三阶段 | **待执行**。完整站点、真实推理、同口径双端评测、故障和成本验证 | [计划与验收标准](#第三阶段计划) |
+| 第三阶段 | **首批已完成**。连续追问、换片、页面冲突与补答。仍需报告、媒体、写入故障和真实模型对照 | [分支与验收结果](docs/PHASE3.md) · [后续计划](#第三阶段计划) |
 
 **对照版本**　[来源记录](NOTICE)标明导入时的上游修订为 `a9fefd49560f81ecfe11364281d4678161daa8b5`，网站树此后有本地适配。复测优先固定本仓库同一提交中的两种实现。若另取外部仓库的新版本，单列仓库地址、提交号与用例差异。迁移成果只计算 Python 承接的行为，网站原有的高并发后端能力另列。[旧交接](docs/history/HANDOFF-10fce9a.md)保留各轮原始上下文，旧分支启动指令仅用于复现历史。
 
@@ -58,14 +58,15 @@ git diff --stat 10fce9a..HEAD
 | 证据 | 实际结果 | 可以得出的结论 |
 | --- | --- | --- |
 | [第二阶段全量记录](docs/PHASE2.md#验证记录) | 80 个测试文件，互斥三组 510、583、330 项，合计 **1,423 项通过**。其中新增 78 项。Ruff、格式和依赖检查通过 | 覆盖已有自动化断言。专项重跑不能再次累加到总数 |
-| 本次交接复核 | 在 `10fce9a` 上用 Python 3.11.3 重跑新增的 **78 项全部通过**，`pip check`、路由、回环 HTTP/SSE 和离线切换演练通过 | 本次只重跑专项与脚本。1,423 项来自同一代码基线的第二阶段全量运行 |
+| 第二阶段交接复核 | 在 `10fce9a` 上用 Python 3.11.3 重跑新增的 **78 项全部通过**，`pip check`、路由、回环 HTTP/SSE 和离线切换演练通过 | 当时只重跑专项与脚本。1,423 项来自同一代码基线的第二阶段全量运行 |
 | [接口对照](echoagent-python/scripts/inspect_routes.py) | 注册路由与固定基准 **49/49** 相符 | 检查 HTTP 方法和规范化路径，字段语义、权限、文字质量仍要分别验证 |
 | [演示冒烟](echoagent-python/scripts/smoke.py#L39) | 昨天和前天、两日比较、缺日期与目标冲突、反馈生成与回读、指定视频片段、评论和弹幕草稿、跨账号隔离通过 | 真实回环网络和 SSE，合成业务数据。未发送发布确认，未进行浏览器点击或整站联调 |
-| [本次多轮重放](docs/phase2-dialog-replay.json) | 16 个会话、25 轮。按每组最后一轮分类，交付 3、允许澄清 10、拒绝 1、仅满足不读取媒体约束 1、未满足 1 | 固定旧题，内存演示，无模型、无发布。观察到的行为可复验，不能用 3/16 代表整体成功率 |
+| [第二阶段重放](docs/phase2-dialog-replay.json) | 16 个会话、25 轮。按每组最后一轮分类，交付 3、允许澄清 10、拒绝 1、仅满足不读取媒体约束 1、未满足 1 | 固定旧题，内存演示，无模型、无发布。观察到的行为可复验，不能用 3/16 代表整体成功率 |
+| [第三阶段首批](docs/PHASE3.md) | 固定题交付 3 → 5 组，网站读桥 5/8 → 8/8，浏览器接网站 6/9 → 9/9 | 9 轮中有 6 次交付、2 次澄清、1 次拒绝。网站用合成账号和隔离数据，浏览器校验与读桥探针有重叠 |
 
-**此次重放的发现**　与[第九轮首测](docs/round9-dialog-first.json)逐题比较，16 组分类一致。第 7、15 组的滚动窗口随受理时刻变化。第 14 组现在明确要求重新指定视频和查询日期。第 1、2、9 组的连续日期和换片追问仍走澄清。第 5 组“今天呢”没有沿用昨天的数值，也没有交付当日统计。第 16 组没有调用媒体工具，故事并未生成。具体评分规则见 [evaluate_dialog_v9.py](echoagent-python/scripts/evaluate_dialog_v9.py#L53)。
+**第二阶段重放的发现**　与[第九轮首测](docs/round9-dialog-first.json)逐题比较，16 组分类一致。第 7、15 组的滚动窗口随受理时刻变化。第 14 组现在明确要求重新指定视频和查询日期。第 1、2、9 组的连续日期和换片追问当时走澄清。第 5 组“今天呢”没有沿用昨天的数值，也没有交付当日统计。第 16 组没有调用媒体工具，故事并未生成。具体评分规则见 [evaluate_dialog_v9.py](echoagent-python/scripts/evaluate_dialog_v9.py#L53)。
 
-**工程判断**　第二阶段的直接收益是约束更一致，出错时更容易定位。固定题没有显示交付数量提升。下一轮要单独研究可以安全完成却转入澄清的任务，同时保留对冲突来源、多个视频和未授权请求的保守处理。当天指标是否支持实时部分数据，需要先定义数据口径。
+**第三阶段复验**　[同一题集](docs/phase3-dialog-after.json)第 1 和第 9 组已经交付。第 2 组没有明确动作，仍要求补充。第 5 组查询今天，维持只查询已结束自然日的口径，保留未满足标记。详见[业务取数记录](docs/PHASE3-BUSINESS.md)和[浏览器记录](docs/PHASE3-BROWSER.md)。
 
 重放所用输入见[固定题集](echoagent-python/scripts/fixtures/dialog_blind_v9.json)。结果中的 `fixture_sha256` 标识题集，`source_sha256` 仅覆盖[脚本列出的五个文件](echoagent-python/scripts/evaluate_dialog_v9.py#L27)，未覆盖新抽出的全部模块。复验时应另存 Git 提交号。
 
@@ -137,7 +138,7 @@ sequenceDiagram
 
 | 遇到的现象 | 先查哪里 | 容易误判的边界 |
 | --- | --- | --- |
-| 查错视频、日期或比较范围 | [targets.resolve](echoagent-python/src/echoagent/targets.py#L52)、[query.metric_scope](echoagent-python/src/echoagent/query.py#L414)、[query.execute](echoagent-python/src/echoagent/query.py#L528) | 明确编号、页面、候选和历史回指的优先级不同。受理时刻决定相对日期，采集窗口按上海时间且不含终点。比较缺日期要澄清，授权失败不能退回旧视频 |
+| 查错视频、日期或比较范围 | [targets.resolve](echoagent-python/src/echoagent/targets.py#L52)、[query.metric_scope](echoagent-python/src/echoagent/query.py#L433)、[query.execute](echoagent-python/src/echoagent/query.py#L562) | 明确编号、页面、候选和历史回指的优先级不同。受理时刻决定相对日期，采集窗口按上海时间且不含终点。比较缺日期要澄清，授权失败不能退回旧视频 |
 | 口语请求被误拒或模型换参数 | [planning._interpret](echoagent-python/src/echoagent/planning.py#L237)、[catalog.granted](echoagent-python/src/echoagent/catalog.py#L68)、[Session.checkpoint](echoagent-python/src/echoagent/native.py#L235)、[constraints.planned](echoagent-python/src/echoagent/constraints.py#L50) | 识别意图、冻结计划、工具可用性、模型实际提案、宿主接纳与交付是独立步骤。模型能看到工具不表示有权调用任意参数 |
 | 当前播放点、转写、读屏或缓存错配 | [Playback](echoagent-python/src/echoagent/video/playback.py#L84)、[current_window](echoagent-python/src/echoagent/video/analysis.py#L301)、[analyze_current](echoagent-python/src/echoagent/video/analysis.py#L386)、[recheck](echoagent-python/src/echoagent/video/chat.py#L233) | 用户显式区间不能截短。当前游标可按已授权片长修正，普通当前片段问答允许复用较长的已观看材料并补尾段。转写身份和媒体来源版本分别核对 |
 | 反馈报告原文对不上、主题缺失 | [采集范围](echoagent-python/src/echoagent/feedback/workflow.py#L109)、[快照导出](echoagent-python/src/echoagent/feedback/snapshot.py#L212)、[视觉取材](echoagent-python/src/echoagent/feedback/workflow.py#L315)、[历史源校验](echoagent-python/src/echoagent/history.py#L294) | 人们何时发评论与评论针对视频的哪一秒是两类约束。无有效反馈时允许只有回执。回读旧报告要复核原运行、原证据和产物，不重新生成或拿新快照替代 |
@@ -168,7 +169,7 @@ sequenceDiagram
 | 验证网站真实业务桥 | `python3 scripts/run_site.py dev --check` 通过后运行 `python3 scripts/run_site.py dev` | Vue 8080，网站 8101/api，Netty 9101，Python 8201。登录后再进入助手。业务桥嵌在 Java 网站 |
 | 同一网站换 Java Agent 对照 | 停止上一套，另备独立 Agent 库、凭证和模型配置，先 `python3 scripts/run_site.py dev --agent java --check`，再去掉 `--check` | 复用同一组端口，切换后核对当前后端。Java 对照可能实际调用模型和写入，限隔离环境 |
 
-**本次交接环境观察**　`assistant --check` 通过。`dev --check` 在当前终端报告缺少下列五项变量，且 JDK 17 检查未通过。换机器后重新执行，不假定工具缺失或数据已就绪。`--check` 仅检查本地条件，未连接中间件、验证凭证或启动业务服务。
+**第二阶段交接时的环境观察**　`assistant --check` 通过。`dev --check` 在当时的终端报告缺少下列五项变量，且 JDK 17 检查未通过。换机器后重新执行，不假定工具缺失或数据已就绪。`--check` 仅检查本地条件，未连接中间件、验证凭证或启动业务服务。
 
 ### 恢复 Python 验收环境
 
@@ -236,9 +237,9 @@ MODEL=Qwen2.5-1.5B-Instruct
 
 ## 第三阶段计划
 
-**建议第一批任务围绕两个可复现的问题展开。** 先查清“再往前一天”在已知目标和已结束自然日下，是否可以唯一确定新的日期。再测“对比昨天和前天 → 换成视频 1002”能否在授权通过后保留两天条件、重新取数。将换片、换账号、页面变化和无历史的用例分开。若用户含义不能唯一确定，仍应澄清。
+**首批已完成。** “再往前一天”从已核验的单日回执递推，双日比较换片后重新鉴权并取数。页面冲突和缺失比较日期仍要求澄清。首次失败、原版本复验、修复后证据与脚本见[第三阶段记录](docs/PHASE3.md)。
 
-下表为后续建议，尚未完成。前两项可在各自依赖就绪后并行推进。
+下表列出完整验收范围。日指标已在隔离业务环境完成首批验证，其他链路仍需分项实测。
 
 | 优先级 | 任务 | 执行及产物 | 建议验收标准 |
 | --- | --- | --- | --- |
@@ -254,7 +255,7 @@ MODEL=Qwen2.5-1.5B-Instruct
 
 ### 最小验收场景
 
-编号 1001、1002、2001 是演示样例。真实站点需替换成已登记测试资源。以下为后续验收建议，不能视为当前已全部通过。
+编号 1001、1002、2001 是演示和临时数据库样例。其他环境需替换成已登记测试资源。A1 至 A3 已通过下述范围内的隔离验证，A4 至 A8 仍待本阶段验收。
 
 | 编号 | 输入或故障 | 核对项 |
 | --- | --- | --- |
@@ -312,4 +313,4 @@ case_id | git_sha | 环境与数据快照 | 模型及配置 | 模式 | 期望行
 - [ ] 检查差异与工作树，排除密钥、虚拟环境、模型权重、数据库、浏览器会话和本机私有路径。提交后核对远程分支提交号。
 - [ ] 在本文顶部更新代码基线与下一项具体工作，保留本轮的证据链接。不要仅凭时间推进或成功启动修改验收结论。
 
-**当前接续点**　从 A1、A2 的同数据验证开始。有模型环境时并行复跑工具正例并记录超时点。只有演示环境时，先把日期与换片行为做成可重复的回归样本，保留完整站点验收的待办标记。
+**当前接续点**　下一批从 A4 开始。在同一会话先生成仅评论反馈报告，再生成视频内容报告。回读时逐项对照来源运行、证据、视频版本和产物，验证未重复创建报告。A5 至 A8、真实模型工具复测与完整中间件联调继续单列，保留 A1 至 A3 回归。
