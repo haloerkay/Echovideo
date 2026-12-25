@@ -31,8 +31,12 @@ class Settings:
     workers: int = 4
     timeout: int = 120
     max_pending: int = 200
+    memory_embedding_verify_topic: bool = False
+    model_guided: bool = False
 
     def __post_init__(self):
+        if self.model_guided and not self.model_first:
+            raise ValueError("ECHO_MODEL_GUIDED requires ECHO_MODEL_FIRST=1")
         if not self.database.startswith(("mysql+asyncmy://", "sqlite+aiosqlite://")):
             raise ValueError("Expected mysql+asyncmy or sqlite+aiosqlite")
         for url in (self.bridge_url, self.model_url, self.otlp_url):
@@ -62,6 +66,10 @@ class Settings:
             from .memory_semantic import validate_config
 
             validate_config(self.memory_embedding_port, self.memory_embedding_model)
+        if not isinstance(self.memory_embedding_verify_topic, bool):
+            raise ValueError("Invalid topic verification flag")
+        if self.memory_embedding_verify_topic and not self.memory_embedding_port:
+            raise ValueError("Topic verification requires a local memory embedding service")
         if self.artifact_dir and self.s3_bucket:
             raise ValueError("Specify a private file directory or a bucket")
         if self.workers < 1 or self.max_pending < self.workers or self.timeout <= 0:
@@ -82,6 +90,7 @@ class Settings:
             model_token=get("ECHO_MODEL_TOKEN"),
             model_discovery=get("ECHO_MODEL_DISCOVERY") == "1",
             model_first=get("ECHO_MODEL_FIRST") == "1",
+            model_guided=get("ECHO_MODEL_GUIDED") == "1",
             model_stream=get("ECHO_MODEL_STREAM") == "1",
             live_chat=get("ECHO_LIVE_CHAT") == "1",
             feedback_require_visual=get("ECHO_FEEDBACK_REQUIRE_VISUAL") == "1",
@@ -96,6 +105,7 @@ class Settings:
             memory_embedding_port=int(port) if (port := get("ECHO_MEMORY_EMBEDDING_PORT")) else None,
             memory_embedding_model=get("ECHO_MEMORY_EMBEDDING_MODEL") or None,
             memory_embedding_min_cosine=float(get("ECHO_MEMORY_EMBEDDING_MIN_COSINE", "0.90")),
+            memory_embedding_verify_topic=get("ECHO_MEMORY_EMBEDDING_VERIFY_TOPIC") == "1",
             chat_summaries=get("ECHO_CHAT_SUMMARIES") == "1",
             background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )

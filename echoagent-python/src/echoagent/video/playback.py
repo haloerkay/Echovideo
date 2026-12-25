@@ -33,8 +33,8 @@ class InvalidRange(ValueError):
 
 
 def without_ranges(text):
-    """Exclude one explicitly labelled playback clock from residual wall-clock checks."""
-    pairs = list(_CLOCK_PAIR.finditer(text))
+    """Exclude one explicitly labelled playback interval from residual wall-clock checks."""
+    pairs = [pair for pattern in _PAIRS for pair in pattern.finditer(text)]
     if len(pairs) != 1:
         return text
     before, after = text[: pairs[0].start()], text[pairs[0].end() :]
@@ -72,6 +72,6 @@ def bounds(message, *, transcript=False, feedback=False):
     ):
         raise InvalidRange
     start, end = map(_ms, match.groups())
-    if not 0 <= start < end <= start + (300_000 if transcript else 120_000):
+    if not 0 <= start < end <= min(3_600_000, start + (300_000 if transcript else 120_000)):
         raise InvalidRange
     return start, end

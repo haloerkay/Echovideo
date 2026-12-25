@@ -1,4 +1,4 @@
-"""Run the real website login and read-side controllers against a fresh local MySQL instance."""
+"""Run the real website login and read-side controllers against a fresh MySQL instance with optional isolated Redis."""
 
 import argparse
 import base64
@@ -10,7 +10,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -19,6 +19,11 @@ from fastapi.testclient import TestClient
 
 from echoagent.app import build_app
 from echoagent.config import Settings
+
+if __package__:
+    from .redis_probe import SessionRedis
+else:
+    from redis_probe import SessionRedis
 
 HERE = Path(__file__).resolve().parent
 SITE = HERE.parents[2] / "EchoVideo"
@@ -185,7 +190,7 @@ def compile_site(jdk, work, classpath_file=None):
 
 
 @contextmanager
-def website(java, work, port, reader, sql):
+def website(java, work, port, reader, sql, redis):
     password = secrets.token_hex(16)
     subprocess.run(
         [*java, "seed"],
@@ -212,6 +217,7 @@ def website(java, work, port, reader, sql):
     )
     env = {
         **os.environ,
+        **(redis.site_env() if redis else {}),
         "SITE_PORT": str(port),
         "SITE_READER_PASSWORD": reader,
         "JWT_SECRET_BASE64": base64.b64encode(secrets.token_bytes(48)).decode(),
@@ -313,14 +319,79 @@ def interrupt(settings, headers, prompt):
         child.close()
 
 
-def verify(work, url, password, sql):
+def verify_redis(client, redis, url, password, other, saved, report):
+    """Exercise only the two synthetic authors whose keys the Java login wrote."""
+
+    def rejected(headers, endpoints, status, code):
+        for endpoint in endpoints:
+            response = client.get(endpoint, headers=headers)
+            assert response.status_code == status, (endpoint, response.status_code)
+            assert response.json() == {"code": code, "message": code}
+
+    # A second login must supersede an active key, independently of logout.
+    prior = {"Authorization": client.headers["Authorization"]}
+    time.sleep(1.1)
+    rotated = login(url, 43, password)
+    redis.verify_session(43, rotated)
+    rejected(prior, saved, 401, "UNAUTHORIZED")
+    assert client.get(report, headers=rotated).raise_for_status().content == saved[report]
+    redis.expire_session(43)
+    rejected(rotated, saved, 401, "UNAUTHORIZED")
+    redis.verify_session(88, other)
+    assert client.get(report, headers=other).status_code == 404
+    print(
+        f"PASS Redis replaced active JWT and expired the new session, all {len(saved)} reads denied, peer intact"
+    )
+
+    # Check that Redis outage is distinct from revocation. No cached identity
+    # or previously delivered report may substitute for live authorization.
+    time.sleep(1.1)
+    fresh = login(url, 43, password)
+    redis.verify_session(43, fresh)
+    assert client.get(report, headers=fresh).raise_for_status().content == saved[report]
+    redis.stop()
+    rejected(fresh, [report], 503, "BUSINESS_UNAVAILABLE")
+    redis.start()
+    # Lettuce may take a moment to reconnect. Only an unavailable response
+    # or an unauthenticated response is safe while the store is empty.
+    deadline = time.monotonic() + 20
+    while True:
+        probe = client.get(report, headers=fresh)
+        if probe.status_code == 401:
+            break
+        assert probe.status_code == 503 and probe.json()["code"] == "BUSINESS_UNAVAILABLE"
+        if time.monotonic() >= deadline:
+            raise AssertionError("Java did not reconnect to the new empty Redis instance")
+        time.sleep(0.2)
+    rejected(fresh, saved, 401, "UNAUTHORIZED")
+    time.sleep(1.1)
+    restored = login(url, 43, password)
+    redis.verify_session(43, restored)
+    rejected(fresh, [report], 401, "UNAUTHORIZED")
+    assert client.get(report, headers=restored).raise_for_status().content == saved[report]
+    print("PASS Redis outage 503, empty restart 401, website re-login restored identical report JSON")
+
+
+def verify(work, url, password, sql, redis):
     owner = login(url, 43, password)
     other = login(url, 88, password)
+    if redis:
+        ttl = redis.verify_session(43, owner)
+        redis.verify_session(88, other)
+        print(f"PASS Redis contains both website-issued JWTs, owner PTTL {ttl} ms")
     cfg = Settings(bridge_url=url, database="sqlite+aiosqlite:///" + (work / "agent.db").as_posix())
     day = sql("SELECT DATE(create_time+INTERVAL 8 HOUR) FROM bullet WHERE bullet_id=1;")
     metric = f"查询视频1001在{day}的弹幕数"
+
+    def submit_report(client):
+        return client.post(
+            "/api/agent/runs",
+            headers={"Idempotency-Key": "session-report-v8"},
+            json={"message": f"给视频1001生成{day}的观众反馈报告"},
+        )
+
     with TestClient(build_app(cfg), headers=owner) as client:
-        report = client.post("/api/agent/runs", json={"message": f"给视频1001生成{day}的观众反馈报告"})
+        report = submit_report(client)
         path = report.raise_for_status().headers["location"]
         snap, events = finish(client, path)
         assert snap["status"] == "SUCCEEDED", snap["errorCode"]
@@ -330,7 +401,8 @@ def verify(work, url, password, sql):
         assert not feedback["demo"]
         assert (feedback["counts"]["comments"], feedback["counts"]["danmaku"]) == (5, 4)
         [html] = [e["data"]["url"] for e in events if e["type"] == "ARTIFACT_READY"]
-        resources = [path, path + "/events", path + "/artifacts", evidence, html, html + "/json"]
+        messages = f"/api/agent/sessions/{snap['sessionId']}/messages"
+        resources = [path, path + "/events", path + "/artifacts", evidence, html, html + "/json", messages]
         saved = {p: client.get(p).raise_for_status().content for p in resources}
         token = owner["Authorization"].split()[1].encode()
         assert all(token not in body for body in saved.values())
@@ -338,7 +410,11 @@ def verify(work, url, password, sql):
     print("PASS website login, JWT, MySQL snapshot, 5 comments + 4 danmaku, SSE and report")
     pending = interrupt(cfg, owner, metric)
     httpx.get(url + "/user/logout", params={"userId": 43}, headers=owner, trust_env=False).raise_for_status()
+    if redis:
+        assert redis.command("PTTL", "43") == "-2"
+        redis.verify_session(88, other)
     with TestClient(build_app(cfg), headers=owner) as client:
+        assert submit_report(client).status_code == 401
         assert client.get(pending + "/events").status_code == 401
         assert client.get(pending + "/events", headers=other).status_code == 404
         assert client.get(path).status_code == 401
@@ -346,8 +422,12 @@ def verify(work, url, password, sql):
         time.sleep(1.1)
         renewed = login(url, 43, password)
         assert renewed != owner
+        if redis:
+            redis.verify_session(43, renewed)
         assert client.get(path).status_code == 401
         client.headers.update(renewed)
+        replay = submit_report(client).raise_for_status()
+        assert replay.headers["location"] == path and replay.json() == snap
         assert client.get(pending).json()["status"] == "RUNNING"
         calls = []
 
@@ -371,15 +451,19 @@ def verify(work, url, password, sql):
     revoked = interrupt(cfg, renewed, metric)
     sql("UPDATE video SET is_delete=1 WHERE video_id=1001;")
     with TestClient(build_app(cfg), headers=renewed) as client:
+        assert submit_report(client).status_code == 403
         for p in resources:
             assert client.get(p).status_code == 403, p
         blocked, events = finish(client, revoked)
         assert blocked["status"] == "FAILED" and blocked["errorCode"] == "FORBIDDEN"
         assert blocked["answer"] is None and not any(e["type"] in {"TEXT_DELTA", "ANSWER"} for e in events)
         sql("UPDATE video SET is_delete=0 WHERE video_id=1001;")
+        assert submit_report(client).raise_for_status().json() == snap
         assert client.get(html + "/json").raise_for_status().content == saved[html + "/json"]
+        if redis:
+            verify_redis(client, redis, url, password, other, saved, html + "/json")
     print(
-        "PASS revocation blocked all 6 reads and staged delivery; restored permission returned the same JSON"
+        f"PASS revocation blocked {len(resources)} reads, idempotent replay and staged delivery; restored JSON matched"
     )
 
 
@@ -394,9 +478,16 @@ def main():
         type=Path,
         help="Optional website test classpath, with compiled website classes and dependencies",
     )
+    parser.add_argument(
+        "--redis-server",
+        type=Path,
+        help="Start a disposable redis-server with its adjacent redis-cli. Omit for mock sessions.",
+    )
     args = parser.parse_args()
     for key in list(os.environ):
-        if key.startswith(("ECHO_", "MYSQL", "SPRING_", "AGENT_")) or key.lower().endswith("_proxy"):
+        if key.startswith(("ECHO_", "MYSQL", "SPRING_", "AGENT_", "SITE_", "REDIS")) or key.lower().endswith(
+            "_proxy"
+        ):
             del os.environ[key]
     os.environ["NO_PROXY"] = "127.0.0.1"
     # A deep checkout may exceed the Unix-domain socket path limit. Always
@@ -412,10 +503,18 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sessions-", dir=parent) as temp:
         work = Path(temp).resolve(strict=True)
         assert work.parent == parent
+        if not args.redis_server:
+            print("Online sessions use the in-memory test double")
+        sessions = (
+            SessionRedis(args.redis_server, work, unused_port()) if args.redis_server else nullcontext()
+        )
         java = compile_site(args.jdk_home.resolve(), work, args.site_classpath_file)
-        with mysql(args.mysql_home.resolve(), work) as (port, reader, sql):
-            with website(java, work, port, reader, sql) as (url, password):
-                verify(work, url, password, sql)
+        with (
+            sessions as redis,
+            mysql(args.mysql_home.resolve(), work) as (port, reader, sql),
+            website(java, work, port, reader, sql, redis) as (url, password),
+        ):
+            verify(work, url, password, sql, redis)
 
 
 if __name__ == "__main__":

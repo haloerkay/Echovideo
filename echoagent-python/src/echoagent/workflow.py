@@ -10,6 +10,7 @@ from . import (
     catalog,
     chat_digest,
     dialogue,
+    guided,
     history,
     interaction,
     memory,
@@ -116,29 +117,58 @@ async def model(state: State, runtime: Runtime[Context]):
     meter = usage.get()
     before = (meter.calls, meter.tokens) if meter else (0, 0)
     adapter = runtime.context.svc.model
-    if native.live:
-        msg = await adapter.invoke(state["messages"], None, live=True)
-        if msg.get("tool_calls"):
-            raise AgentError("TOOL_NOT_AVAILABLE")
-    elif native.feedback:
-        msg = await native.feedback.plan(
-            adapter, state["messages"], native.available(), native.planning_usage
-        )
+    tools = state["tools"]
+    messages = state["messages"]
+    if native.guided and not state["steps"]:
+        await native.bootstrap()
+        if native.host_skill:
+            tools = [*tools, "read_skill"]
+    step = guided.next_step(native) if native.guided else None
+    if native.guided and not step:
+        raise AgentError("INVALID_OPERATION_STATE")
+    if step:
+        messages = step.prompt(native, messages)
+        available = step.schemas(native)
     else:
-        msg = await adapter.invoke(state["messages"], native.available())
-    if meter:
-        native.planning_usage[0] += meter.calls - before[0]
-        native.planning_usage[1] += meter.tokens - before[1]
-        if native.plan.kind != "chat" or native.listings:
-            meter.final_stream = None
+        available = native.available()
+    try:
+        if native.live:
+            msg = await adapter.invoke(state["messages"], None, live=True)
+            if msg.get("tool_calls"):
+                raise AgentError("TOOL_NOT_AVAILABLE")
+        elif native.feedback:
+            msg = await native.feedback.plan(adapter, messages, available, native.planning_usage)
+        elif step:
+            msg = await adapter.invoke(messages, available, required=True)
+        else:
+            msg = await adapter.invoke(messages, available)
+    finally:
+        # A transport timeout still consumes the reserved call and its budget.
+        if meter:
+            if step and meter.calls > before[0] and meter.observations:
+                meter.observations[-1]["expected_tool"] = step.name
+            native.planning_usage[0] += meter.calls - before[0]
+            native.planning_usage[1] += meter.tokens - before[1]
+            if native.plan.kind != "chat" or native.listings:
+                meter.final_stream = None
     await native.checkpoint()
     proposals = msg.get("tool_calls")
     if proposals is None or proposals == []:
         text = msg.get("content")
         if not isinstance(text, str) or not text.strip():
             raise AgentError("INVALID_ANSWER")
-        return proposal(native, native.finish(text.strip()), state["tools"])
-    return {"proposals": proposals, "steps": state["steps"] + 1}
+        if step:
+            # Do not feed unverified prose back to the provider. Retry only
+            # before dispatch, on the same frozen stage and within all budgets.
+            if meter and meter.observations:
+                meter.observations[-1]["validation"] = "MISSING_TOOL_CALL"
+            if native.missing_retries or native.corrections >= 2:
+                raise AgentError("EVIDENCE_REQUIRED")
+            native.missing_retries += 1
+            native.corrections += 1
+            return {"action": "model", "steps": state["steps"] + 1, "tools": tools}
+        return proposal(native, native.finish(text.strip()), tools)
+    return {"action": "tool", "proposals": proposals, "steps": state["steps"] + 1, "tools": tools}
 
 
 async def tool(state: State, runtime: Runtime[Context]):
@@ -154,6 +184,10 @@ async def tool(state: State, runtime: Runtime[Context]):
         output = await native.execute(batch)
     if isinstance(output, Outcome):
         return proposal(native, output, tools)
+    if native.guided and guided.next_step(native) is None:
+        # Metric and video conclusions already render strictly from receipts.
+        # Never ask for a second, ungrounded answer once evidence is complete.
+        return proposal(native, native.finish(""), tools)
     # Only the admitted call envelope is replayed. Never forward provider-specific fields.
     calls = [
         {"id": cid, "type": "function", "function": {"name": name, "arguments": native_json(args)}}
@@ -192,7 +226,7 @@ def build(checkpointer=None):
         "prepare", lambda s: {"model": "model", "direct": "decide"}.get(s["branch"], "domain")
     )
     graph.add_edge("domain", "decide")
-    graph.add_conditional_edges("model", lambda s: "decide" if s.get("outcome") else "tool")
+    graph.add_conditional_edges("model", lambda s: "decide" if s.get("outcome") else s["action"])
     graph.add_conditional_edges("tool", lambda s: "decide" if s.get("outcome") else "model")
     graph.add_edge("decide", END)
     return graph.compile(checkpointer=checkpointer)

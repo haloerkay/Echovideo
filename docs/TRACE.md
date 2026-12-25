@@ -1,5 +1,7 @@
 # Python 运行追踪与 Trace Studio
 
+[第八轮](ROUND8.md)可用 `model.expected_tool`、`model.selected_tools`、`model.validation`、`model.issues` 区分当前允许的步骤、模型提案、准入和错误类别。实际执行另看工具跨度，交付另看证据和产物。主机预读技能没有模型调用。字段由 [trace_metrics.model_attributes](../echoagent-python/src/echoagent/trace_metrics.py) 导出，不记录提案参数。
+
 [第七轮补强](ROUND7-INTEGRATION.md)在普通问答的元数据中增加 `responsePlan`，以数字、布尔值及状态记录格式约束和可见长度。条目数需要人工确认。模型评测分开统计分类、工具提案、准入和执行，失败交付的 `tools` 可能为空。请结合工具执行记录判断。
 
 从助手回复进入「查看过程」，可以检查该次运行的模型调用、工具执行、技能和用量。演示服务未配置模型时，询问“查询视频1001昨天的弹幕数”会看到规则查询的完成记录。没有发生模型调用时，用量应保持未提供。
@@ -9,7 +11,7 @@
 | 页面关注点 | 源码依据 | Python 处理 |
 | --- | --- | --- |
 | 调用图与用量 | [页面解析](../EchoVideo/front/src/trace/trace-data.mjs#L80-L145)、[统计侧栏](../EchoVideo/front/src/trace/trace-inspector.mjs#L31-L67) | [telemetry.render](../echoagent-python/src/echoagent/telemetry.py#L91) 提供 `node.type`、`span.type`、`node.status`，将运行、模型和工具状态分开。原生工具调用使用持久化的调用编号去重。成功读取的技能显示已校验的名称 |
-| 模型等待时间 | [Java 流式返回](../EchoVideo/agent/src/main/java/com/tianmu/agent/model/deepseek/NativeSseResponse.java#L38)、[Python 模型适配](../echoagent-python/src/echoagent/model.py#L44) | 请求开始到收到首个非空推理片段、文本片段或工具名及参数片段为首段等待时间。该计时不含发送前的数据库写入。非流式请求不估算首段时间 |
+| 模型等待时间 | [Java 流式返回](../EchoVideo/agent/src/main/java/com/tianmu/agent/model/deepseek/NativeSseResponse.java#L38)、[Python 模型适配](../echoagent-python/src/echoagent/model.py#L45) | 请求开始到收到首个非空推理片段、文本片段或工具名及参数片段为首段等待时间。该计时不含发送前的数据库写入。非流式请求不估算首段时间 |
 | 节点详情 | [页面读取](../EchoVideo/front/src/views/trace/TraceWorkspace.vue#L203-L217)、[Java 详情结构](../EchoVideo/agent/src/main/java/com/tianmu/agent/harness/trace/TraceDetails.java#L74-L100) | [详情回执](../echoagent-python/src/echoagent/telemetry.py#L26-L89) 通过 `detail.output_ref` 引用，响应使用 `state`、`value` 封装。校验运行、节点、方向、字节数和内容摘要。兼容上一版根节点的未封装回执 |
 | 历史记录导出 | [Java TraceRecord](../EchoVideo/agent/src/main/java/com/tianmu/agent/harness/trace/TraceRecord.java#L8)、[Python record](../echoagent-python/src/echoagent/telemetry.py#L227) | 保留独立的运行状态和节点结果，工具输出、内容字段提供可查的元数据引用。访问运行记录、分析记录和详情时均重新加载授权范围，跨账号无权读取 |
 

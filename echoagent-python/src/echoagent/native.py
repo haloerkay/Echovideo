@@ -6,7 +6,7 @@ import re
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
-from . import catalog, feedback, history, interaction, native_dialog, query, response_plan, video
+from . import catalog, feedback, guided, history, interaction, native_dialog, query, response_plan, video
 from .contracts import AgentError, Outcome
 from .feedback.reading import search_feedback
 from .model import usage
@@ -56,7 +56,6 @@ class Session:
         self.active = set()
         self.grants = {}
         self.scope = plan.conditions
-        self.feedback = FeedbackRun(svc, task, self.scope) if plan.waiting else None
         self.planning_usage = [0, 0]
         self.metrics = {}
         self.facts = {}
@@ -66,11 +65,28 @@ class Session:
         self.listings = []
         self.pages = []
         self.corrections = 0
+        enabled = getattr(svc.settings, "model_guided", False)
+        self.lookup = guided.exact_lookup(plan, task.message) if enabled else None
+        self.guided = bool(enabled and (plan.kind in guided.GUIDED or self.lookup))
+        self.feedback = FeedbackRun(svc, task, self.scope, guided=self.guided) if plan.waiting else None
+        self.host_skill = None
+        self.missing_retries = 0
         self.completed = []
         self.transient = {}
         self.live = False
         self.chat_meta = {}
         self.response_plan = None
+
+    async def bootstrap(self):
+        """Load policy-selected skill metadata without inventing a model exchange."""
+        name = guided.initial_skill(self)
+        if not name:
+            return
+        ensure(name in self.plan.skills)
+        args = {"name": name}
+        await self.dispatch("read_skill", args)
+        self.completed.append(("read_skill", args))
+        self.host_skill = name
 
     def available(self):
         names = catalog.allowed(*self.active) & (self.plan.tools | catalog.GENERAL)
@@ -204,6 +220,10 @@ class Session:
 
     def meta(self):
         result = self.plan.access
+        if self.host_skill:
+            result["hostSkill"] = self.host_skill
+        if self.missing_retries:
+            result["missingCallRetries"] = self.missing_retries
         if self.vision:
             result["videoEvidence"] = {
                 "videoId": self.vid,
@@ -234,6 +254,11 @@ class Session:
 
     def _validate(self, proposals):
         batch = catalog.validate(proposals, self.active, skills=self.plan.skills, permitted=self.plan.tools)
+        if self.guided:
+            step = guided.next_step(self)
+            if step is None:
+                raise AgentError("NO_PROGRESS")
+            step.check(batch)
         days = set(self.metrics)
         for _, name, args in batch:
             if (name, args) in self.completed:

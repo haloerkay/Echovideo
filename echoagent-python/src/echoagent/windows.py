@@ -13,17 +13,57 @@ _INSTANT = _DATE + r"[ T]\d{2}:\d{2}(?::\d{2})?"
 _TO = r"\s*(?:到|至|~|～|〜|—|--|-)\s*"
 _SPAN = re.compile(rf"({_INSTANT}){_TO}({_INSTANT})(?![:0-9.+-])")
 _DAYS = re.compile(rf"({_DATE}){_TO}({_DATE})")
-_FULL = re.compile(r"全部时间|不限时间|所有时间|全量|历史以来|从头到现在")
+_FULL = re.compile(
+    r"(?:全部|所有)(?:历史|时期|时间|周期|过程|范围)|不限(?:制)?(?:天数|日期|时间|日子)|全量|全周期|历史以来|从头到现在"
+)
+# “评论弹幕全部一起带着” quantifies sources. Only an unqualified “全部”
+# or a direct request for retained history can remove the collection bound.
+_ALL_RETAINED = re.compile(r"在(?:全部|所有)的|(?:全部|所有)(?=\s*(?:留存|[，,。！？!?]|$))")
 _RECENT = re.compile(
     r"(?:最近|近|过去)\s*(?:这\s*)?(\d+|[一二两三四五六七八九十]{1,3}|半)\s*(?:个)?(天|周|月)"
 )
-_WEEK = re.compile(r"(?:这|本)(?:周|礼拜)(?![一二三四五六日天末0-9])")
+_WEEK = re.compile(r"(?:这|本)(?:周|礼拜)(?!\s*(?:一(?!共)|[二三四五六日天末0-9]))")
 _NUMBERS = {k: i for i, k in enumerate("零一二三四五六七八九")}
 _NUMBERS["两"] = 2
 _RELATIVE = r"昨天|前天|今天"
-_UNKNOWN = re.compile(
-    r"明天|后天|本月|上月|下月|下周|上周|这周|本周|近几天|前几天|最近|过去|上个?月|(?:周|星期)[一二三四五六日天末]|[0-9]+[年月日号]|\d{1,4}[/.]\d{1,2}[/.]\d{1,2}"
+# Shared by time binding and source exclusions. A playback timestamp,
+# video id or score must not be reinterpreted as a short business date.
+_NUM = r"(?:[0-9]{1,2}|[零〇一二两三四五六七八九十]{1,3})"
+_MONTH_DAY = rf"{_NUM}\s*月\s*{_NUM}"
+_WEEK_DAY = r"(?:本|这)(?:周|礼拜)\s*(?:(?:周|星期|礼拜)\s*)?([一二三四五六日天])(?!\s*[共一二三四五六日天末个条份篇期支点分秒位名类项种组十])"
+_WEEKDAY = re.compile(_WEEK_DAY)
+# The yearless spellings are admitted only in calendar contexts. ISO dates
+# and numeric version strings must stay intact across repeated normalization.
+_SHORT = r"(?<![0-9a-zA-Z./-])([0-9]{1,2})(?:/([0-9]{1,2})|-([0-9]{2}))(?![0-9a-zA-Z./%元分秒倍万亿-])"
+_DAY = re.compile(
+    rf"(?<![0-9零〇一二两三四五六七八九十年])(?:([0-9]{{4}})\s*年\s*)?({_NUM})\s*月\s*({_NUM})\s*[日号]"
 )
+_SPOKEN_RANGE = re.compile(
+    rf"(?<![0-9零〇一二两三四五六七八九十年])({_NUM})\s*月\s*({_NUM})\s*[号日]?{_TO}"
+    rf"(?:({_NUM})\s*月\s*({_NUM})\s*[号日]?|({_NUM})\s*[号日])(?![0-9零〇一二两三四五六七八九十])"
+)
+_DOT_RANGE = re.compile(
+    rf"(?<![0-9a-zA-Z./-])([0-9]{{1,2}})\.([0-9]{{1,2}}){_TO}"
+    r"([0-9]{1,2})\.([0-9]{1,2})(?![0-9a-zA-Z./%元分秒倍万亿-])"
+)
+SHORT_DAY = rf"(?:{_MONTH_DAY}\s*[日号]|{_WEEK_DAY}|{_SHORT})"
+# Source exclusions operate on whitespace-compacted text. Recognize a whole
+# interval before consuming a single endpoint, including YYYY-MM-DD HH:MM.
+_SOURCE_DAY = (
+    rf"(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}(?:T?[0-9]{{2}}:[0-9]{{2}}(?::[0-9]{{2}})?)?"
+    rf"|{_DAY.pattern}|{_RELATIVE}|{_WEEK_DAY}|{_SHORT})"
+)
+SOURCE_TIME = (
+    rf"(?>{_FULL.pattern}|{_SPOKEN_RANGE.pattern}|{_DOT_RANGE.pattern}|{_SOURCE_DAY}(?:{_TO}{_SOURCE_DAY})?)"
+)
+_UNKNOWN = re.compile(
+    r"明天|后天|本月|这个月|上月|下月|下周|上周|这周|本周|近几天|前几天|最近|过去|上个?月|(?:周|星期|礼拜)[一二三四五六日天末]"
+    r"|[零〇一二两三四五六七八九十0-9]+\s*[年月日号]|\d{1,4}[/.]\d{1,2}[/.]\d{1,2}"
+    r"|昨晚|前晚|昨夜|今早|今晚|昨晨|早晨|凌晨|上午|中午|下午|傍晚|晚上|早上|今年|去年|前年|明年|上礼拜|下礼拜|周末"
+    r"|这几天|这些天|前些天|早些时候|近期|近来|前一?阵子|(?:前|前一|这|近)段时间|月底|月初"
+    r"|(?:前|这|头|首|最初)\s*[0-9一二两三四五六七八九十几]+\s*天|[0-9一二两三四五六七八九十]+\s*天前"
+)
+_PARTIAL_DATE = re.compile(r"(?<![0-9])(?:[0-9]{4}\s*[-/.]\s*[0-9]|[0-9]{1,2}[./-][0-9]{1,2}(?![0-9秒分]))")
 
 
 def anchor(task):
@@ -31,16 +71,46 @@ def anchor(task):
 
 
 def normalize(text, today):
-    """Resolve written Chinese dates, including a year boundary, before dispatch."""
+    """Normalize before admission into both the native and deterministic paths."""
 
-    def replace(m):
-        year, month, day = m.groups()
-        y = int(year or today.year)
-        if not year and (int(month), int(day)) > (today.month, today.day):
-            y -= 1
-        return f"{y:04d}-{int(month):02d}-{int(day):02d}"
+    def day(month, number, year=None):
+        m, d = _number(month), _number(number)
+        y = int(year) if year else today.year - int((m, d) > (today.month, today.day))
+        # Keep invalid dates invalid. The range or metric validator rejects
+        # the resulting ISO spelling, including non-leap February 29.
+        return f"{y:04d}-{m:02d}-{d:02d}"
 
-    return re.sub(r"(?<![\d年])(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]", replace, text)
+    def span(m):
+        start_month, start_day, month, number, last_day = m.groups()
+        return day(start_month, start_day) + "到" + day(month or start_month, number or last_day)
+
+    def weekday(m):
+        offset = today.weekday() - min(6, "一二三四五六日天".index(m[1]))
+        return (today - offset * DAY).isoformat() if offset > 0 else m[0]
+
+    text = _SPOKEN_RANGE.sub(span, text)
+    text = _DAY.sub(lambda m: day(m[2], m[3], m[1]), text)
+    text = _DOT_RANGE.sub(lambda m: day(m[1], m[2]) + "到" + day(m[3], m[4]), text)
+    text = re.sub(_SHORT, lambda m: day(m[1], m[2] or m[3]), text)
+    return _WEEKDAY.sub(weekday, text)
+
+
+def freeze_relative(text, selected_at, *, overridden):
+    """Carry a single accepted rolling window across a title clarification."""
+    if not selected_at:
+        return text
+    period = _RECENT.search(text) or _WEEK.search(text)
+    if not period:
+        return text
+    try:
+        span = parse(text, datetime.fromisoformat(selected_at))
+    except AgentError:
+        # Invalid and competing expressions still belong to the route validator.
+        return text
+    if not span:
+        return text
+    value = "" if overridden else "至".join(stamp.isoformat() for stamp in span)
+    return text[: period.start()] + value + text[period.end() :]
 
 
 def _number(raw):
@@ -79,10 +149,15 @@ def _parse(text, now):
     full = _FULL.search(text)
     unparsed = _RECENT.sub("", text)
     unparsed = _WEEK.sub("", unparsed)
-    if _UNKNOWN.search(re.sub(_DATE, "", unparsed)) or re.search(
-        r"(?<![0-9])[0-9]{4}-[0-9]", re.sub(_DATE, "", text)
-    ):
+    residue = re.sub(_DATE, " ", unparsed)
+    if _UNKNOWN.search(residue):
         raise ValueError
+    if _PARTIAL_DATE.search(residue) or re.search(r"[0-9]\s*[:：]\s*[0-9]", text):
+        from .video.playback import without_ranges
+
+        rest = without_ranges(_SPAN.sub(" ", unparsed))
+        if re.search(r"[0-9]\s*[:：]\s*[0-9]", rest) or _PARTIAL_DATE.search(re.sub(_DATE, " ", rest)):
+            raise ValueError
     if len(recent) + bool(week) + bool(full) + bool(dates or relative) > 1:
         raise ValueError
     if len(relative) > 1 or (relative and dates):
@@ -106,9 +181,7 @@ def _parse(text, now):
         return validate(today - today.weekday() * DAY, now, now)
     if dates:
         if m := _SPAN.search(text):
-            from .video.playback import without_ranges
-
-            if len(dates) != 2 or re.search(r"\d+:\d+", without_ranges(_SPAN.sub(" ", text))):
+            if len(dates) != 2:
                 raise ValueError
             start, end = (datetime.fromisoformat(x) for x in m.groups())
             return validate(start, end, now)
@@ -123,6 +196,6 @@ def _parse(text, now):
             return validate(datetime.fromisoformat(dates[0]), now, now)
         if re.search(rf"(?:从|自|截至|截止到?|到|至)\s*{_DATE}|{_DATE}\s*(?:之后|之前|以前|以后|起)", text):
             raise ValueError
-    if not (dates or relative) and re.search("全部|所有", text):
+    if not (dates or relative) and _ALL_RETAINED.search(text):
         return ALL, now
     return None

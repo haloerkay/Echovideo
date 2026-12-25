@@ -1,0 +1,1389 @@
+[
+  {
+    "case": "metric",
+    "turn": 1,
+    "message": "查询视频1001昨天的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "metric",
+    "turn": 2,
+    "message": "那前天呢？",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "metric",
+    "turn": 3,
+    "message": "查询视频1001在2026-12-23的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "metric",
+    "turn": 4,
+    "message": "重复上次的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": []
+    }
+  },
+  {
+    "case": "clarify",
+    "turn": 1,
+    "message": "昨天有多少条弹幕？",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "请明确一个视频及有效日期或完整起止时间，无法识别的时间不能按全量查询。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "请指定一个视频编号，例如“视频1001”。",
+      "tools": []
+    }
+  },
+  {
+    "case": "clarify",
+    "turn": 2,
+    "message": "视频1001",
+    "java": {
+      "reply": true,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": true,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "clarify",
+    "turn": 3,
+    "message": "那2026-12-23呢？",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "correct",
+    "turn": 1,
+    "message": "查询视频1001在2025-02-30的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "请明确一个视频及有效日期或完整起止时间，无法识别的时间不能按全量查询。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "请选择最近 30 天内已经结束的一个自然日，可填写昨天、前天或 YYYY-MM-DD。",
+      "tools": []
+    }
+  },
+  {
+    "case": "correct",
+    "turn": 2,
+    "message": "2026-12-23",
+    "java": {
+      "reply": true,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": true,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "correct",
+    "turn": 3,
+    "message": "那昨天呢？",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-23",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "access",
+    "turn": 1,
+    "message": "查询视频1001昨天的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "access",
+    "turn": 2,
+    "message": "查询视频1002昨天的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "FAILED",
+        "FORBIDDEN",
+        "ERROR"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "",
+      "tools": []
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "FAILED",
+        "FORBIDDEN",
+        "ERROR"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "",
+      "tools": []
+    }
+  },
+  {
+    "case": "access",
+    "turn": 3,
+    "message": "那前天呢？",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "请指定一个视频编号，例如“视频1001”。",
+      "tools": []
+    }
+  },
+  {
+    "case": "access",
+    "turn": 4,
+    "message": "你能做什么？",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "FAQ_ANSWER"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "",
+      "tools": []
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "FAQ_ANSWER"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "",
+      "tools": []
+    }
+  },
+  {
+    "case": "sources",
+    "turn": 1,
+    "message": "分析视频1001昨天的评论",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "comments.analysis",
+      "receipts": [
+        [
+          "feedback",
+          "1001",
+          "2026-12-24T00:00:00",
+          "2026-12-25T00:00:00",
+          [
+            "COMMENT"
+          ]
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "analyze_feedback",
+        "read_result",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "comments.analysis",
+      "receipts": [
+        [
+          "feedback",
+          "1001",
+          "2026-12-24T00:00:00",
+          "2026-12-25T00:00:00",
+          [
+            "COMMENT"
+          ]
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "analyze_feedback",
+        "read_result"
+      ]
+    }
+  },
+  {
+    "case": "sources",
+    "turn": 2,
+    "message": "分析这条视频昨天的弹幕",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "danmaku.overview",
+      "receipts": [
+        [
+          "feedback",
+          "1001",
+          "2026-12-24T00:00:00",
+          "2026-12-25T00:00:00",
+          [
+            "DANMAKU"
+          ]
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "analyze_feedback",
+        "read_result"
+      ]
+    }
+  },
+  {
+    "case": "sources",
+    "turn": 3,
+    "message": "给视频1001出观众反馈报告，只看评论，排除弹幕",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "TOOL_DELIVERY"
+      ],
+      "task": "audience.report",
+      "receipts": [
+        [
+          "feedback",
+          "1001",
+          "1970-01-01T00:00:00",
+          "2026-12-25T10:25:50",
+          [
+            "COMMENT"
+          ]
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "analyze_comments",
+        "create_feedback_report",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "TOOL_DELIVERY"
+      ],
+      "task": "comments.analysis",
+      "receipts": [
+        [
+          "feedback",
+          "1001",
+          "2026-12-18T10:25:55",
+          "2026-12-25T10:25:55",
+          [
+            "COMMENT"
+          ]
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "generate_feedback_report",
+        "prepare_feedback_materials"
+      ]
+    }
+  },
+  {
+    "case": "sources",
+    "turn": 4,
+    "message": "查看上次报告",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "resource.lookup",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": null,
+      "receipts": [
+        null
+      ],
+      "hint": "",
+      "tools": [
+        "read_report"
+      ]
+    }
+  },
+  {
+    "case": "choose",
+    "turn": 1,
+    "message": "查视频1001昨天的弹幕数，然后只根据昨天的评论写一条弹幕草稿",
+    "java": {
+      "reply": false,
+      "result": [
+        "FAILED",
+        "INVALID_EVIDENCE",
+        "ERROR"
+      ],
+      "task": "creator.draft",
+      "receipts": [],
+      "hint": "",
+      "tools": [
+        "analyze_feedback",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "视频 1001有多个任务。1. 查询弹幕数、2. 准备互动草稿。请回复序号或任务名。",
+      "tools": []
+    }
+  },
+  {
+    "case": "choose",
+    "turn": 2,
+    "message": "第二项",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": true,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "creator.draft",
+      "receipts": [
+        [
+          "clip",
+          "1001",
+          0,
+          31000
+        ],
+        [
+          "feedback",
+          "1001",
+          "2026-12-24T00:00:00",
+          "2026-12-25T00:00:00",
+          [
+            "COMMENT"
+          ]
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "analyze_feedback",
+        "analyze_video_content",
+        "prepare_danmaku_draft"
+      ]
+    }
+  },
+  {
+    "case": "choose",
+    "turn": 3,
+    "message": "查询视频1001昨天的弹幕数",
+    "java": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics",
+        "read_skill"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "SUCCEEDED",
+        null,
+        "ANSWER"
+      ],
+      "task": "video.metric",
+      "receipts": [
+        [
+          "metric",
+          "1001",
+          "2026-12-24",
+          "bullet_count",
+          "128",
+          "Asia/Shanghai",
+          "True"
+        ]
+      ],
+      "hint": "",
+      "tools": [
+        "query_video_metrics"
+      ]
+    }
+  },
+  {
+    "case": "topic",
+    "turn": 1,
+    "message": "请用一句话解释电影中的长镜头，控制在40字以内。",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "topic",
+    "turn": 2,
+    "message": "再用更通俗的话解释刚才的概念，只写一句。",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "topic",
+    "turn": 3,
+    "message": "换个话题，什么是蒙太奇？",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "topic",
+    "turn": 4,
+    "message": "再举一个这种剪辑手法的例子，只用两句话。",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "topic",
+    "turn": 5,
+    "message": "改写上段。",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 1,
+    "message": "写个以小船为主角的故事",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 2,
+    "message": "继续写",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 3,
+    "message": "再来一段",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 4,
+    "message": "接着说",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 5,
+    "message": "展开说说",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 6,
+    "message": "继续写",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 7,
+    "message": "接着说",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 8,
+    "message": "回顾前面的故事",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+      "tools": []
+    }
+  },
+  {
+    "case": "story",
+    "turn": 9,
+    "message": "请逐字复述上一轮的回答",
+    "java": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": "conversation",
+      "receipts": [],
+      "hint": "请提供单个videoId和日期，例如：查询视频1001昨天的弹幕数；直播间1001也使用相同标识。",
+      "tools": [
+        "ask_clarification"
+      ]
+    },
+    "python": {
+      "reply": false,
+      "result": [
+        "NEEDS_INPUT",
+        null,
+        "CLARIFICATION"
+      ],
+      "task": null,
+      "receipts": [],
+      "hint": "当前没有可用的完整普通对话原文。请贴出要处理的内容或重新说明话题。",
+      "tools": []
+    }
+  }
+]

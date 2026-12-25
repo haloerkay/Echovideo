@@ -1,0 +1,143 @@
+{
+  "model": "Qwen2.5-0.5B-Instruct",
+  "transport": "loopback",
+  "fixture_sha256": "12ac640cc9004a5f324c47efb3dee5d4ad11c219ca40982032456fc0264ed603",
+  "semantic_quality": "NOT_ASSESSED",
+  "selection": "diagnostic replay of timeouts with separate stores, feedback first",
+  "guided": {
+    "turns": [
+      {
+        "id": "feedback",
+        "expected": "feedback",
+        "status": "FAILED",
+        "error": "INCOMPLETE_MODEL_RESPONSE",
+        "classification": null,
+        "calls": 4,
+        "host_skill": null,
+        "proposals": [
+          {
+            "call": 1,
+            "tools": [
+              "read_skill"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          },
+          {
+            "call": 2,
+            "tools": [
+              "prepare_feedback_materials"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          },
+          {
+            "call": 3,
+            "tools": [
+              "generate_feedback_report"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          }
+        ],
+        "executions": [
+          {
+            "tool": "read_skill",
+            "result": "OK"
+          },
+          {
+            "tool": "prepare_feedback_materials",
+            "result": "OK"
+          },
+          {
+            "tool": "generate_feedback_report",
+            "result": "ERROR"
+          }
+        ],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": false,
+          "no_other_writes": true,
+          "native": true,
+          "account": false,
+          "evidence": false,
+          "scope": true,
+          "receipt": false,
+          "bound": false
+        },
+        "passed": false
+      },
+      {
+        "id": "preview",
+        "expected": "draft",
+        "status": "FAILED",
+        "error": "ADAPTER_TIMEOUT",
+        "classification": null,
+        "calls": 3,
+        "host_skill": null,
+        "proposals": [
+          {
+            "call": 1,
+            "tools": [
+              "read_skill"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          },
+          {
+            "call": 2,
+            "tools": [
+              "analyze_video_content"
+            ],
+            "verdict": "ADMITTED",
+            "issues": []
+          }
+        ],
+        "executions": [
+          {
+            "tool": "read_skill",
+            "result": "OK"
+          },
+          {
+            "tool": "analyze_video_content",
+            "result": "OK"
+          }
+        ],
+        "checks": {
+          "terminal": false,
+          "events": true,
+          "meter": true,
+          "files": true,
+          "no_other_writes": false,
+          "native": true,
+          "account": false,
+          "evidence": false,
+          "video": false,
+          "preview": false
+        },
+        "passed": false
+      }
+    ],
+    "summary": {
+      "all": {
+        "passed": 0,
+        "total": 2
+      },
+      "positive": {
+        "passed": 0,
+        "total": 2
+      },
+      "refusal": {
+        "passed": 0,
+        "total": 0
+      },
+      "calls": 7,
+      "errors": {
+        "INCOMPLETE_MODEL_RESPONSE": 1,
+        "ADAPTER_TIMEOUT": 1
+      }
+    }
+  }
+}

@@ -5,9 +5,10 @@ import unicodedata
 from dataclasses import replace
 from datetime import date, timedelta
 
-from . import history, interaction, query
+from . import history, interaction, query, windows
 from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
+from .feedback.scope import collection_text
 from .feedback.workflow import literal_target
 from .video import chat
 
@@ -90,6 +91,7 @@ def options(rows, more, t):
         "historyAccess": [{"videoId": vid, "readable": False} for vid in ids],
         "selectionPending": True,
         "selectionDay": t.today.isoformat(),
+        "selectionAt": windows.anchor(t).isoformat(),
     }
     return query.clarify(question, **meta)
 
@@ -148,10 +150,15 @@ async def resolve(svc, t):
         await svc.bridge.require(t.principal, chosen)
         if choosing:
             original = strip_scope(p["message"])
-            if query._DATE.search(text):
+            day = date.fromisoformat(p["selectionDay"])
+            changed = bool(query._DATE.search(windows.normalize(collection_text(text), t.today)))
+            if collection_text(original) == original:
+                # Preserve the collection clock without changing the new run's timeout.
+                original = windows.normalize(original, day)
+                original = windows.freeze_relative(original, p.get("selectionAt"), overridden=changed)
+            if changed:
                 original = query._DATE.sub("", original)
             else:
-                day = date.fromisoformat(p["selectionDay"])
                 original = query._DATE.sub(lambda m: str(query._day(m[0], day) or m[0]), original)
             text = original + " " + text
         if not text.strip():

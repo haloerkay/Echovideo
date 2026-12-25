@@ -77,6 +77,9 @@ def model_attributes(item):
         "http_status",
         "decision",
         "selected_tools",
+        "expected_tool",
+        "validation",
+        "issues",
     ):
         if key in item:
             fields["model." + key] = item[key]

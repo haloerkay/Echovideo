@@ -18,12 +18,17 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.boot.web.embedded.tomcat.TomcatServletWebServerFactory;
 import org.springframework.context.annotation.*;
+import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.http.converter.HttpMessageConverter;
@@ -69,22 +74,9 @@ public class BridgeSite implements WebMvcConfigurer {
     @Bean FollowService followService() { return mock(FollowService.class); } // Unused by login/logout.
     @Bean UserController userController() { return new UserController(); }
 
-    // Only the online session key/value store is simulated. Real login and both
-    // authentication paths share it. No token value is supplied by the fixture.
-    @Bean @SuppressWarnings("unchecked")
-    StringRedisTemplate online() {
-        var redis = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> operations = mock(ValueOperations.class);
-        var active = new ConcurrentHashMap<String, String>();
-        when(redis.opsForValue()).thenReturn(operations);
-        doAnswer(call -> active.put(call.getArgument(0), call.getArgument(1)))
-                .when(operations).set(anyString(), anyString(), anyLong(), any());
-        when(operations.get(anyString())).thenAnswer(call -> active.get(call.getArgument(0)));
-        when(redis.delete(anyString())).thenAnswer(call -> active.remove(call.getArgument(0)) != null);
-        return redis;
+    @Bean SessionAuthentication sessionAuthentication(StringRedisTemplate online) {
+        return new SessionAuthentication(online);
     }
-
-    @Bean SessionAuthentication sessionAuthentication() { return new SessionAuthentication(online()); }
     @Bean JWTInterceptor jwt() { return new JWTInterceptor(); }
 
     @Override public void addInterceptors(InterceptorRegistry registry) {
@@ -103,8 +95,8 @@ public class BridgeSite implements WebMvcConfigurer {
     @Bean BridgeProperties policy() {
         return new BridgeProperties("tianmu", Set.of("normal"), "Asia/Shanghai", 10);
     }
-    @Bean BusinessAuthentication auth(JdbcTemplate db) {
-        return new BusinessAuthentication(db, online(), policy());
+    @Bean BusinessAuthentication auth(JdbcTemplate db, StringRedisTemplate online) {
+        return new BusinessAuthentication(db, online, policy());
     }
     @Bean AgentBridgeController bridge(BusinessAuthentication auth, JdbcTemplate db) {
         return new AgentBridgeController(auth, new BusinessMetrics(db, policy()),
@@ -132,7 +124,8 @@ public class BridgeSite implements WebMvcConfigurer {
         factory.setAddress(InetAddress.getByName("127.0.0.1"));
         factory.setContextPath("/api");
         var context = new AnnotationConfigWebApplicationContext();
-        context.register(BridgeSite.class);
+        context.register(BridgeSite.class, System.getenv("SITE_REDIS_PORT") == null
+                ? MemorySessions.class : RedisSessions.class);
         var server = factory.getWebServer(sc -> {
             var servlet = sc.addServlet("site", new DispatcherServlet(context));
             servlet.setAsyncSupported(true);
@@ -142,11 +135,48 @@ public class BridgeSite implements WebMvcConfigurer {
         try {
             server.start();
             if (!context.isActive()) throw new IllegalStateException("Spring MVC failed to start");
-            Files.writeString(Path.of("ready"), Integer.toString(server.getPort()));
+            // The parent must not observe an empty file while the port is still being written.
+            Path marker = Files.writeString(Path.of("ready.tmp"), Integer.toString(server.getPort()));
+            Files.move(marker, Path.of("ready"), StandardCopyOption.ATOMIC_MOVE);
             System.in.read();
         } finally {
             server.stop();
             context.close();
         }
+    }
+}
+
+/** The production login, JWT interceptor and business authentication all share this template. */
+@Configuration(proxyBeanMethods = false)
+class RedisSessions {
+    @Bean LettuceConnectionFactory redisConnectionFactory() {
+        int port = Integer.parseInt(System.getenv("SITE_REDIS_PORT"));
+        var config = new RedisStandaloneConfiguration("127.0.0.1", port);
+        config.setPassword(System.getenv("SITE_REDIS_PASSWORD"));
+        var client = LettuceClientConfiguration.builder()
+                .commandTimeout(Duration.ofSeconds(2))
+                .shutdownTimeout(Duration.ofMillis(200)).build();
+        return new LettuceConnectionFactory(config, client);
+    }
+
+    @Bean StringRedisTemplate online(LettuceConnectionFactory connections) {
+        return new StringRedisTemplate(connections);
+    }
+}
+
+/** Offline fallback for the original smoke test, explicitly separate from real-session checks. */
+@Configuration(proxyBeanMethods = false)
+class MemorySessions {
+    @Bean @SuppressWarnings("unchecked")
+    StringRedisTemplate online() {
+        var redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> operations = mock(ValueOperations.class);
+        var active = new ConcurrentHashMap<String, String>();
+        when(redis.opsForValue()).thenReturn(operations);
+        doAnswer(call -> active.put(call.getArgument(0), call.getArgument(1)))
+                .when(operations).set(anyString(), anyString(), anyLong(), any());
+        when(operations.get(anyString())).thenAnswer(call -> active.get(call.getArgument(0)));
+        when(redis.delete(anyString())).thenAnswer(call -> active.remove(call.getArgument(0)) != null);
+        return redis;
     }
 }

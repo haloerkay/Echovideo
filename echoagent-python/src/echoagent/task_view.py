@@ -6,7 +6,8 @@ The browser uses this for display. Actual draft writes reauthorize separately.
 
 from .contracts import AgentError
 
-SEMANTICS_VERSION = "echovideo-python-v7.1"
+SEMANTICS_VERSION = "echovideo-python-v8"
+PROJECTED = ("echovideo-python-v7.1", SEMANTICS_VERSION)
 _DRAFT_TOOLS = {"prepare_creator_interactions", "prepare_comment_draft", "prepare_danmaku_draft"}
 
 
@@ -15,7 +16,7 @@ async def task_view(store, p, row, *, display=False):
     rid = snap["runId"]
     video = row["meta"].get("videoId")
     evidence = row["evidence"]
-    current = snap.get("executionPolicy", {}).get("semanticsVersion") == SEMANTICS_VERSION
+    current = snap.get("executionPolicy", {}).get("semanticsVersion") in PROJECTED
     if (
         display
         and current

@@ -56,14 +56,17 @@ def policy(settings, choice, now, deadline):
             "feedbackRequireVisual": settings.feedback_require_visual,
         },
     }
+    if settings.model_guided:
+        limits["foreground"]["guidedTools"] = True
     if settings.share_preferences and settings.memory_embedding_port:
-        limits["business"]["preferenceEmbedding"] = fingerprint(
-            [
-                settings.memory_embedding_port,
-                settings.memory_embedding_model,
-                settings.memory_embedding_min_cosine,
-            ]
-        )
+        embedding = [
+            settings.memory_embedding_port,
+            settings.memory_embedding_model,
+            settings.memory_embedding_min_cosine,
+        ]
+        if settings.memory_embedding_verify_topic:
+            embedding.append("verify-topic-v1")
+        limits["business"]["preferenceEmbedding"] = fingerprint(embedding)
     if settings.chat_summaries:
         from .chat_digest import policy as digest_policy
 

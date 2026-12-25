@@ -19,7 +19,8 @@ def ensure(ok):
 
 
 class FeedbackRun:
-    def __init__(self, svc, task, conditions):
+    def __init__(self, svc, task, conditions, *, guided=False):
+        self.guided = guided
         self.svc, self.task, self.scope = svc, task, conditions
         self.job = audience.new_job(svc, task, conditions["request"])
         self.job.update(workflow="native-feedback-v1", instruction=task.message, planning_usage=[0, 0])
@@ -33,7 +34,11 @@ class FeedbackRun:
         before = (meter.calls, meter.tokens) if meter else (0, 0)
         self.job["pending_plan"] = True
         await persist(self.svc.store, self.task.principal.owner, self.job)
-        msg = await adapter.invoke(messages, tools)
+        msg = (
+            await adapter.invoke(messages, tools, required=True)
+            if self.guided
+            else await adapter.invoke(messages, tools)
+        )
         if meter:
             self.job["planning_usage"] = [
                 planning_usage[0] + meter.calls - before[0],
@@ -154,13 +159,13 @@ async def execute(ctx, start):
         await persist(svc.store, owner, job, result=result)
         return result
     except AgentError as exc:
+        job["planning_usage"] = native.planning_usage.copy()
         expired = exc.code in {"UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH"}
         if expired and uncertain(job):
             job.update(phase="FAILED", error_code="OPERATION_RESULT_UNKNOWN")
             await persist(svc.store, owner, job)
             raise AgentError("OPERATION_RESULT_UNKNOWN") from exc
         job.update(phase="WAITING_AUTH" if expired else "FAILED", error_code=exc.code)
-        job["planning_usage"] = native.planning_usage
         await persist(svc.store, owner, job)
         if expired:
             raise AgentError("WAITING_AUTH") from exc

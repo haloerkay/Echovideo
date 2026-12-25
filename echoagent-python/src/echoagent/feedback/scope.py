@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from ..windows import SOURCE_TIME
+
 _TEXT = ("COMMENT", "DANMAKU")
 _QUOTED = re.compile(r"""“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|《[^》]*》|"[^"]*"|'[^'\n]*'""")
 _SOURCE = re.compile(
@@ -23,7 +25,7 @@ _NEGATIVE = (
     r"|不要|不用|无需|排除掉?|去掉|剔除|跳过|略过|忽略|排掉)"
 )
 _TIME = (
-    r"(?:所有|全部|昨天|今天|前天|本周|这周|\d{4}-\d{2}-\d{2}|"
+    rf"(?:{SOURCE_TIME}|所有|全部|本周|这周|"
     r"(?:最近|过去|近)(?:这)?[0-9零一二两三四五六七八九十半]+个?[天周月]|\d{1,2}点)"
 )
 _MODIFIERS = rf"(?:任何|这段|这条|这期|本期|该|当前|视频\d*|的|{_TIME})*"

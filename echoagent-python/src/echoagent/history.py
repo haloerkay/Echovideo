@@ -13,6 +13,7 @@ from .query import clarify, explicit_ids
 
 _WINDOW = 50
 GRANT_VERSION = 2
+MAX_QUERY = 80
 _MESSAGES = re.compile(
     r"(?:查看|回读|读取|回看|查找|搜索|查|看看)(?:本次|本会话|当前会话|我的)?(?:聊天|对话)(?:历史|记录)"
 )
@@ -39,12 +40,21 @@ async def _prior_ids(svc, task: Task) -> list[str]:
 
 async def latest_job(svc, task: Task, report: bool) -> dict | None:
     """Resolve a candidate only. Call authorized_source before exposing any facts."""
+    # Match the explicitly requested video before selecting a previous run.
+    # Do not skip a denied candidate and fall back to an older version.
+    targets = explicit_ids(task.message)
+    if vid := task.context.get("videoId"):
+        targets.add(vid)
+    if len(targets) > 1:
+        raise AgentError("TASK_CONSTRAINT_VIOLATION")
     for rid in reversed((await _prior_ids(svc, task))[-_WINDOW:]):
         job = await svc.store.get(task.principal.owner, JOBS, rid)
         if not job or job["phase"] != "READY" or report and not job.get("artifact_id"):
             continue
         if job["job_id"] != rid:
             raise AgentError("STORAGE_CORRUPT")
+        if targets and str(job["request"]["videoId"]) not in targets:
+            continue
         if (await svc.owned(task.principal, rid))["status"] == "SUCCEEDED":
             return job
     return None
@@ -94,7 +104,7 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
         type(limit) is not int
         or not 1 <= limit <= 10
         or not isinstance(query, str)
-        or java_length(query) > 80
+        or java_length(query) > MAX_QUERY
         or query
         and not query.strip()
     ):
@@ -346,6 +356,8 @@ async def execute(svc, task: Task) -> Outcome:
     message = task.message.strip()
     if match := _MESSAGES.search(message):
         needle = message[match.end() :].strip(' ，。？?：:「」“”"')
+        if java_length(needle) > MAX_QUERY or "\x00" in needle:
+            return clarify("请缩短聊天记录的搜索词，最多 80 个字符，部分符号按两个字符计算。")
         grants = {}
         data = await read_history(svc, task, query=needle, grants=grants)
         if not data["messages"]:

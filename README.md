@@ -6,7 +6,7 @@
 
 从一句「昨天有多少条弹幕？」开始，沿着观众的原话找到值得修改的片段，写好回复，再决定是否发送。
 
-[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[第七轮补强](docs/ROUND7-INTEGRATION.md)　·　[开发指南](docs/START.md)　·　[工程交接](HANDOFF.md)
+[快速启动](#快速启动)　·　[创作者工作台](#创作者工作台)　·　[系统架构](#系统架构)　·　[功能对照](docs/PARITY.md)　·　[第八轮实测](docs/ROUND8.md)　·　[开发指南](docs/START.md)　·　[工程交接](HANDOFF.md)
 
 </div>
 
@@ -17,7 +17,7 @@
 想直接和助手对话，准备 Python 3.11+、Node.js 22.13+ 或 24 LTS 和 npm。首次运行会联网安装依赖并构建页面。
 
 ```sh
-git clone https://github.com/haloerkay/Echovideo.git
+git clone --branch haloerkay/round8 https://github.com/haloerkay/Echovideo.git
 cd Echovideo
 python3 scripts/run_site.py assistant
 ```
@@ -108,6 +108,7 @@ flowchart TB
 | --- | --- |
 | 浏览网站实现 | [Vue 前端](EchoVideo/front/) · [Java 业务后端](EchoVideo/src/) · [部署配置](EchoVideo/deploy/) · [演示素材](EchoVideo/materials/) |
 | 了解助手编排 | [Python 服务与开关](echoagent-python/) · [原生工具](docs/NATIVE.md) · [个人记忆](docs/MEMORY.md) |
+| 复现第八轮 | [分步工具与实际模型](docs/ROUND8.md) · [日期、来源与业务数据](docs/ROUND8-PARITY.md) · [偏好盲测](docs/ROUND8-RECALL.md) · [Redis 会话与撤权](docs/ROUND8-BUSINESS.md) |
 | 复现第七轮补强 | [任务、记忆、历史授权与恢复](docs/ROUND7-INTEGRATION.md) · [双端会话与持久化复验](docs/DIALOGUE_EVAL.md) |
 | 复现第七轮专项验证 | [真实模型的 19 轮对照](docs/ROUND7-MODEL.md) · [偏好召回与误带](docs/ROUND7-RECALL.md) · [网站登录、撤权及进程恢复](docs/ROUND7-BUSINESS.md) |
 | 追踪一份报告 | [视频分析与笔记](echoagent-python/src/echoagent/video/README.md) · [反馈分析与恢复](echoagent-python/src/echoagent/feedback/README.md) |

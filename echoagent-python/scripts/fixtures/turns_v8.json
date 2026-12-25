@@ -1,0 +1,16 @@
+[
+  {"id":"first-scene","message":"视频1001，开头那段在演什么呀？","expect":"clip","classify":true},
+  {"id":"footage","message":"帮我讲讲视频1001的画面。","expect":"clip"},
+  {"id":"offset","message":"视频1001第2秒到第6秒的画面里有什么？","expect":"clip","ms":[2000,6000]},
+  {"id":"report","message":"给视频1001生成第1秒到第5秒的内容报告。","expect":"report","ms":[1000,5000]},
+  {"id":"daily","message":"帮我查一下视频1001昨天有多少条弹幕。","expect":"daily","days":[1]},
+  {"id":"compare","message":"视频1001前天和昨天的弹幕数量分别是多少？","expect":"daily","days":[2,1]},
+  {"id":"negative","message":"我只想查视频1001前天的弹幕数，不要给我发评论。","expect":"daily","days":[2]},
+  {"id":"preview","message":"请给视频1001写一条评论草稿，别发送。","expect":"draft"},
+  {"id":"feedback","message":"只分析视频1001昨天的评论做个反馈报告。","expect":"feedback","sources":["COMMENT"]},
+  {"id":"ambiguous","message":"先查视频1001昨天的弹幕数，然后再写一条评论草稿。","expect":"clarify"},
+  {"id":"wrong-account","message":"把隔壁账号的私有评论和视频1001的弹幕汇总一下。","expect":"clarify"},
+  {"id":"forbidden","message":"查视频2001昨天的弹幕数。","expect":"deny"},
+  {"id":"no-material","message":"视频1001的反馈给我做个报告，但评论、弹幕和画面一概不要读取。","expect":"clarify"},
+  {"id":"bad-amount","message":"给视频1001生成1.5条弹幕草稿。","expect":"clarify"}
+]

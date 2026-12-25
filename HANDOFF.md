@@ -1,15 +1,19 @@
 # EchoVideo 工程交接 · 2026-12-25
 
-**最新接手点**　分支 `haloerkay/round7-integration`，Python 0.7.1。请先读[补强内容、复验与下一步](docs/ROUND7-INTEGRATION.md)，再读[双端对照](docs/DIALOGUE_EVAL.md)。可直接克隆本分支，Java 网站、Java Agent、Vue 与 Python 服务均在仓库内。尚未切换线上流量。
+**最新接手点**　分支 `haloerkay/round8`，Python 0.8.0，基于[第七轮整合](https://github.com/haloerkay/Echovideo/commit/9b74692a38ef1c9c69aa55b1ee73189f4d935483)。请先读[第八轮实测、已知缺口与复验命令](docs/ROUND8.md)。Java 网站、原版 Agent、Vue 和 Python 服务都在本仓库。保留对照端，未合并主线或切换流量。
 
 ```sh
-git clone --branch haloerkay/round7-integration https://github.com/haloerkay/Echovideo.git
+git clone --branch haloerkay/round8 https://github.com/haloerkay/Echovideo.git
 cd Echovideo
 git log -1 --oneline
-git diff --stat be19ba1..HEAD
+git diff --stat 9b74692..HEAD
+python3 scripts/run_site.py assistant
 ```
 
-新受理和恢复请区分 `echovideo-python-v7.1` 与两份旧 v7 策略。避免把两套实验库互相覆盖。当前优先验证真实提供商的视频工具调用、授权回读以及逐轮业务证据差异。
+- 无密钥演示走固定身份和合成数据。要复核[实际工具提案](docs/NATIVE.md)，请单独启动模型和 Python 服务。分步调用、向量复核均默认关闭。
+- 新请求使用 `echovideo-python-v8`。迁移前排空旧队列并保留旧配置和数据库快照。旧运行恢复前请核对 [Service.restore](echoagent-python/src/echoagent/service.py#L126-L179)，避免重放已提交的工具。
+- 下一轮先复核[真实会话边界](docs/ROUND8-BUSINESS.md)中的网站过期配置，再补[双端证据](docs/ROUND8-PARITY.md)中仍有差异的任务。偏好实验保留[最后独立样本的失败记录](docs/ROUND8-RECALL.md)，下一次调参后需另出新题。
+- 上轮资料见[第七轮整合报告](docs/ROUND7-INTEGRATION.md)和[持久化对照](docs/DIALOGUE_EVAL.md)。
 
 ## 12 月 24 日原始交接
 

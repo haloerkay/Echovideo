@@ -150,7 +150,7 @@ async def execute(svc, task: Task):
     except InvalidRange:
         meta["videoRangePending"] = {"screen": screen, "report": report_required, "speech": speech}
         return clarify(
-            "请提供一个完整播放区间，例如第2秒到第6秒或00:02至00:06。视频分析限120秒，转写检索限300秒。"
+            "请提供一个完整播放区间，例如第2秒到第6秒或00:02至00:06。结束位置最多为1小时，视频分析限120秒，转写检索限300秒。"
         )
     start = end = None
     if bounded:

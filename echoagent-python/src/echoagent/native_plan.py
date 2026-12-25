@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from . import history, interaction, query, windows
-from .business import valid_id
+from .business import java_length, valid_id
 from .contracts import AgentError
 from .feedback import workflow as audience
 from .feedback.scope import parse, unquoted
@@ -63,6 +63,8 @@ async def freeze(svc, t, target):
     if target == "history":
         if match := history._MESSAGES.search(message):
             term = message[match.end() :].strip(' ，。？?：:「」“”"')
+            if java_length(term) > history.MAX_QUERY or "\x00" in term:
+                return None
             return Plan("history", "resource-discovery", {"read_history"}, {"query": term})
         return await historical(svc, t, vid)
     if target == "feedback" and audience._SEARCH.search(message):

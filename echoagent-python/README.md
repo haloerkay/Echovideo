@@ -1,6 +1,6 @@
 # EchoAgent Python 服务
 
-**0.7.1** · [第七轮整合结果与回归命令](../docs/ROUND7-INTEGRATION.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v7.1`。旧数据升级前先核对执行策略和历史授权。
+**0.8.0** · [第八轮对照与复验命令](../docs/ROUND8.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v8`。旧数据升级前先核对执行策略和历史授权。
 
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 
@@ -17,6 +17,7 @@
 | ECHO_DATABASE | 默认为内存 SQLite。文件示例 `sqlite+aiosqlite:///./echo.db`。MySQL 示例 `mysql+asyncmy://USER:PASSWORD@HOST:3306/echoagent_python?charset=utf8mb4`。使用独立数据库，不要指向网站或旧助手库 |
 | ECHO_MODEL_URL、ECHO_MODEL_NAME、ECHO_MODEL_TOKEN | 三项同时设置，地址以服务前缀为准，例如 https://provider.example/v1。会向服务商发起 chat/completions 请求。可能产生费用。未配置时使用确定性业务分支 |
 | ECHO_MODEL_CATALOG | 本地 JSON 文件，格式见 [models.example.json](../EchoVideo/agent/models.example.json)。与单模型三项互斥。只在本地受信目录配置。新任务读取最新版本，旧任务按已选版本继续，无法复原时停止 |
+| ECHO_MODEL_GUIDED | 默认 0。设为 1 需要同时启用 ECHO_MODEL_FIRST。对可冻结条件的任务分步提供工具，每步仍要校验模型提案。[范围、失败与回退](../docs/NATIVE.md) |
 | ECHO_MODEL_FIRST、ECHO_MODEL_STREAM | 分别设为 1 后启用[原生工具](../docs/NATIVE.md)与提供商 SSE。模型优先模式下，部分口语请求会多一次计费的意图判断，详见[第七轮](../docs/ROUND7.md)。默认仅在最终文本通过检查后向浏览器提交分段事件 |
 | ECHO_LIVE_CHAT | 默认 0。与 ECHO_MODEL_STREAM 同时打开后，符合条件的简短日常对话实时输出。中途失败时用户可能已看到部分文字，最终结果以 ANSWER 和 DONE 为准 |
 | ECHO_MODEL_DISCOVERY | 设为 1 才查询默认提供商的 /models。成功缓存十分钟，失败返回空列表并缓存三十秒。发现的参数不覆盖预算 |
@@ -24,6 +25,7 @@
 | ECHO_CHAT_SUMMARIES | 默认 0。设为 1 且账号允许保存时，长会话可保存一份带原轮次的节选，最多回看 64 轮。仅用于同一会话。见[持久化摘要](../docs/ROUND7.md#持久化摘要) |
 | ECHO_MEMORY_BACKGROUND | 默认 0。设为 1 时已同意自动提取的账号改为后台处理合格的回答风格偏好，主动保存仍同步提交。[队列和重启行为](../docs/MEMORY.md#后台自动整理) |
 | ECHO_MEMORY_EMBEDDING_PORT、ECHO_MEMORY_EMBEDDING_MODEL | 默认未配置。两项同时提供并启用 ECHO_MODEL_PREFERENCES 后，可向指定的本机回环服务提交合格的普通问题和最多 12 条本人偏好。只连接只供本机使用、不会转发数据的服务。见[语义筛选](../docs/MEMORY.md#可选的本地语义筛选) |
+| ECHO_MEMORY_EMBEDDING_VERIFY_TOPIC | 默认 0。配置本机嵌入模型后，可设为 1 要求完整问题与提取出的主题指向同一个候选。保留默认阈值，先看[独立验证结果](../docs/ROUND8-RECALL.md)。 |
 | ECHO_MEMORY_EMBEDDING_MIN_COSINE | 默认 0.90，允许 0.5 至 1，须按嵌入模型独立验证。第一名与第二名仍需相差至少 0.05。[本机样本](../docs/ROUND7-RECALL.md)显示过低时会带入无关个人偏好 |
 | ECHO_TRACE_DIR、ECHO_OTLP_URL | 私有 JSONL 目录或受信 OTLP HTTP JSON 完整端点，可同时配置。默认不导出。任务与模型跨度仅保留运行标识、结果和用量等元数据。发送端会重试，接收端要去重 |
 | ECHO_ARTIFACT_DIR | 私有目录，保存报告正文。默认存 SQL。已有外部对象的库须保持原存储绑定 |

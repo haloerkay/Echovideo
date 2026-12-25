@@ -42,11 +42,15 @@ class Model:
         self.name = settings.model_name
         self.key = settings.model_token
 
-    async def invoke(self, messages, tools=None, *, live=False):
+    async def invoke(self, messages, tools=None, *, live=False, required=False):
         if live and (tools is not None or not self.stream or not self.live_chat):
             raise AgentError("INVALID_LIVE_REQUEST")
         count = usage.get() or Usage()
         payload = {"model": self.name, "messages": messages, "max_tokens": self.limit, "stream": self.stream}
+        if required:
+            if not tools or live:
+                raise AgentError("INVALID_TOOL_CALL")
+            payload["tool_choice"] = "required"
         if tools:
             payload["tools"] = tools
         cost = len(json.dumps(payload, ensure_ascii=False).encode()) + self.limit

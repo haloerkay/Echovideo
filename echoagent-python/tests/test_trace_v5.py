@@ -137,6 +137,7 @@ def native():
 def test_native_receipts_do_not_double_count_completed_events(native):
     root, *children = [s["attributes"] for s in native]
     assert [a["node.type"] for a in children] == ["MODEL"] * 3 + ["TOOL"] * 2
+    assert [a.get("model.validation") for a in children[:3]] == ["ADMITTED", "ADMITTED", None]
     assert [a["model.decision"] for a in children[:3]] == ["CALL_TOOL", "CALL_TOOL", "FINAL_ANSWER"]
     assert (
         root["usage.complete"] and root["usage.total_tokens"] == 27 and root["usage.cache_hit_tokens"] == 12

@@ -1,0 +1,624 @@
+{
+  "calendar": {
+    "today": "2026-01-08",
+    "cases": [
+      {
+        "text": "一月五号",
+        "expected": "2026-01-05",
+        "java": "2026-01-05",
+        "python": "2026-01-05"
+      },
+      {
+        "text": "十二月三十一日",
+        "expected": "2025-12-31",
+        "java": "2025-12-31",
+        "python": "2025-12-31"
+      },
+      {
+        "text": "1/3",
+        "expected": "2026-01-03",
+        "java": "2026-01-03",
+        "python": "2026-01-03"
+      },
+      {
+        "text": "12-30",
+        "expected": "2025-12-30",
+        "java": "2025-12-30",
+        "python": "2025-12-30"
+      },
+      {
+        "text": "这周二",
+        "expected": "2026-01-06",
+        "java": "2026-01-06",
+        "python": "2026-01-06"
+      },
+      {
+        "text": "本周一",
+        "expected": "2026-01-05",
+        "java": "2026-01-05",
+        "python": "2026-01-05"
+      },
+      {
+        "text": "本礼拜星期三",
+        "expected": "2026-01-07",
+        "java": "2026-01-07",
+        "python": "2026-01-07"
+      },
+      {
+        "text": "1月3到6号",
+        "expected": "2026-01-03,2026-01-06",
+        "java": "2026-01-03,2026-01-06",
+        "python": "2026-01-03,2026-01-06"
+      },
+      {
+        "text": "一月三日到六日",
+        "expected": "2026-01-03,2026-01-06",
+        "java": "2026-01-03,2026-01-06",
+        "python": "2026-01-03,2026-01-06"
+      },
+      {
+        "text": "12月31到1月1",
+        "expected": "2025-12-31,2026-01-01",
+        "java": "2025-12-31,2026-01-01",
+        "python": "2025-12-31,2026-01-01"
+      },
+      {
+        "text": "十二月三十一日到一月一日",
+        "expected": "2025-12-31,2026-01-01",
+        "java": "2025-12-31,2026-01-01",
+        "python": "2025-12-31,2026-01-01"
+      },
+      {
+        "text": "12.31至1.3",
+        "expected": "2025-12-31,2026-01-03",
+        "java": "2025-12-31,2026-01-03",
+        "python": "2025-12-31,2026-01-03"
+      },
+      {
+        "text": "12/30~1/1",
+        "expected": "2025-12-30,2026-01-01",
+        "java": "2025-12-30,2026-01-01",
+        "python": "2025-12-30,2026-01-01"
+      },
+      {
+        "text": "12-30到01-02",
+        "expected": "2025-12-30,2026-01-02",
+        "java": "2025-12-30,2026-01-02",
+        "python": "2025-12-30,2026-01-02"
+      },
+      {
+        "text": "一月三十二号",
+        "expected": "REJECTED",
+        "java": "REJECTED",
+        "python": "REJECTED"
+      },
+      {
+        "text": "本周末",
+        "expected": "REJECTED",
+        "java": "REJECTED",
+        "python": "REJECTED"
+      },
+      {
+        "text": "上个月底",
+        "expected": "REJECTED",
+        "java": "REJECTED",
+        "python": "REJECTED"
+      },
+      {
+        "text": "前一阵子",
+        "expected": "REJECTED",
+        "java": "REJECTED",
+        "python": "REJECTED"
+      }
+    ],
+    "equal": 18
+  },
+  "daily": {
+    "questions": [
+      {
+        "session": 1,
+        "question": "查询视频1001昨天的弹幕数",
+        "expected": [
+          [
+            "1001",
+            "2026-12-24",
+            "bullet_count",
+            "4",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 1,
+        "question": "那前天呢？",
+        "expected": [
+          [
+            "1001",
+            "2026-12-23",
+            "bullet_count",
+            "2",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "NEEDS_INPUT",
+          "metrics": [],
+          "match": false
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 2,
+        "question": "查询视频1001在2026-12-23的弹幕数",
+        "expected": [
+          [
+            "1001",
+            "2026-12-23",
+            "bullet_count",
+            "2",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 2,
+        "question": "重复上次的弹幕数",
+        "expected": [
+          [
+            "1001",
+            "2026-12-23",
+            "bullet_count",
+            "2",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 3,
+        "question": "昨天有多少条弹幕？",
+        "expected": [],
+        "java": {
+          "status": "NEEDS_INPUT",
+          "metrics": [],
+          "match": true
+        },
+        "python": {
+          "status": "NEEDS_INPUT",
+          "metrics": [],
+          "match": true
+        }
+      },
+      {
+        "session": 3,
+        "question": "视频1001",
+        "expected": [
+          [
+            "1001",
+            "2026-12-24",
+            "bullet_count",
+            "4",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 3,
+        "question": "那2026-12-23呢？",
+        "expected": [
+          [
+            "1001",
+            "2026-12-23",
+            "bullet_count",
+            "2",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": false
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 4,
+        "question": "查询视频1001在2025-02-30的弹幕数",
+        "expected": [],
+        "java": {
+          "status": "NEEDS_INPUT",
+          "metrics": [],
+          "match": true
+        },
+        "python": {
+          "status": "NEEDS_INPUT",
+          "metrics": [],
+          "match": true
+        }
+      },
+      {
+        "session": 4,
+        "question": "2026-12-23",
+        "expected": [
+          [
+            "1001",
+            "2026-12-23",
+            "bullet_count",
+            "2",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 4,
+        "question": "那昨天呢？",
+        "expected": [
+          [
+            "1001",
+            "2026-12-24",
+            "bullet_count",
+            "4",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": false
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 5,
+        "question": "查询视频1001在12/23的弹幕数",
+        "expected": [
+          [
+            "1001",
+            "2026-12-23",
+            "bullet_count",
+            "2",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "NEEDS_INPUT",
+          "metrics": [],
+          "match": false
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-23",
+              "bullet_count",
+              "2",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      },
+      {
+        "session": 6,
+        "question": "查询视频1001在12-24的弹幕数",
+        "expected": [
+          [
+            "1001",
+            "2026-12-24",
+            "bullet_count",
+            "4",
+            "Asia/Shanghai",
+            "True"
+          ]
+        ],
+        "java": {
+          "status": "SUCCEEDED",
+          "metrics": [],
+          "match": false
+        },
+        "python": {
+          "status": "SUCCEEDED",
+          "metrics": [
+            [
+              "1001",
+              "2026-12-24",
+              "bullet_count",
+              "4",
+              "Asia/Shanghai",
+              "True"
+            ]
+          ],
+          "match": true
+        }
+      }
+    ],
+    "java_matches": 7,
+    "python_matches": 12
+  },
+  "website": {
+    "overview": {
+      "query": {
+        "videoId": 1001,
+        "start": "2026-12-24T00:00:00",
+        "end": "2026-12-25T00:00:00"
+      },
+      "total": 4,
+      "senders": 2,
+      "buckets": [
+        2,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    "feedback": [
+      {
+        "sources": [
+          "COMMENT"
+        ],
+        "counts": {
+          "comments": 5,
+          "danmaku": 0,
+          "authorComments": 1,
+          "authorDanmaku": 0,
+          "uniqueAudience": 2
+        },
+        "rows": 5,
+        "row_ids_matched": true,
+        "history_cutoff": "2026-12-24"
+      },
+      {
+        "sources": [
+          "DANMAKU"
+        ],
+        "counts": {
+          "comments": 0,
+          "danmaku": 4,
+          "authorComments": 0,
+          "authorDanmaku": 1,
+          "uniqueAudience": 1
+        },
+        "rows": 4,
+        "row_ids_matched": true,
+        "history_cutoff": "2026-12-24"
+      },
+      {
+        "sources": [
+          "COMMENT",
+          "DANMAKU"
+        ],
+        "counts": {
+          "comments": 5,
+          "danmaku": 4,
+          "authorComments": 1,
+          "authorDanmaku": 1,
+          "uniqueAudience": 2
+        },
+        "rows": 9,
+        "row_ids_matched": true,
+        "history_cutoff": "2026-12-24"
+      }
+    ],
+    "zero": {
+      "videoId": 1004,
+      "date": "2026-12-24",
+      "metric": "bullet_count",
+      "value": 0
+    }
+  }
+}

@@ -15,7 +15,7 @@ from .model import Usage, usage
 from .objects import Vault
 from .registry import Registry
 from .store import Store
-from .task_view import SEMANTICS_VERSION, task_view
+from .task_view import PROJECTED, task_view
 from .video import start_workers, stop_workers
 
 log = logging.getLogger(__name__)
@@ -135,12 +135,17 @@ class Service:
                 "echovideo-python-v3",
                 "echovideo-python-v4",
                 "echovideo-python-v7",
+                "echovideo-python-v7.1",
             )
             if legacy and row["snapshot"]["status"] == "QUEUED":
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
             if legacy and row["snapshot"]["status"] == "WAITING_OPERATION" and not row.get("feedbackHash"):
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
-            if accepted["semanticsVersion"] in ("echovideo-python-v4", "echovideo-python-v7"):
+            if accepted["semanticsVersion"] in (
+                "echovideo-python-v4",
+                "echovideo-python-v7",
+                "echovideo-python-v7.1",
+            ):
                 now["semanticsVersion"] = accepted["semanticsVersion"]
             # A completed projection is not re-executed when a sealed job or
             # checkpoint resumes. Never silently upgrade a queued chat.
@@ -252,7 +257,7 @@ class Service:
             row["snapshot"]["status"] == "SUCCEEDED"
             and not row["snapshot"].get("task")
             and row["snapshot"].get("executionPolicy", {}).get("semanticsVersion")
-            not in ("echovideo-python-v4", "echovideo-python-v7", SEMANTICS_VERSION)
+            not in ("echovideo-python-v4", "echovideo-python-v7", *PROJECTED)
         ):
             row["snapshot"]["task"] = await task_view(self.store, p, row)
         return row

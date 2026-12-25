@@ -17,7 +17,7 @@ _VIDEO = re.compile(
 _DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
 _CHANGE = re.compile(
     r"(?:那|改查|改为|改成|换成|再查(?:一下)?|同一(?:个)?视频|那个视频|刚才的视频|它)?"
-    r"(?:昨天|前天|今天|明天|[0-9]{4}-[0-9]{2}-[0-9]{2})(?:呢|怎么样)?[。？?]?"
+    r"(?:" + _DATE.pattern + "|" + windows.SHORT_DAY + r")(?:呢|怎么样)?[。？?]?"
 )
 _OTHER_TIME = re.compile(
     r"前两天|前几天|早晨|凌晨|昨夜|前晚|去年|今年|这两天|这2天|比较|对比|上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
@@ -412,6 +412,8 @@ async def execute(svc, task: Task) -> Outcome:
             return clarify("当前视频与上轮不一致。" + _TARGET_HINT, metricPending=True)
         vid = vid or str(prior["videoId"])
     if reply:
+        if vid and (bound := task.previous.get("videoId")) and vid != bound:
+            return clarify("当前视频与待补答的视频不一致，请重新指定视频和查询日期。")
         vid = vid or task.previous.get("videoId")
         if not dates and task.previous.get("pendingDates"):
             dates = task.previous["pendingDates"]

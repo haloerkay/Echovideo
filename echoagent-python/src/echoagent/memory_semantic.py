@@ -47,7 +47,7 @@ async def _request(port, body):
     return raw
 
 
-def _best(raw, model, count, minimum):
+def _best(raw, model, count, minimum, *, verify_topic=False):
     from .feedback.index import cosine, validate
     from .feedback.snapshot import _unique
     from .feedback.vectors import _ordered
@@ -59,16 +59,21 @@ def _best(raw, model, count, minimum):
     first = rows[0].get("embedding")
     if not isinstance(first, list) or not 2 <= len(first) <= 4096:
         raise ValueError("Unexpected embedding dimensions")
-    query = validate(first, len(first))
-    scores = [cosine(query, validate(r.get("embedding"), len(first))) for r in rows[1:]]
-    ranked = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
-    winner = ranked[0]
-    if scores[winner] < minimum or (len(scores) > 1 and scores[winner] - scores[ranked[1]] < MIN_GAP):
-        return None
+    vectors = [validate(r.get("embedding"), len(first)) for r in rows]
+    split = 2 if verify_topic else 1
+    winner = None
+    for query in vectors[:split]:
+        scores = [cosine(query, candidate) for candidate in vectors[split:]]
+        ranked = sorted(range(len(scores)), key=scores.__getitem__, reverse=True)
+        if not ranked or (winner is not None and winner != ranked[0]):
+            return None
+        winner = ranked[0]
+        if scores[winner] < minimum or (len(scores) > 1 and scores[winner] - scores[ranked[1]] < MIN_GAP):
+            return None
     return winner
 
 
-async def match(port, model, question, texts, minimum=MIN_COSINE):
+async def match(port, model, question, texts, minimum=MIN_COSINE, *, topic=None):
     """Return only an index into this call's eligible list. Never store vectors."""
     if not texts or len(texts) > MAX_CANDIDATES:
         return None
@@ -76,13 +81,14 @@ async def match(port, model, question, texts, minimum=MIN_COSINE):
         validate_config(port, model)
         if port is None:
             return None
-        payload = {"model": model, "input": [question, *texts], "encoding_format": "float"}
+        queries = [question] if topic is None else [question, topic]
+        payload = {"model": model, "input": [*queries, *texts], "encoding_format": "float"}
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
         if len(body) > MAX_INPUT_BYTES:
             return None
         async with asyncio.timeout(TIMEOUT):
             raw = await _request(port, body)
-        return _best(raw, model, len(texts) + 1, minimum)
+        return _best(raw, model, len(payload["input"]), minimum, verify_topic=topic is not None)
     except (TimeoutError, httpx.HTTPError, OSError, ValueError, OverflowError, RecursionError):
         # Degrade only the optional matching step. Cancellation, access and
         # memory-version errors are handled by the same host as lexical recall.

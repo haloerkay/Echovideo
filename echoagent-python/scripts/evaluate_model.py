@@ -320,13 +320,14 @@ def summarize(records, model):
     }
 
 
-async def evaluate(port=None, model=None):
+async def evaluate(port=None, model=None, *, guided=False):
     base = endpoint(port, model)
     config = Settings(
         model_name=model or "scripted",
         model_url=base,
         model_token="unused",
         model_first=True,
+        model_guided=guided,
         share_preferences=True,
     )
     with isolated():
@@ -359,7 +360,10 @@ async def evaluate(port=None, model=None):
                 records[case.key] = inspect_turn(case, row, probe.calls, records, memory_id)
         finally:
             await svc.close()
-    return summarize(records, model)
+    report = summarize(records, model)
+    if guided:
+        report["guided_tools"] = True
+    return report
 
 
 def main(argv=None):
@@ -369,6 +373,7 @@ def main(argv=None):
     )
     parser.add_argument("--model", help="Name of a model already running on this computer")
     parser.add_argument("--output", type=Path, help="New UTF-8 JSON report path (never overwrites)")
+    parser.add_argument("--guided", action="store_true", help="Use stage-scoped tool calls")
     args = parser.parse_args(argv)
     try:
         endpoint(args.local_port, args.model)
@@ -376,7 +381,7 @@ def main(argv=None):
         parser.error(str(err))
     if args.output and args.output.exists():
         parser.error("choose a new --output path")
-    report = asyncio.run(evaluate(args.local_port, args.model))
+    report = asyncio.run(evaluate(args.local_port, args.model, guided=args.guided))
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x", encoding="utf-8") as file:
