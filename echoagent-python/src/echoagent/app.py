@@ -160,8 +160,12 @@ async def messages(request: Request, id: UUID, before: int = 2**63 - 1):
     if not seq:
         raise AgentError("SESSION_NOT_FOUND", 404)
     values = []
-    for rid in reversed(seq["runs"]):
-        row = await svc.record(p, rid)
+    # Turn n begins at sequence 2n-1. Do not authorize a newer turn outside this page.
+    runs = seq["runs"]
+    for turn in range(min(len(runs), before // 2), 0, -1):
+        row = await svc.record(p, runs[turn - 1])
+        if row["snapshot"]["sessionId"] != str(id) or row["snapshot"]["turnSeq"] != turn:
+            raise AgentError("STORAGE_CORRUPT")
         values = [m for m in row["messages"] if m["sequence"] < before] + values
         if len(values) >= 50:
             break

@@ -12,6 +12,7 @@ from .feedback.reading import search_feedback
 from .model import usage
 from .native_feedback import SOURCES, FeedbackRun, ensure
 from .video import chat
+from .video.analysis import checked_source
 
 
 def project(data):
@@ -217,6 +218,18 @@ class Session:
         if datetime.fromisoformat(row["deadline"]) <= datetime.now(UTC):
             raise AgentError("DEADLINE_EXCEEDED")
         await self.svc.check_meta(self.p, self.meta())
+        # User-supplied ranges must fit the authorized source before the first paid step.
+        # A player cursor has already been bounded and versioned by the planner.
+        if self.plan.kind in {"video", "draft"} and "start_ms" in self.scope and not self.plan.source_version:
+            source = await checked_source(
+                self.svc,
+                self.p,
+                self.vid,
+                self.task.context.get("sourceVersion"),
+                self.scope["start_ms"],
+                self.scope["end_ms"],
+            )
+            self.plan.source_version = source["sourceVersion"]
 
     def meta(self):
         result = self.plan.access
@@ -538,7 +551,7 @@ class Session:
                 self.vid,
                 start,
                 end,
-                source_version=self.task.context.get("sourceVersion"),
+                source_version=self.plan.source_version or self.task.context.get("sourceVersion"),
                 refresh=bool(re.search("重新分析|强制刷新|重新识别", self.task.message)),
             )
         except AgentError as exc:

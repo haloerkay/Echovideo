@@ -377,6 +377,8 @@ class Ledger:
             s["status"] = after
             row["phase"] = phase
             if phase == "waiting_auth":
+                # A delayed authorization response must not release a later pause.
+                row["authGeneration"] = row.get("authGeneration", 0) + 1
                 record_usage(row)
             if after == "WAITING_OPERATION":
                 s["operation"] = dict(id=rid, kind="feedback-analysis", deadline=row["deadline"])

@@ -100,17 +100,22 @@ async def pause(svc, owner, rid):
         return False
 
 
-async def renewal_target(svc, owner, rid):
-    row, job = await _inspect(svc, owner, rid, renew=False)
-    if (
-        row.get("phase") != "waiting_auth"
-        or not job
-        or job.get("phase") != "WAITING_AUTH"
-        or not isinstance(job.get("request"), dict)
-        or not job["request"].get("videoId")
-    ):
+async def renewal_target(svc, owner, rid, *, replay=False):
+    if replay:
+        # An acknowledged worker may be inside a paid call. Only its receipt can
+        # be returned here. Never use this path to start or recover that call.
+        async with svc.store.transaction() as tx:
+            row = await active(tx, owner, rid)
+            job = await checked_job(tx, owner, rid, row)
+            if job:
+                check_deadline(job)
+    else:
+        row, job = await _inspect(svc, owner, rid, renew=False)
+        if row.get("phase") != "waiting_auth" or not job or job.get("phase") != "WAITING_AUTH":
+            raise AgentError("INVALID_OPERATION_STATE")
+    if not job or not isinstance(job.get("request"), dict) or not job["request"].get("videoId"):
         raise AgentError("INVALID_OPERATION_STATE")
-    return str(job["request"]["videoId"])
+    return str(job["request"]["videoId"]), row.get("authGeneration", 0)
 
 
 async def recover(svc, owner, rid, row, demo):

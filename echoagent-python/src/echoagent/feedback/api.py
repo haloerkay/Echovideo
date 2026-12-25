@@ -5,7 +5,6 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from ..contracts import AgentError
 from .reading import original
-from .recovery import renewal_target
 from .reports import CSP
 from .stores import JOBS, load_chunks
 
@@ -42,10 +41,7 @@ async def progress(request: Request, run_id: UUID):
 async def resume(request: Request, run_id: UUID):
     svc = request.app.state.service
     p = await svc.authenticate(request)
-    rid = str(run_id)
-    vid = await renewal_target(svc, p.owner, rid)
-    await svc.bridge.require(p, vid)
-    return await svc.resume(p, rid)
+    return await svc.resume(p, run_id)
 
 
 async def _report(svc, p, rid, aid):

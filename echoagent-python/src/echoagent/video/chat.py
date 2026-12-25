@@ -4,9 +4,11 @@ import re
 from html import escape
 from uuid import uuid4
 
+from ..business import valid_id
 from ..contracts import Outcome, Task
-from .analysis import analyze, analyze_current
-from .bridge import changed, check, now, video, video_id, window
+from ..query import explicit_ids
+from .analysis import analyze, analyze_current, current_window
+from .bridge import changed, check, now, video, window
 from .playback import CURRENT, InvalidRange, bounds
 from .transcripts import Query, read
 
@@ -115,12 +117,8 @@ async def execute(svc, task: Task):
             message = message + " " + task.previous["message"]
         ctx = ctx or task.previous.get("context", {})
     v = video(svc)
-    explicit = re.findall(
-        r"视频\s*(?:ID|编号|#)?\s*([1-9][0-9]{0,18})(?![0-9]|\s*(?:[秒:：到至~～—–-]|分(?!析)))",
-        message,
-        re.IGNORECASE,
-    )
-    vid = explicit[0] if explicit else ctx.get("videoId") or task.previous.get("videoId")
+    explicit = explicit_ids(message)
+    vid = next(iter(explicit), None) or ctx.get("videoId") or task.previous.get("videoId")
     meta = {"readable": True}
 
     def clarify(prompt):
@@ -128,14 +126,13 @@ async def execute(svc, task: Task):
         return Outcome(clarification=prompt, meta=meta, tools=["ask_clarification"])
 
     if (
-        len(set(explicit)) > 1
+        len(explicit) > 1
         or (explicit and ctx.get("videoId", vid) != vid)
         or (correcting and task.previous.get("videoId") != vid)
     ):
         return clarify("请指定一条需要分析的视频。")
-    if not vid:
+    if not valid_id(vid):
         return clarify("请打开目标视频，或提供视频编号。")
-    vid = video_id(vid)
     meta["videoId"] = vid
     source_version = ctx.get("sourceVersion") if ctx.get("videoId") == vid else None
     screen = bool(SCREEN.search(message))
@@ -161,11 +158,7 @@ async def execute(svc, task: Task):
         if ctx.get("videoId") != vid or not end:
             return clarify("请在对应的视频页面提供当前播放点，或说明起止时间。")
         if not speech:
-            source = await v.source(task.principal, vid)
-            changed(source_version is None or source["sourceVersion"] == source_version)
-            source_version = source["sourceVersion"]
-            end = min(source["durationMs"], end)
-        start = max(0, end - 30000)
+            start, end, source_version = await current_window(svc, task.principal, vid, end, source_version)
         meta["windowSource"] = "current_playback_default"
     if speech:
         if report_required or end is None or not source_version:

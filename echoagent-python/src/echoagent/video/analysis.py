@@ -284,24 +284,40 @@ async def understand(v, media, screen):
             await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def checked_source(svc, p, vid, source_version, start_ms=None, end_ms=None, *, screen=False):
+    source = await video(svc).source(p, vid)
+    changed(source_version is None or source["sourceVersion"] == source_version)
+    if start_ms is not None or end_ms is not None or screen:
+        check(
+            type(start_ms) is int
+            and type(end_ms) is int
+            and 0 <= start_ms < end_ms <= source["durationMs"]
+            and end_ms - start_ms <= 120000,
+            "INVALID_PLAYBACK_RANGE",
+        )
+    return source
+
+
+async def current_window(svc, p, vid, anchor, source_version):
+    """Clamp a player cursor to the same authorized source used for sampling.
+
+    Explicit intervals are user constraints and must never be clipped this way.
+    """
+    source = await checked_source(svc, p, vid, source_version)
+    end = min(source["durationMs"], anchor)
+    return max(0, end - 30_000), end, source["sourceVersion"]
+
+
 async def analyze(
     svc, p, video_id, start_ms=None, end_ms=None, source_version=None, *, screen=False, refresh=False
 ):
     v = video(svc)
     vid = str(video_id)
-    source = await v.source(p, vid)
-    changed(source_version is None or source_version == source["sourceVersion"])
+    source = await checked_source(svc, p, vid, source_version, start_ms, end_ms, screen=screen)
     duration = source["durationMs"]
     if start_ms is None and end_ms is None and not screen:
         start, end = 0, duration
     else:
-        check(
-            type(start_ms) is int
-            and type(end_ms) is int
-            and 0 <= start_ms < end_ms <= duration
-            and end_ms - start_ms <= 120000,
-            "INVALID_PLAYBACK_RANGE",
-        )
         start, end = start_ms, end_ms
     v.require_models()
     policy = materials.policy()

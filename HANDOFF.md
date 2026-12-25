@@ -1,5 +1,7 @@
 # EchoVideo 工程交接 · 2026-12-25
 
+**第九轮后第一阶段修复**　以 `a385bf5` 为基线，见[修复范围和复验方法](docs/PHASE1.md)。继续使用 `haloerkay/round9`。升级前先排空旧任务，尤其是已经选定目标、日期和播放区间的在途任务。修复不会重写历史证据或自动纠正旧报告。
+
 **最新接手点**　分支 `haloerkay/round9`，Python 0.9.0，基于[第八轮 da4a3e3](https://github.com/haloerkay/Echovideo/commit/da4a3e3270eb03e45b5ded13b03ad0ae93db6ec5)。先读[第九轮实测、失败项与复验命令](docs/ROUND9.md)。Java 网站、原版 Agent、Vue 和 Python 服务仍是仓库内的独立源码。未合并主线或切换流量。
 
 ```sh

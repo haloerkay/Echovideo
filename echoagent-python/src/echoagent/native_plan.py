@@ -10,6 +10,7 @@ from .contracts import AgentError
 from .feedback import workflow as audience
 from .feedback.scope import parse, unquoted
 from .video import chat
+from .video.analysis import current_window
 
 
 @dataclass
@@ -90,10 +91,7 @@ async def freeze(svc, t, target):
                 cond.update(start=span[0].isoformat(), end=span[1].isoformat())
                 return Plan("overview", "danmaku-analysis", {"query_danmaku"}, cond, vid)
         dates = query._DATE.findall(stripped)
-        remaining = query._DATE.sub("", stripped)
-        if len(dates) == 2:
-            remaining = re.sub("对比|比较", "", remaining)
-        if query._OTHER_TIME.search(remaining):
+        if query.unsupported_day_filter(stripped, comparison=len(dates) == 2):
             return None
         if not dates and t.requested_at:
             end = windows.anchor(t)
@@ -155,6 +153,7 @@ async def freeze(svc, t, target):
         bounded = chat.bounds(message, transcript=speech, feedback=bool(draft and draft["feedback"]))
     except chat.InvalidRange:
         return None
+    source_version = None
     if bounded:
         start, end = bounded
         cond.update(start_ms=start, end_ms=end)
@@ -167,7 +166,12 @@ async def freeze(svc, t, target):
         if speech:
             cond.update(anchor_ms=end)
         else:
-            cond.update(start_ms=max(0, end - 30000), end_ms=end)
+            if target == "interaction":
+                await svc.bridge.require(t.principal, vid)
+            start, end, source_version = await current_window(
+                svc, t.principal, vid, end, t.context.get("sourceVersion")
+            )
+            cond.update(start_ms=start, end_ms=end)
     if speech:
         if not t.context.get("sourceVersion") or not ("anchor_ms" in cond or bounded) or "报告" in message:
             return None
@@ -177,12 +181,12 @@ async def freeze(svc, t, target):
         cond["report"] = "报告" in message
         if cond["report"]:
             tools.add("create_video_report")
-        return Plan("video", "video-content", tools, cond, vid)
+        return Plan("video", "video-content", tools, cond, vid, source_version)
     cond.update(draft)
     kind, driven = draft["kind"], draft["feedback"]
     tools.add(interaction._TOOLS[kind])
     tools.add("analyze_feedback" if driven else "prepare_creator_interactions")
-    return Plan("draft", "smart-" + kind.lower(), tools, cond, vid)
+    return Plan("draft", "smart-" + kind.lower(), tools, cond, vid, source_version)
 
 
 async def historical(svc, task, vid):

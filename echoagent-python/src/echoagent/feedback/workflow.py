@@ -484,7 +484,7 @@ async def _process(svc, task, job, message, *, literal=None):
         and (_REACTION.search(control) or _SUGGEST.search(control))
     )
     clip_text = task.message if task.reply_to and task.previous.get("feedbackRangePending") else message
-    if clip and not (bounds := _clip_bounds(task, clip_text)):
+    if clip and not (bounds := job.get("video_interval") or _clip_bounds(task, clip_text)):
         return _pending(
             task,
             message,
@@ -742,8 +742,12 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
                         anchor = task.context.get("playbackMs")
                         if task.context.get("videoId") != video_id or not anchor:
                             raise InvalidRange
-                        interval = max(0, anchor - 30_000), anchor
-                    if correcting and not interval:
+                        # Either authorization can expire before we know the duration.
+                        # Persist the cursor with the waiting job until its range is bound.
+                        job["video_anchor_ms"] = anchor
+                        if version := task.context.get("sourceVersion"):
+                            job["required_version"] = version
+                    elif correcting and not interval:
                         raise InvalidRange
                     if interval:
                         # The posting dates and the visual clip are independent constraints.
@@ -769,7 +773,22 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
         if datetime.now(UTC) >= datetime.fromisoformat(job["deadline"]):
             raise AgentError("DEADLINE_EXCEEDED")
         await svc.bridge.require(p, video_id)
-        if pending_admission:
+        pending_anchor = "video_anchor_ms" in job
+        if pending_anchor:
+            from ..video.analysis import current_window
+
+            if (
+                job.get("feedback_only")
+                or job.get("video_interval")
+                or not (job.get("require_visual") or job.get("include_visual"))
+            ):
+                raise AgentError("INVALID_OPERATION_STATE")
+            start, end, version = await current_window(
+                svc, p, video_id, job["video_anchor_ms"], job.get("required_version")
+            )
+            job.update(video_interval=[start, end], required_version=version)
+            del job["video_anchor_ms"]
+        if pending_admission or pending_anchor:
             await persist(svc.store, p.owner, job)
             pending_admission = False
         result = await _process(svc, task, job, message, literal=literal)

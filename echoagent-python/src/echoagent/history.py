@@ -1,6 +1,7 @@
 """Authorized, bounded reads of older turns. Never resubmit a historical analysis."""
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -10,6 +11,8 @@ from .feedback.reading import original_text
 from .feedback.snapshot import compact
 from .feedback.stores import JOBS, load_chunks
 from .query import clarify, explicit_ids
+from .video.chat import period
+from .video.playback import InvalidRange, bounds
 
 _WINDOW = 50
 GRANT_VERSION = 2
@@ -18,11 +21,13 @@ _MESSAGES = re.compile(
     r"(?:查看|回读|读取|回看|查找|搜索|查|看看)(?:本次|本会话|当前会话|我的)?(?:聊天|对话)(?:历史|记录)"
 )
 _REPORT = re.compile(
-    r"(?:查看|回读|读取|回看|看看|打开|调出).{0,25}?(?:上次|上轮|上一轮|上份|上一份|历史|之前|那份|这份).{0,16}?(?:报告|分析结果)"
+    r"(?:查看|回读|读取|回看|看看|打开|调出).{0,25}?(?:上次|上轮|上一轮|上份|上一份|历史|之前|那份|这份).{0,48}?(?:报告|分析结果)"
 )
 _ORDINAL = re.compile(r"第([1-9][0-9]{0,4}|[一二三四五六七八九十])个?主题")
 _ORIGINAL = re.compile(r"[CD]:[1-9][0-9]{0,18}", re.IGNORECASE)
 _TOPIC = re.compile(r"T[1-9][0-9]{0,5}", re.IGNORECASE)
+_VIDEO_REPORT = re.compile(r"(?:画面|片段|内容|视频)\s*(?:的\s*)?(?:(?:分析)?报告|分析结果)")
+_FEEDBACK_REPORT = re.compile(r"观众|反馈|评论|弹幕|主题|原文|原话|观察")
 
 
 def matches(message: str) -> bool:
@@ -38,8 +43,21 @@ async def _prior_ids(svc, task: Task) -> list[str]:
     return session["runs"][: session["runs"].index(task.run_id)]
 
 
+@dataclass(frozen=True)
+class _VideoReport:
+    run_id: str
+    video_id: str
+    interval: tuple[int, int] | None
+
+
 async def latest_job(svc, task: Task, report: bool) -> dict | None:
-    """Resolve a candidate only. Call authorized_source before exposing any facts."""
+    """Only feedback jobs can enter the model's feedback tools and keyword search."""
+    source = await _latest_source(svc, task, report)
+    return source if isinstance(source, dict) else None
+
+
+async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport | None:
+    """Resolve a candidate only. Reauthorize before exposing any facts."""
     # Match the explicitly requested video before selecting a previous run.
     # Do not skip a denied candidate and fall back to an older version.
     targets = explicit_ids(task.message)
@@ -47,7 +65,33 @@ async def latest_job(svc, task: Task, report: bool) -> dict | None:
         targets.add(vid)
     if len(targets) > 1:
         raise AgentError("TASK_CONSTRAINT_VIOLATION")
+    message = task.message
+    feedback_only = not report or any(rx.search(message) for rx in (_FEEDBACK_REPORT, _TOPIC, _ORIGINAL))
+    try:
+        interval = None if feedback_only else bounds(message)
+    except InvalidRange:
+        return None
+    video_only = interval is not None or bool(_VIDEO_REPORT.search(message))
+    if video_only and feedback_only:
+        return None
     for rid in reversed((await _prior_ids(svc, task))[-_WINDOW:]):
+        if not feedback_only:
+            row = await svc.store.get(task.principal.owner, "runs", rid)
+            if not row or row["snapshot"]["status"] != "SUCCEEDED":
+                continue
+            vid = row["meta"].get("videoId")
+            if targets and vid not in targets:
+                continue
+            if "create_video_report" in row["tools"]:
+                if interval and not any(
+                    (facts.get("startMs"), facts.get("endMs")) == interval
+                    for entry in row["evidence"]
+                    if (facts := entry.get("videoContent"))
+                ):
+                    continue
+                return _VideoReport(rid, vid, interval)
+            if video_only or not any(e["type"] == "ARTIFACT_READY" for e in row["events"]):
+                continue
         job = await svc.store.get(task.principal.owner, JOBS, rid)
         if not job or job["phase"] != "READY" or report and not job.get("artifact_id"):
             continue
@@ -58,6 +102,73 @@ async def latest_job(svc, task: Task, report: bool) -> dict | None:
         if (await svc.owned(task.principal, rid))["status"] == "SUCCEEDED":
             return job
     return None
+
+
+async def _open_video_report(svc, task, source):
+    """Reopen the delivered document by its receipt, never by a URL from chat."""
+    rid, vid, p = source.run_id, source.video_id, task.principal
+    row = await svc.record(p, rid)
+    snap, meta = row["snapshot"], row["meta"]
+    receipts = [event["data"] for event in row["events"] if event["type"] == "ARTIFACT_READY"]
+    if (
+        (snap["sessionId"], snap["runId"], snap["status"]) != (task.session_id, rid, "SUCCEEDED")
+        or not vid
+        or meta.get("videoId") != vid
+        or not meta.get("readable")
+        or len(receipts) != 1
+    ):
+        raise AgentError("RESULT_NOT_FOUND", 404)
+    aid = receipts[0]["artifact_id"]
+    artifact = await svc.artifact(p, rid, aid)
+    eid = artifact.get("evidenceId")
+    evidence = next((e for e in row["evidence"] if e["id"] == eid and e["runId"] == rid), {})
+    facts = evidence.get("videoContent") or {}
+    owner = evidence.get("owner") or {}
+    version = facts.get("sourceVersion")
+    if (
+        not re.fullmatch(r"rp_[0-9a-f-]{36}", aid)
+        or artifact.get("mediaType") != "text/html"
+        or eid not in snap["answer"]["evidenceIds"]
+        or (owner.get("tenantId"), owner.get("userId")) != (p.tenant, p.user)
+        or int(vid) not in owner.get("readableVideoIds", [])
+        or facts.get("videoId") != int(vid)
+        or (source.interval and (facts.get("startMs"), facts.get("endMs")) != source.interval)
+        or not version
+        or meta.get("videoEvidence") != {"videoId": vid, "sourceVersion": version}
+    ):
+        raise AgentError("RESULT_NOT_FOUND", 404)
+    if task.context.get("sourceVersion", version) != version:
+        raise AgentError("VIDEO_VERSION_CHANGED", 409)
+    url = f"/api/agent/runs/{rid}/reports/{aid}"
+    page = {
+        "source_run_id": rid,
+        "source_evidence_id": eid,
+        "artifact_id": aid,
+        "historical": True,
+        "freshness": "SOURCE_SNAPSHOT_ONLY",
+        "request": {key: facts[key] for key in ("videoId", "startMs", "endMs")},
+        "sourceVersion": version,
+        "url": url,
+    }
+    return Outcome(
+        f"视频 {vid} 的历史视频内容报告，播放范围 {period(facts)}。\n[查看 HTML 报告]({url})（需登录鉴权）",
+        tools=["read_report"],
+        evidence=[_report_lookup(page)],
+        meta={"videoId": vid, "readable": True, "videoEvidence": meta["videoEvidence"]},
+    )
+
+
+def _report_lookup(page):
+    return {
+        "id": "ev_" + uuid4().hex,
+        "lookup": {
+            "kind": "resource-lookup-v1",
+            "operation": "read_report",
+            "videoIds": [page["request"]["videoId"]],
+            "readAt": datetime.now(UTC).isoformat(),
+            "data": page,
+        },
+    }
 
 
 def _memory_grants(meta, grants):
@@ -378,9 +489,11 @@ async def execute(svc, task: Task) -> Outcome:
         )
 
     # Resolve by delivered job, never by scanning user-provided URLs or replaying a model.
-    job = await latest_job(svc, task, report="报告" in message)
+    job = await _latest_source(svc, task, report="报告" in message)
+    if isinstance(job, _VideoReport):
+        return await _open_video_report(svc, task, job)
     if not job:
-        return clarify("当前会话没有可回看的反馈报告或分析结果。")
+        return clarify("当前会话没有匹配的报告或分析结果。")
     rid = job["job_id"]
     aid = job.get("artifact_id")
     topic = _TOPIC.search(message)
@@ -425,24 +538,13 @@ async def execute(svc, task: Task) -> Outcome:
     tools = ["read_report"] if aid else []
     if not aid or section.startswith("original"):
         tools.append("read_result")
-    if aid:
-        fact = {
-            "lookup": {
-                "kind": "resource-lookup-v1",
-                "operation": "read_report",
-                "videoIds": [vid],
-                "readAt": datetime.now(UTC).isoformat(),
-                "data": page,
-            }
-        }
-    else:
-        fact = {"feedback": page}
+    fact = _report_lookup(page) if aid else {"id": "ev_" + uuid4().hex, "feedback": page}
     meta = {"videoId": str(vid), "feedbackRunId": rid, "sourceEvidenceId": job["evidence_id"]}
     if version := (job.get("video") or {}).get("sourceVersion"):
         meta["videoEvidence"] = {"videoId": str(vid), "sourceVersion": version}
     return Outcome(
         _render(page),
         tools=tools,
-        evidence=[{**fact, "id": "ev_" + uuid4().hex}],
+        evidence=[fact],
         meta=meta,
     )

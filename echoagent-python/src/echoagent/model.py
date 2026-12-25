@@ -9,7 +9,7 @@ import httpx
 
 from . import structured
 from .contracts import AgentError
-from .stream import assemble
+from .stream import assemble, validate_finish
 from .trace_metrics import response_metrics
 
 MAX_CALLS = 16
@@ -141,9 +141,13 @@ class Model:
                     raw = json.loads(data)
                     on_finish(raw["choices"][0].get("finish_reason"), raw.get("usage"))
             span["response_ms"] = (monotonic_ns() - started) / 1e6
-            if raw["choices"][0].get("finish_reason") not in (None, "stop", "tool_calls"):
-                raise AgentError("INCOMPLETE_MODEL_RESPONSE")
-            msg = raw["choices"][0]["message"]
+            choice = raw["choices"][0]
+            msg = choice.get("message")
+            # Some legacy JSON providers omit the marker. SSE always requires it.
+            if not span["streaming"] and "finish_reason" in choice:
+                validate_finish(
+                    choice["finish_reason"], isinstance(msg, dict) and bool(msg.get("tool_calls"))
+                )
             if not isinstance(msg, dict) or msg.get("role") != "assistant":
                 raise AgentError("INVALID_MODEL_RESPONSE")
             if live and (msg.get("tool_calls") or msg.get("function_call")):

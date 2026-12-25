@@ -62,6 +62,8 @@ def manifest(pin):
 class Sites:
     def __init__(self, config):
         self.sent = []
+        self.status = "SUCCEEDED"
+        self.run_id = RUN
         self.config = config
 
     async def reply(self, q):
@@ -88,6 +90,8 @@ class Sites:
             return httpx.Response(
                 200, content=b"id:9\nevent:DONE\n\n", headers={"content-type": "text/event-stream"}
             )
+        if q.url.path == API + "/runs/" + RUN:
+            return httpx.Response(200, json=dict(host=q.url.host, runId=self.run_id, status=self.status))
         if q.url.path == API + "/runs":
             return httpx.Response(
                 202,
@@ -137,6 +141,10 @@ def test_switch_history_and_ownership(config):
         assert c.get(path + "/events", headers={"Last-Event-ID": "8"}).text.startswith("id:9")
         assert sites.sent[-1].headers["last-event-id"] == "8"
         assert sites.sent[-1].url.host == "java.example"
+        sites.status = "RUNNING"
+        assert c.get(path + "/events").json()["code"] == "HISTORY_READ_ONLY"
+        assert sites.sent[-1].url.path == path
+        sites.status = "SUCCEEDED"
         assert c.get(API + "/videos/mine?size=7").json()["host"] == "py.example"
         assert sites.sent[-1].url.query == b"size=7"
         sent = len(sites.sent)
@@ -236,3 +244,96 @@ def test_ambiguous_request_requires_offline_reconciliation(config):
     with sites.client() as c:
         assert c.get(API + "/runs/" + RUN).json()["host"] == "java.example"
         assert c.post(API + "/runs", json={}, headers={"Idempotency-Key": "lost"}).status_code == 409
+
+
+def test_frozen_replay_requires_the_requested_terminal_run(config):
+    sites = Sites(config)
+    manage(config, "freeze")
+    path = f"{API}/runs/{RUN}"
+    with sites.client() as c:
+        for status in ("RUNNING", "WAITING_OPERATION", "QUEUED", "UNKNOWN"):
+            sites.status = status
+            assert c.get(path + "/events").status_code == 409
+        assert c.get(f"{API}/runs/{uuid4()}/events").status_code == 502
+        # A 200 from the wrong run, even a terminal one, cannot authorize a subscription.
+        sites.status = "SUCCEEDED"
+        sites.run_id = str(uuid4())
+        assert c.get(path + "/events").status_code == 502
+        assert all(not request.url.path.endswith("/events") for request in sites.sent)
+        sites.run_id = RUN
+        sites.status = "FAILED"
+        assert c.get(path + "/events").text.startswith("id:9")
+
+
+async def test_frozen_events_cannot_restart_interrupted_delivery(config, tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from test_business import _raw
+    from test_checkpoints_v6 import READ, settings
+
+    calls = []
+
+    async def site(request):
+        action = request.url.path.rsplit("/", 1)[-1]
+        if action == "principal":
+            return httpx.Response(200, json={"tenantId": "t", "userId": "8"})
+        if action == "authorize":
+            return httpx.Response(200, json={"videoIds": [1001]})
+        assert action == "metrics"
+        calls.append(action)
+        return httpx.Response(200, json=_raw(**dict(request.url.params)))
+
+    @asynccontextmanager
+    async def gateway(agent):
+        async def upstream(request):
+            if request.url.host == "site.example":
+                return await site(request)
+            assert request.url.host == "py.example"
+            return await httpx.ASGITransport(app=agent).handle_async_request(request)
+
+        router = build_router(config, httpx.MockTransport(upstream))
+        async with (
+            router.router.lifespan_context(router),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=router), base_url="http://gateway", headers=HEADERS
+            ) as client,
+        ):
+            yield client
+
+    pin = await offline(config, "freeze")
+    await offline(config, "transfer", manifest(pin))
+    await offline(config, "thaw")
+    cfg = settings(tmp_path, bridge_url=SITE)
+    app = build_app(cfg, httpx.MockTransport(site))
+    interrupted = asyncio.Event()
+
+    async def before_delivery(*args):
+        interrupted.set()
+        raise asyncio.CancelledError
+
+    async with app.router.lifespan_context(app), gateway(app) as client:
+        monkeypatch.setattr(app.state.service.ledger, "deliver", before_delivery)
+        response = await client.post(API + "/runs", json=READ)
+        url = response.raise_for_status().headers["location"]
+        await asyncio.wait_for(interrupted.wait(), 10)
+    assert calls == ["metrics"]
+
+    await offline(config, "freeze")
+    app = build_app(cfg, httpx.MockTransport(site))
+    async with app.router.lifespan_context(app):
+        async with gateway(app) as client:
+            first = (await client.get(url)).raise_for_status().json()
+            assert first["status"] == "RUNNING"
+            blocked = await client.get(url + "/events")
+            assert blocked.status_code == 409 and blocked.json()["code"] == "ACCOUNT_FROZEN"
+            assert (await client.get(url)).json() == first
+        await offline(config, "thaw")
+        async with gateway(app) as client:
+            stream = (await client.get(url + "/events")).raise_for_status().text
+            assert stream.count("event:DONE") == 1
+            assert (await client.get(url)).json()["status"] == "SUCCEEDED"
+        await offline(config, "freeze")
+        async with gateway(app) as client:
+            replay = await client.get(url + "/events", headers={"Last-Event-ID": "1"})
+            assert replay.raise_for_status().text == stream.split("\n\n", 1)[1]
+    assert calls == ["metrics"]

@@ -275,3 +275,33 @@ def test_bound_steps_are_self_contained_and_still_require_all_three_receipts():
         "query_video_metrics",
         "query_video_metrics",
     ]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("reason", ["stop", "tool_calls"])
+def test_inconsistent_finish_reason_cannot_run_tools_or_hide_usage(stream, reason):
+    from test_guided_v8 import propose
+
+    def provider(request):
+        message = {"role": "assistant", "content": "unexpected"}
+        if reason == "stop":
+            tool = propose(json.loads(request.content))
+            if stream:
+                tool["index"] = 0
+            message = {"role": "assistant", "tool_calls": [tool]}
+        choice = {"delta" if stream else "message": message, "finish_reason": reason}
+        payload = dict(choices=[choice], usage=dict(total_tokens=41, prompt_tokens=31, completion_tokens=10))
+        if stream:
+            return httpx.Response(
+                200,
+                text="data: " + json.dumps(payload) + "\n\ndata: [DONE]\n\n",
+                headers={"Content-Type": "text/event-stream"},
+            )
+        return httpx.Response(200, json=payload)
+
+    with app_for(provider, model_stream=stream) as client:
+        snap, spans = run(client, "查询视频1001昨天的弹幕数")
+    assert snap["errorCode"] == "INCOMPLETE_MODEL_RESPONSE"
+    assert snap["totalModelCalls"] == 1 and not snap["answer"]
+    assert spans[0]["usage.total_tokens"] == 41 and spans[0]["usage.complete"]
+    assert all(a.get("tool.name") != "query_video_metrics" for a in spans)

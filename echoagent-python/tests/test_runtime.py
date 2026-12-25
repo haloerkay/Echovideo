@@ -292,3 +292,28 @@ def test_empty_bridge_cannot_switch_business_to_demo(monkeypatch):
     monkeypatch.setenv("ECHO_BRIDGE_URL", "/")
     with pytest.raises(ValueError):
         Settings.env()
+
+
+def test_history_authorizes_only_turns_in_requested_page(web, monkeypatch):
+    first = done(web, submit(web, "查视频1001昨天的弹幕数"))
+    sid = first["sessionId"]
+    second = done(web, submit(web, "查视频1002前天的弹幕数", sid=sid))
+    assert first["status"] == second["status"] == "SUCCEEDED"
+    path = f"{API}/sessions/{sid}/messages"
+    page = web.get(path, params={"before": 3}).raise_for_status().json()
+    assert [item["sequence"] for item in page] == [1, 2]
+    bridge = web.app.state.service.bridge
+    require = bridge.require
+
+    async def revoked(principal, video_id, **kwargs):
+        if str(video_id) == "1002":
+            raise AgentError("FORBIDDEN", 403)
+        await require(principal, video_id, **kwargs)
+
+    monkeypatch.setattr(bridge, "require", revoked)
+    assert web.get(path, params={"before": 3}).raise_for_status().json() == page
+    assert web.get(path, params={"before": 2}).json() == page[:1]
+    assert web.get(path, params={"before": 1}).json() == []
+    assert web.get(path, params={"before": 4}).status_code == 403
+    assert web.get(path).status_code == 403
+    assert web.get(path, params={"before": 3}, headers=OTHER).status_code == 404

@@ -181,6 +181,7 @@ async def _propose(
 
 async def execute(svc, task: Task) -> Outcome:
     from .video import analyze
+    from .video.analysis import current_window
     from .video.playback import CURRENT, InvalidRange, bounds
 
     p, message = task.principal, task.message.strip()
@@ -235,13 +236,15 @@ async def execute(svc, task: Task) -> Outcome:
         conditions = frozen
     await svc.bridge.require(p, vid)
     kind = conditions["kind"]
+    source_version = task.context.get("sourceVersion")
     try:
         interval = bounds(message, feedback=conditions["feedback"])
         if not interval and CURRENT.search(message):
             end = task.context.get("playbackMs")
             if not end or page != vid:
                 raise InvalidRange
-            interval = max(0, end - 30_000), end
+            start, end, source_version = await current_window(svc, p, vid, end, source_version)
+            interval = start, end
         if correction and not interval:
             raise InvalidRange
     except InvalidRange:
@@ -254,7 +257,7 @@ async def execute(svc, task: Task) -> Outcome:
             draftRangePending=f"为视频{vid}生成{label}草稿",
         )
     start, end = interval or (None, None)
-    facts = await analyze(svc, p, vid, start, end, source_version=task.context.get("sourceVersion"))
+    facts = await analyze(svc, p, vid, start, end, source_version=source_version)
     if facts.get("videoId") != int(vid):
         raise AgentError("INVALID_EVIDENCE")
     evidence = [{"id": "e1", "videoContent": facts}]

@@ -41,6 +41,7 @@ class Service:
         self.operations = asyncio.Semaphore(settings.workers)
         self.streams = asyncio.Semaphore(64)
         self.inflight = {}
+        self._renewals = {}
         self.watch = None
         self.memory_worker = None
 
@@ -299,12 +300,33 @@ class Service:
         self.inflight[rid] = worker
         worker.add_done_callback(lambda _: self.inflight.pop(rid, None))
 
+    def _renewal_worker(self, p, rid):
+        worker = self.inflight.get(rid)
+        if worker and not worker.done() and self._renewals.get(worker) == p:
+            return worker
+        return None
+
     async def resume(self, p, run_id):
         rid = str(run_id)
+        replay = self._renewal_worker(p, rid)
+        vid, generation = await feedback.renewal_target(self, p.owner, rid, replay=replay is not None)
+        await self.bridge.require(p, vid)
         row = await self.record(p, rid)
-        if row["snapshot"]["status"] != "WAITING_OPERATION" or row.get("phase") != "waiting_auth":
+        current = self._renewal_worker(p, rid)
+        if (
+            row["snapshot"]["status"] != "WAITING_OPERATION"
+            or row.get("authGeneration", 0) != generation
+            or (replay is not None and replay is not current)
+        ):
             raise AgentError("INVALID_OPERATION_STATE")
-        self.schedule(p, rid, True)
+        if current is None:
+            if row.get("phase") != "waiting_auth":
+                raise AgentError("INVALID_OPERATION_STATE")
+            self.schedule(p, rid, True)
+            # Bind the receipt only to this live worker and its credentials, never to disk.
+            worker = self.inflight[rid]
+            self._renewals[worker] = p
+            worker.add_done_callback(self._renewals.pop)
         return {"status": "RESUMED", "job_id": rid}
 
     async def prepare(self, p, row):

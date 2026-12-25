@@ -9,9 +9,18 @@ from . import windows
 from .business import SHANGHAI, Business, count, instant, valid_id
 from .contracts import AgentError, Outcome, Task
 
+_VIDEO_NUMBER = (
+    r"([0-9]+)(?![0-9.\-/年月]|\s*(?:秒|s\b|分(?!析|别)|[:：]\d"
+    r"|[到至~～—–-]\s*第?\d+(?:\.\d+)?\s*(?:秒|s\b)))"
+)
+_ID_LABEL = r"(?:/video/|(?:视频|直播间)\s*(?:ID|编号|序号|#)|编号为|(?<![a-z0-9_])video_?id)"
+_LABELLED_TARGET = re.compile(_ID_LABEL + r"\s*(?=[:：=#为0-9a-z_+\-])", re.IGNORECASE)
 _VIDEO = re.compile(
-    r"(?:/video/|(?:视频|直播间)(?:\s*(?:ID|编号|号|序号))?|编号为|(?<![a-z0-9_])video_?id)"
-    r"\s*[:：=#为]?\s*([0-9]+)(?![0-9.\-/年月秒]|分(?!析|别))",
+    rf"(?:{_ID_LABEL}|(?:视频|直播间)(?:\s*号)?)\s*[:：=#为]?\s*" + _VIDEO_NUMBER,
+    re.IGNORECASE,
+)
+_ALSO_VIDEO = re.compile(
+    r"\s*(?:和|与|及|以及|还有|、|，|,|&)\s*#?" + _VIDEO_NUMBER + r"(?!\s*[日号条个句])",
     re.IGNORECASE,
 )
 _DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
@@ -90,7 +99,23 @@ _CATALOG = {mode: _catalog(entries) for mode, entries in _FAQ.items()}
 
 
 def explicit_ids(message: str) -> set[str]:
-    return set(_VIDEO.findall(message))
+    """A list like 视频1001和1002 names both targets even if only one is labelled."""
+    ids = set()
+    for match in _VIDEO.finditer(message):
+        ids.add(match[1])
+        while extra := _ALSO_VIDEO.match(message, match.end()):
+            ids.add(extra[1])
+            match = extra
+    return ids
+
+
+def unresolved_id(message: str) -> bool:
+    """An explicit but unusable identifier must not fall back to page or history."""
+    for label in _LABELLED_TARGET.finditer(message):
+        value = _VIDEO.match(message, label.start())
+        if not value or not valid_id(value[1]) or re.match(r"[a-zA-Z_]", message[value.end() :]):
+            return True
+    return False
 
 
 def _recall(message: str) -> bool:
@@ -241,6 +266,17 @@ def overview_window(task, message):
     if re.search(r"\d{1,2}[:：]\d{1,2}|\d点|[早晚]上|凌晨|上午|下午", message):
         raise AgentError("INVALID_ANALYSIS_RANGE")
     return windows.parse(message, now)
+
+
+def unsupported_day_filter(text: str, *, comparison: bool) -> bool:
+    """Validate whole-day constraints before saving, planning or executing a metric."""
+    # Stripping dates first would turn "排除昨天" into a harmless-looking "排除".
+    if windows.EXCLUDED_TIME.search(text):
+        return True
+    remaining = _DATE.sub("", text)
+    if comparison:
+        remaining = re.sub("比较|对比", "", remaining)
+    return bool(_OTHER_TIME.search(remaining))
 
 
 def dataset(raw, query, demo):
@@ -403,21 +439,32 @@ async def execute(svc, task: Task) -> Outcome:
     if recall and (prior is None or (vid and vid != str(prior["videoId"]))):
         return clarify("没有与当前视频匹配的上轮统计，请提供视频编号和日期。", metricPending=True)
 
+    compare = (
+        re.search(r"对比|比较|分别|这两天|这2天", message) or reply and task.previous.get("pendingCompare")
+    )
+    stripped = _VIDEO.sub("", message)
+    other = unsupported_day_filter(stripped, comparison=bool(compare))
+    date_required = reply and task.previous.get("dateRequired")
     title = re.search(r"《([^》]{1,120})》", message)
     if not targets and (title or not vid and _SEARCH.search(message)):
         result = await bridge.search(p, title[1] if title else "")
         values = result["items"]
         if not values:
-            return clarify("未找到匹配的视频。" + _TARGET_HINT, metricPending="弹幕" in message)
+            return clarify(
+                "未找到匹配的视频。" + _TARGET_HINT,
+                metricPending="弹幕" in message,
+                dateRequired=bool(dates or other or date_required),
+            )
         if not dates and "弹幕" not in message:
             return listing(values, result["hasMore"])
         if len(values) != 1 or result["hasMore"] or vid and values[0]["videoId"] != vid:
-            pending = _day(dates[0], task.today) if len(dates) == 1 else None
+            pending = _day(dates[0], task.today) if len(dates) == 1 and not other and not compare else None
             return clarify(
                 "请从候选中指定一个视频编号，候选为 " + "、".join(v["videoId"] for v in values),
                 metricPending=True,
                 pendingDate=pending.isoformat() if pending else None,
-                dateRequired=bool(dates and not pending),
+                dateRequired=bool((dates or other or date_required) and not pending),
+                pendingCompare=bool(compare),
             )
         vid = values[0]["videoId"]
 
@@ -443,15 +490,12 @@ async def execute(svc, task: Task) -> Outcome:
         if not dates and task.previous.get("pendingDate"):
             dates = [task.previous["pendingDate"]]
 
-    compare = (
-        re.search(r"对比|比较|分别|这两天|这2天", message) or reply and task.previous.get("pendingCompare")
-    )
     if not ("弹幕" in message or prior or reply or date_followup):
         return clarify("请说明要查哪个视频的弹幕数和日期。", metricPending=True, videoId=vid)
     window = None
     if not compare and not recall:
         try:
-            window = overview_window(task, _VIDEO.sub("", message))
+            window = overview_window(task, stripped)
         except AgentError:
             return clarify(
                 "请提供最近 30 天内的有效时间范围，或明确选择全部留存弹幕。",
@@ -470,7 +514,6 @@ async def execute(svc, task: Task) -> Outcome:
             return clarify(_TARGET_HINT, metricPending=True, pendingRange=[v.isoformat() for v in window])
         days = [_day(item, task.today) for item in dates]
         pending = [str(d) for d in days] if days and None not in days else []
-        other = _OTHER_TIME.search(re.sub("比较|对比", "", _DATE.sub("", message)))
         if other or len(days) > 1 and not compare:
             pending = []
         return clarify(
@@ -479,7 +522,7 @@ async def execute(svc, task: Task) -> Outcome:
             pendingDate=pending[0] if len(pending) == 1 else None,
             pendingDates=pending or None,
             pendingCompare=bool(compare),
-            dateRequired=bool((dates or other) and not pending),
+            dateRequired=bool((dates or other or date_required) and not pending),
             pendingOverview=(task.previous.get("pendingOverview") if reply else None)
             or (task.requested_at.isoformat() if task.requested_at else None),
         )
@@ -487,10 +530,8 @@ async def execute(svc, task: Task) -> Outcome:
     if window:
         return await _overview(bridge, task, vid, window)
     if compare and len(dates) == 2:
-        remaining = _DATE.sub("", _VIDEO.sub("", message))
-        remaining = re.sub(r"比较|对比", "", remaining)
         days = [_day(item, task.today) for item in dates]
-        if None not in days and days[0] != days[1] and not _OTHER_TIME.search(remaining):
+        if None not in days and days[0] != days[1] and not other:
             results = []
             for selected in sorted(days):
                 await bridge.require(p, vid)
@@ -504,12 +545,7 @@ async def execute(svc, task: Task) -> Outcome:
             dateRequired=True,
             pendingCompare=True,
         )
-    if (
-        not dates
-        and not recall
-        and not _OTHER_TIME.search(_VIDEO.sub("", message))
-        and not (reply and task.previous.get("dateRequired"))
-    ):
+    if not dates and not recall and not other and not date_required:
         if reply and task.previous.get("pendingOverview"):
             anchor = datetime.fromisoformat(task.previous["pendingOverview"])
             if not anchor.tzinfo:
@@ -519,6 +555,6 @@ async def execute(svc, task: Task) -> Outcome:
     if recall:
         dates = [prior["date"]]
     day = _day(dates[0], task.today) if len(dates) == 1 else None
-    if day is None or _OTHER_TIME.search(_DATE.sub("", _VIDEO.sub("", message))):
+    if day is None or other:
         return clarify(_DATE_HINT, metricPending=True, videoId=vid, dateRequired=True)
     return await _daily(bridge, task, vid, day.isoformat(), prior if recall else None)

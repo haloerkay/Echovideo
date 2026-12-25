@@ -158,7 +158,12 @@ class Routes:
             writer = pin["writer"]
             if not write and refs:
                 target = await tx.get(who, "resources", refs[0])
-                return target["writer"] if target else writer
+                origin_writer = target["writer"] if target else writer
+                if pin["frozen"]:
+                    return origin_writer, "ACCOUNT_FROZEN"
+                if origin_writer != writer or (not target and pin["epoch"] > 1):
+                    return origin_writer, "HISTORY_READ_ONLY"
+                return origin_writer, None
             if write:
                 for ref in refs:
                     record = await tx.get(who, "resources", ref)
@@ -185,7 +190,7 @@ class Routes:
                     ),
                 )
             await tx.put(ROOT, "owners", who, pin)
-            return writer
+            return writer, None
 
     async def record(self, who, writer, refs, attempt):
         async with self.store.transaction() as tx:
@@ -273,6 +278,29 @@ async def read_limited(stream, limit):
     return bytes(data)
 
 
+async def require_terminal_replay(client, base, ref, authorization, blocked):
+    # Subscribing to a live run can resume its worker. Only immutable terminal
+    # runs are safe to replay, including on services predating this gateway.
+    headers = {"authorization": authorization, "accept-encoding": "identity"}
+    async with client.stream("GET", f"{base}{BASE}/{ref}", headers=headers) as response:
+        if response.status_code in (401, 403, 404):
+            code = {401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "RUN_NOT_FOUND"}
+            raise AgentError(code[response.status_code], response.status_code)
+        if response.status_code != 200:
+            raise AgentError("ROUTING_UNAVAILABLE", 503)
+        raw = await read_limited(response.aiter_bytes(), 32 * 1024 * 1024)
+    client.cookies.clear()
+    try:
+        snap = json.loads(raw, object_pairs_hook=_unique)
+        if resource("runs", snap["runId"]) != ref:
+            raise ValueError
+        status = snap["status"]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise AgentError("INVALID_UPSTREAM_RUN", 502) from None
+    if status not in ("SUCCEEDED", "FAILED", "CANCELLED", "NEEDS_INPUT"):
+        raise AgentError(blocked, 409)
+
+
 def factory():
     return build_router(Config.env())
 
@@ -327,19 +355,20 @@ def build_router(config, transport=None):
             # Only finalized note documents can be read from the previous service.
             poll = re.fullmatch(BASE + r"/videos/[^/]+/(?:index|notes(?:/[^/]+)?)", path)
             attempt = str(uuid4()) if method != "GET" or poll else None
-            writer = await table.select(who, refs, attempt, key)
+            writer, blocked = await table.select(who, refs, attempt, key)
+            base = origin(getattr(config, writer))
+            events = path.endswith("/events")
+            if events and blocked:
+                await require_terminal_replay(client, base, refs[0], auth[0], blocked)
             headers = {k: v for k, v in request.headers.items() if k in FORWARD}
             headers.update({"authorization": auth[0], "accept-encoding": "identity"})
-            url = httpx.URL(origin(getattr(config, writer)) + path).copy_with(
-                query=request.scope["query_string"]
-            )
+            url = httpx.URL(base + path).copy_with(query=request.scope["query_string"])
             req = client.build_request(method, url, headers=headers, content=body)
             response = await client.send(req, stream=True)
             if 300 <= response.status_code < 400 and response.status_code != 304:
                 raise AgentError("UPSTREAM_REDIRECT_REJECTED", 502)
             result = {k: v for k, v in response.headers.items() if k in RETURN}
             result.update({"cache-control": "no-store", "x-content-type-options": "nosniff"})
-            events = path.endswith("/events")
             download = method == "GET" and (
                 "/reports/" in path or "/artifacts/" in path or path.endswith("/document")
             )

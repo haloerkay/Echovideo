@@ -6,6 +6,11 @@ from time import monotonic
 from .contracts import AgentError
 
 
+def validate_finish(reason, has_calls: bool):
+    if reason not in ("stop", "tool_calls") or has_calls != (reason == "tool_calls"):
+        raise AgentError("INCOMPLETE_MODEL_RESPONSE")
+
+
 async def bounded_lines(response):
     # Reject a missing line terminator at the byte boundary. HTTPX's line
     # iterator would otherwise buffer until an entire line arrives.
@@ -99,8 +104,9 @@ async def assemble(response, publish=None, *, first_token=None, on_finish=None):
     # A complete event stream can still be truncated by the provider.
     if ended and on_finish:
         on_finish(finish, usage)
-    if not ended or finish not in ("stop", "tool_calls") or bool(calls) != (finish == "tool_calls"):
+    if not ended:
         raise AgentError("INCOMPLETE_MODEL_RESPONSE")
+    validate_finish(finish, bool(calls))
     if publish and pending:
         await publish(pending)
     msg = {"role": "assistant", "content": "".join(content)}

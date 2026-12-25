@@ -14,7 +14,7 @@ _TO = r"\s*(?:到|至|~|～|〜|—|--|-)\s*"
 _SPAN = re.compile(rf"({_INSTANT}){_TO}({_INSTANT})(?![:0-9.+-])")
 _DAYS = re.compile(rf"({_DATE}){_TO}({_DATE})")
 _FULL = re.compile(
-    r"(?:全部|所有)(?:历史|时期|时间|周期|过程|范围)|不限(?:制)?(?:天数|日期|时间|日子)|全量|全周期|历史以来|从头到现在"
+    r"(?:全部|所有)\s*(?:历史|时期|时间|周期|过程|范围)|不限(?:制)?(?:天数|日期|时间|日子)|全量|全周期|历史以来|从头到现在"
 )
 # “评论弹幕全部一起带着” quantifies sources. Only an unqualified “全部”
 # or a direct request for retained history can remove the collection bound.
@@ -26,6 +26,16 @@ _WEEK = re.compile(r"(?:这|本)(?:周|礼拜)(?!\s*(?:一(?!共)|[二三四五�
 _NUMBERS = {k: i for i, k in enumerate("零一二三四五六七八九")}
 _NUMBERS["两"] = 2
 _RELATIVE = r"昨天|前天|今天"
+# Collection windows are positive intervals. Never interpret an excluded
+# endpoint as the requested day, or a negated "全部历史" as an opt-in.
+_TIME_BOUND = (
+    rf"(?:{_DATE}|{_RELATIVE}|{PERIOD.pattern}|{_WEEK.pattern}|{_FULL.pattern}|{_ALL_RETAINED.pattern})"
+)
+EXCLUDED_TIME = re.compile(
+    r"(?:排除掉?|除去|除了?|去掉|剔除|跳过|忽略|扣除|"
+    r"(?:不要|不用|无需|不必|不需要|(?<!分)别|不)(?:再)?(?:包?含|包括|算上?|统计|计入|查(?:询)?|看|选|用|是|在)?)"
+    rf"\s*{_TIME_BOUND}|{_TIME_BOUND}\s*(?:除外|[之以][外前后]|不算|不计入|不要|排除)"
+)
 # Shared by time binding and source exclusions. A playback timestamp,
 # video id or score must not be reinterpreted as a short business date.
 _NUM = r"(?:[0-9]{1,2}|[零〇一二两三四五六七八九十]{1,3})"
@@ -60,7 +70,7 @@ UNRESOLVED = re.compile(
     r"明天|后天|本月|这个月|上月|下月|下周|上周|这周|本周|近几天|前几天|最近|过去|上个?月|(?:周|星期|礼拜)[一二三四五六日天末]"
     r"|[零〇一二两三四五六七八九十0-9]+\s*[年月日号]|\d{1,4}[/.]\d{1,2}[/.]\d{1,2}"
     r"|昨晚|前晚|昨夜|今早|今晚|昨晨|早晨|凌晨|上午|中午|下午|傍晚|晚上|早上|今年|去年|前年|明年|上礼拜|下礼拜|周末"
-    r"|午后|清晨|半夜|正午|夜里|白天|晚间|早间|[早晚]高峰|[0-9一二两三四五六七八九十]\s*时"
+    r"|午后|清晨|半夜|深夜|午夜|正午|夜里|夜间|夜晚|白天|晚间|早间|[上下]半天|[早晚]高峰|[0-9一二两三四五六七八九十]\s*时"
     r"|这几天|这些天|前些天|早些时候|近期|近来|前一?阵子|(?:前|前一|这|近)段时间|月底|月初"
     r"|(?:前|这|头|首|最初)\s*[0-9一二两三四五六七八九十几]+\s*天|[0-9一二两三四五六七八九十]+\s*天前"
 )
@@ -144,8 +154,12 @@ def parse(text, now):
 def _parse(text, now):
     today = now.replace(hour=0, minute=0, second=0)
     dates = re.findall(_DATE, text)
-    relative = re.findall(_RELATIVE, re.sub(r"不包?含今天", "", text))
     recent = list(PERIOD.finditer(text))
+    # The only supported subtraction is a rolling period ending at midnight.
+    bounds = re.sub(r"不包?含今天", "", text) if recent else text
+    if EXCLUDED_TIME.search(bounds):
+        raise ValueError
+    relative = re.findall(_RELATIVE, bounds)
     week = _WEEK.search(text)
     full = _FULL.search(text)
     unparsed = PERIOD.sub("", text)

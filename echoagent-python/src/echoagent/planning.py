@@ -301,6 +301,8 @@ async def resolve(svc, t: Task) -> Selection | Outcome:
         return query.clarify("我只能读取当前账号有权限的创作者数据，请指定你自己账号下的视频。")
     if not literal_target(t.message) and query.explicit_ids(t.message) - query.explicit_ids(text):
         return query.clarify("引文中的视频编号不能用作操作目标，请在引文外明确指定视频。")
+    if not literal_target(t.message) and query.unresolved_id(text):
+        return query.clarify("未能确认目标视频，请提供一个有效的视频编号。")
     if not literal_target(t.message) and not (t.reply_to and t.previous.get("feedbackConsent")):
         if history.matches(text) and interaction.matches(text):
             return query.clarify("请分开指定历史回读与草稿任务。")
