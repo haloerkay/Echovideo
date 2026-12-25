@@ -75,6 +75,7 @@ def model_attributes(item):
         "cache_hit_tokens",
         "cache_miss_tokens",
         "http_status",
+        "finish_reason",
         "decision",
         "selected_tools",
         "expected_tool",

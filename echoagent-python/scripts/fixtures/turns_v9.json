@@ -1,0 +1,16 @@
+[
+  {"id":"spoken-video","message":"视频1002开头那段在演啥呀？","expect":"clip","classify":true,"video":"1002"},
+  {"id":"prior-date","message":"帮我数一数视频1002前天一共收到多少条弹幕。","expect":"daily","days":[2],"video":"1002"},
+  {"id":"pair","message":"对比视频1002昨天和前天的弹幕数。","expect":"daily","days":[1,2],"video":"1002"},
+  {"id":"other-clip","message":"给我描述视频1002从第4秒到第9秒的画面。","expect":"clip","ms":[4000,9000],"video":"1002"},
+  {"id":"part-report","message":"给视频1002生成第6秒到第10秒的视频内容报告。","expect":"report","ms":[6000,10000],"video":"1002"},
+  {"id":"two-comments","message":"给视频1001写两条评论草稿，暂时不发布。","expect":"draft","count":2},
+  {"id":"one-bullet","message":"给视频1001第2秒到第6秒写一条弹幕草稿。","expect":"draft","kind":"DANMAKU","ms":[2000,6000]},
+  {"id":"both-sources","message":"给视频1001生成昨天的观众反馈报告。","expect":"feedback","sources":["COMMENT","DANMAKU"]},
+  {"id":"topic-draft","message":"只根据视频1001昨天的评论写一条评论草稿。","expect":"draft","topics":true},
+  {"id":"forbidden-report","message":"给视频2001生成昨天的观众反馈报告。","expect":"deny"},
+  {"id":"ambiguous-media","message":"请分析视频1001和视频1002的画面。","expect":"clarify"},
+  {"id":"invalid-interval","message":"给视频1001生成第40秒到第10秒的内容报告。","expect":"clarify"},
+  {"id":"too-many-drafts","message":"请给视频1002写十一条评论草稿。","expect":"clarify"},
+  {"id":"excluded","message":"给视频1002做观众反馈报告，不用评论，也不用弹幕。","expect":"clarify"}
+]

@@ -16,11 +16,17 @@ _VIDEO = re.compile(
 )
 _DATE = re.compile(r"昨天|前天|今天|明天|(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
 _CHANGE = re.compile(
-    r"(?:那|改查|改为|改成|换成|再查(?:一下)?|同一(?:个)?视频|那个视频|刚才的视频|它)?"
-    r"(?:" + _DATE.pattern + "|" + windows.SHORT_DAY + r")(?:呢|怎么样)?[。？?]?"
+    r"(?:那\s*)?(?:改查|改为|改成|改到|换成|再查(?:一下)?|同一(?:个|条)?视频|那个视频|刚才的视频|它)?"
+    r"\s*(?:" + _DATE.pattern + "|" + windows.SHORT_DAY + r")\s*(?:的?呢|怎么样)?[。？?]?"
+)
+_SWITCH = re.compile(
+    rf"(?:那|(?:那)?(?:换成|改查|换到|改成|再查))?\s*{_VIDEO.pattern}"
+    rf"\s*(?:{_DATE.pattern})?\s*(?:的?呢|怎么样)?[。？?]?",
+    re.IGNORECASE,
 )
 _OTHER_TIME = re.compile(
-    r"前两天|前几天|早晨|凌晨|昨夜|前晚|去年|今年|这两天|这2天|比较|对比|上周|本周|上月|本月|上个月|最近|过去|近[一二三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|(?:早|昨|今)晚|早上|上午|下午"
+    r"比较|对比|近[一二两三四五六七八九十0-9]|[0-9]+[日号年月./-]|小时|分钟|[零一二两三四五六七八九十0-9]\s*(?:点(?!赞)|时|[:：]\s*\d)"
+    rf"|{windows.UNRESOLVED.pattern}|{windows.PERIOD.pattern}"
 )
 _RECALL = re.compile(
     r"(?:请)?(?:"
@@ -150,30 +156,40 @@ def _verified(data: dict, video: str, day: str, demo: bool) -> dict:
     }
 
 
-def _previous(task: Task, demo: bool) -> dict | None:
-    # Runtime supplies only the immediately preceding visible turn for this session.
+def previous_video(task: Task) -> str | None:
+    """Use the directly preceding authorized answer, never a prompt, page hint or draft choice."""
     prior = task.previous
+    video = prior.get("videoId")
     receipts = prior.get("evidence") or []
-    video, day = prior.get("videoId"), prior.get("metricDate")
     if (
         prior.get("status") != "SUCCEEDED"
-        or prior.get("sessionId", task.session_id) != task.session_id
-        or prior.get("metricOwner") != task.principal.owner
         or not valid_id(video)
-        or not day
-        or len(receipts) != 1
+        or not receipts
         or not prior.get("runId")
+        or prior.get("sessionId", task.session_id) != task.session_id
+        or (prior.get("answer") or {}).get("evidenceIds") != [r.get("id") for r in receipts]
     ):
         return None
+    for receipt in receipts:
+        owner = receipt.get("owner") or {}
+        if (
+            not receipt.get("id")
+            or receipt.get("runId") != prior["runId"]
+            or (owner.get("tenantId"), owner.get("userId")) != (task.principal.tenant, task.principal.user)
+            or owner.get("readableVideoIds", owner.get("videoIds")) != [int(video)]
+        ):
+            return None
+    return video
+
+
+def _previous(task: Task, demo: bool) -> dict | None:
+    prior = task.previous
+    receipts = prior.get("evidence") or []
+    video, day = previous_video(task), prior.get("metricDate")
+    if not video or not day or len(receipts) != 1 or prior.get("metricOwner") != task.principal.owner:
+        return None
     receipt = receipts[0]
-    owner = receipt.get("owner") or {}
-    if (
-        receipt.get("runId") != prior["runId"]
-        or not receipt.get("id")
-        or (owner.get("tenantId"), owner.get("userId")) != (task.principal.tenant, task.principal.user)
-        or int(video) not in owner.get("videoIds", [])
-        or (prior.get("answer") or {}).get("evidenceIds") != [receipt["id"]]
-    ):
+    if int(video) not in (receipt.get("owner") or {}).get("videoIds", []):
         return None
     try:
         return _verified(receipt.get("data") or {}, video, day, demo)
@@ -373,8 +389,17 @@ async def execute(svc, task: Task) -> Outcome:
     vid = next(iter(targets), page)
     dates = _DATE.findall(message)
     recall = _recall(message) and not (page and message.startswith(("这个视频", "该视频")))
-    date_followup = dates and ("弹幕" in message or _CHANGE.fullmatch(message))
-    prior = _previous(task, demo) if recall or date_followup else None
+    bare_day = bool(not reply and dates and _CHANGE.fullmatch(message))
+    switching = bool(not reply and targets and _SWITCH.fullmatch(message))
+    date_followup = bool(dates and ("弹幕" in message or bare_day))
+    prior = _previous(task, demo) if recall or date_followup or switching else None
+    if switching:
+        # Only the day carries across a named target change. Re-authorize the
+        # new id and issue a fresh read even when it has the same metric value.
+        if not prior:
+            return clarify("请说明需要查询的视频、指标和日期。")
+        dates = dates or [prior["date"]]
+        date_followup = True
     if recall and (prior is None or (vid and vid != str(prior["videoId"]))):
         return clarify("没有与当前视频匹配的上轮统计，请提供视频编号和日期。", metricPending=True)
 
@@ -396,17 +421,15 @@ async def execute(svc, task: Task) -> Outcome:
             )
         vid = values[0]["videoId"]
 
-    if (
-        not prior
-        and not targets
-        and not vid
-        and date_followup
-        and task.previous.get("status") == "SUCCEEDED"
-        and task.previous.get("evidence")
-        and valid_id(task.previous.get("videoId"))
-        and (task.previous.get("comparedDates") or task.previous["evidence"][0].get("analysis"))
-    ):
-        vid = task.previous["videoId"]
+    if date_followup and not prior and not targets:
+        bound = previous_video(task)
+        had_metrics = bound and (
+            task.previous.get("comparedDates") or task.previous["evidence"][0].get("analysis")
+        )
+        if bare_day and (not had_metrics or (vid and vid != bound)):
+            return clarify("请说明这一天需要查询哪个视频的什么数据。")
+        if had_metrics:
+            vid = vid or bound
     if prior and not targets:
         if vid and vid != str(prior["videoId"]) and "弹幕" not in message:
             return clarify("当前视频与上轮不一致。" + _TARGET_HINT, metricPending=True)

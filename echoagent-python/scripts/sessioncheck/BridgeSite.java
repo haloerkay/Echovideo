@@ -126,6 +126,7 @@ public class BridgeSite implements WebMvcConfigurer {
         var context = new AnnotationConfigWebApplicationContext();
         context.register(BridgeSite.class, System.getenv("SITE_REDIS_PORT") == null
                 ? MemorySessions.class : RedisSessions.class);
+        if (System.getenv("SITE_MEDIA_PORT") != null) context.register(MediaBridge.class);
         var server = factory.getWebServer(sc -> {
             var servlet = sc.addServlet("site", new DispatcherServlet(context));
             servlet.setAsyncSupported(true);
@@ -143,6 +144,37 @@ public class BridgeSite implements WebMvcConfigurer {
             server.stop();
             context.close();
         }
+    }
+}
+
+/** Only the media probe needs its own loopback object store and processing grants. */
+@Configuration
+class MediaBridge {
+    @Bean BusinessVideoContent media(JdbcTemplate db) {
+        int port = Integer.parseInt(System.getenv("SITE_MEDIA_PORT"));
+        var storage = io.minio.MinioClient.builder().endpoint("http://127.0.0.1:" + port)
+                .credentials(System.getenv("SITE_MEDIA_USER"), System.getenv("SITE_MEDIA_PASSWORD")).build();
+        return new BusinessVideoContent(db, storage, System.getenv("SITE_MEDIA_BUCKET"));
+    }
+    @Bean VideoContentBridgeController video(BusinessAuthentication auth, BusinessVideoContent media) {
+        return new VideoContentBridgeController(auth, media);
+    }
+    @Bean(destroyMethod = "close")
+    HikariDataSource primary() {
+        var source = new HikariDataSource();
+        source.setJdbcUrl("jdbc:mysql://127.0.0.1:" + System.getenv("SITE_PORT")
+                + "/bridgecheck?sslMode=REQUIRED&characterEncoding=UTF-8&connectionTimeZone=UTC");
+        source.setUsername("processor");
+        source.setPassword(System.getenv("SITE_PROCESSOR_PASSWORD"));
+        return source;
+    }
+    @Bean ContentReadBridgeController identity(BusinessAuthentication auth, BusinessVideoContent media) {
+        return new ContentReadBridgeController(auth, new BusinessContentIdentityReader(primary(), media, "tianmu", 10));
+    }
+    @Bean ContentProcessingController processing(BusinessVideoContent media) {
+        return new ContentProcessingController(
+                new BusinessContentAuthority(primary(), media, "tianmu", 300, 10),
+                System.getenv("SITE_PROCESSING_TOKEN").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
 }
 

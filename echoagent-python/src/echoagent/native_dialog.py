@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from . import history, interaction, query, windows
 from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
-from .feedback.scope import collection_text
+from .feedback.scope import collection_text, unquoted
 from .feedback.workflow import literal_target
 from .video import chat
 
@@ -26,9 +26,15 @@ _TITLE = re.compile(r"《([^》\n]{1,120})》")
 _PICK = re.compile(
     r"^(?:我)?(?:就选|选择|就要|要|选|看|分析|查)?第\s*([一二两三四五六七八九十]|[1-9]\d?)\s*(?:个|条|期|部)(?:视频|作品)?"
 )
-_SAME = re.compile(
-    r"^(?:那|再|看看|分析|总结|查一下|给)?(?:它|这条视频|这个视频|那个视频|同一(?:个|条)?视频|该视频|刚才(?:的)?视频)"
+_SAME_ITEM = r"(?:同一(?:个|条|部)|(?:刚才|刚刚|上轮|上一轮)(?:查过|查|看过|看|分析)?的?那(?:个|条|部))"
+_PRIOR_VIDEO = re.compile(rf"(?:{_SAME_ITEM}|同一|(?:刚才|刚刚|上轮|上一轮)的?|那(?:个|条|部))视频")
+_ELIDED_VIDEO = re.compile(
+    rf"{_SAME_ITEM}(?=[，,。？?\s])"
+    r"|(?:^|那|看|查|分析|总结|给|对|从|还是|再|接着)它(?:的|在|[，,。？?]|昨天|前天|今天|$)"
 )
+_MEDIA_TASK = re.compile(r"评论|弹幕|镜头|片段|画面|视频|转写|观众|留言|反馈|片头|片尾|开场|开头那段")
+_CURRENT_VIDEO = re.compile(r"(?:这(?:个|条|部)|当前(?:页(?:面)?(?:的)?)?|该)视频")
+_DIFFERENT = re.compile(r"(?:换(?:成)?一?(?:个|条|部)|别的|另(?:一)?(?:个|条|部)|下一个|下一条|上一条)视频")
 _AMBIGUOUS = re.compile(
     r"^(?:请|麻烦|帮我|请帮我)?(?:分析|看|查|处理|总结|复盘|看看|分析分析)(?:一下|下)?(?:这个|那个|它|这条|这里)?[?？。！! ]*$"
 )
@@ -104,6 +110,35 @@ def intent(vid=None):
     return query.clarify(_ACTIONS, intentPending=True, videoId=vid)
 
 
+def reference_only(clause):
+    # “刚才看的那条，分析评论” has one action. “看” modifies the video.
+    return re.fullmatch(rf"(?:还是|就)?{_SAME_ITEM}(?:视频)?", clause) is not None
+
+
+def _reference(t):
+    """Resolve anaphora before any native tool plan can inherit a changed page."""
+    text = unquoted(t.message)
+    page = t.context.get("videoId")
+    ids = query.explicit_ids(text)
+    if ids:
+        return t
+    if _DIFFERENT.search(text):
+        return query.clarify("请提供要切换到的视频编号。")
+    previous = _PRIOR_VIDEO.search(text) or (_MEDIA_TASK.search(text) and _ELIDED_VIDEO.search(text))
+    current = _CURRENT_VIDEO.search(text)
+    followup = text.lstrip().startswith("那") and "弹幕" in text and not current
+    if not (previous or current or followup):
+        return t
+    bound = query.previous_video(t)
+    if (previous or followup) and bound and page and bound != page:
+        return query.clarify("当前页面与上次处理的视频不同，请明确视频编号。")
+    if previous and not bound:
+        return query.clarify("没有可确认的上轮视频，请提供视频编号。")
+    if not page and bound and not query._recall(text):
+        return replace(t, context={"videoId": bound})
+    return t
+
+
 async def resolve(svc, t):
     """Return a Task with explicit validated bindings, or an early host-owned answer."""
     text = t.message.strip()
@@ -113,9 +148,12 @@ async def resolve(svc, t):
     reply = t.reply_to and t.reply_to == p.get("runId") and p.get("status") == "NEEDS_INPUT"
     page = t.context.get("videoId")
     if reply and p.get("intentPending"):
-        if p.get("videoId") and not query.explicit_ids(text) and not page:
-            t = replace(t, context={"videoId": p["videoId"]})
-            page = p["videoId"]
+        if bound := p.get("videoId"):
+            if (page and page != bound) or query.explicit_ids(unquoted(text)) - {bound}:
+                return query.clarify("补答的视频与待确认的任务不同，请重新说明视频和任务。")
+            if not page:
+                t = replace(t, context={"videoId": bound})
+                page = bound
         if re.fullmatch(r"视频内容|内容|概括|看画面", text):
             text = "概括视频内容"
         elif text in {"观众", "分析反馈", "反馈", "评论分析"}:
@@ -179,17 +217,12 @@ async def resolve(svc, t):
         return query.clarify(
             "这里可查询视频留存弹幕数，无法核实播放量、点赞数等指标。需要改查弹幕数吗？", intentPending=True
         )
-    if (
-        not reply
-        and not page
-        and not query.explicit_ids(text)
-        and _SAME.match(text)
-        and not query._recall(text)
-    ):
-        vid = p.get("videoId")
-        if p.get("status") == "SUCCEEDED" and valid_id(vid) and p.get("evidence"):
-            t = replace(t, context={"videoId": vid})
-            page = vid
+    if not reply:
+        reference = _reference(t)
+        if isinstance(reference, Outcome):
+            return reference
+        t = reference
+        page = t.context.get("videoId")
     if reply:
         if (p.get("videoPending") or p.get("draftPending")) and page and query.explicit_ids(text) - {page}:
             return query.clarify("视频编号与页面冲突，请重新指定一条视频。")

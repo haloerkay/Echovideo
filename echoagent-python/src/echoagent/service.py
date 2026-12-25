@@ -136,6 +136,7 @@ class Service:
                 "echovideo-python-v4",
                 "echovideo-python-v7",
                 "echovideo-python-v7.1",
+                "echovideo-python-v8",
             )
             if legacy and row["snapshot"]["status"] == "QUEUED":
                 raise AgentError("EXECUTION_POLICY_CHANGED", 409)
@@ -145,6 +146,7 @@ class Service:
                 "echovideo-python-v4",
                 "echovideo-python-v7",
                 "echovideo-python-v7.1",
+                "echovideo-python-v8",
             ):
                 now["semanticsVersion"] = accepted["semanticsVersion"]
             # A completed projection is not re-executed when a sealed job or

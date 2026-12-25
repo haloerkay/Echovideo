@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ if __name__ == "__main__":
 
 from echoagent.chat_window import MAX_BYTES, size
 from echoagent.config import Settings
+from echoagent.local_provider import endpoint as loopback_endpoint
 from echoagent.service import Service
 
 MARKER = "纸鸢湾"
@@ -92,17 +92,7 @@ def scripted(case, index):
 def endpoint(port, model):
     if port is None and model is None:
         return "https://offline.invalid/v1"
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise ValueError("local mode requires --local-port (1..65535) and --model")
-    if (
-        not model
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model)
-        or "://" in model
-        or "cloud" in model.lower()
-        or ".." in model
-    ):
-        raise ValueError("provide a local model id with --model, never an endpoint or key")
-    return f"http://127.0.0.1:{port}/v1"
+    return loopback_endpoint(port, model)
 
 
 class Probe(httpx.AsyncBaseTransport):

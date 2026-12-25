@@ -2,7 +2,9 @@ package com.orangecode.tianmu.interceptor;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 
+import com.orangecode.tianmu.agentbridge.ContentProcessingController;
 import com.orangecode.tianmu.application.CurrentUser;
 import com.orangecode.tianmu.application.SessionAuthentication;
 
@@ -10,10 +12,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 @Component
 public class JWTInterceptor implements HandlerInterceptor {
+
+    private static final Pattern REVOKE_GRANT = Pattern.compile(
+            "/api/internal/agent/content-processing/grants/[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/revoke");
 
     @Autowired
     private SessionAuthentication sessionAuthentication;
@@ -56,6 +62,10 @@ public class JWTInterceptor implements HandlerInterceptor {
                 "/api/internal/agent/content-processing/grants", "/api/internal/agent/content-processing/check",
                 "/api/internal/agent/content-processing/media", "/api/internal/agent/notes-processing/check",
                 "/api/internal/agent/notes-processing/grants").contains(request.getRequestURI())) return true;
+        if ("POST".equals(request.getMethod()) && handler instanceof HandlerMethod method
+                && method.getMethod().getDeclaringClass() == ContentProcessingController.class
+                && method.getMethod().getName().equals("revoke")
+                && REVOKE_GRANT.matcher(request.getRequestURI()).matches()) return true;
 
         if (excludePaths.contains(request.getRequestURI())) {
             return true;

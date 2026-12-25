@@ -1,0 +1,509 @@
+{
+  "fixture_sha256": "7c9a067c6c001647379e117dd0c82f5b4d8a27a8347e9c68469d63108730ca11",
+  "source_sha256": "76375d496af58cd1d06a8c9d650d61832264c27f4f41646df94020601a101c8c",
+  "today": "2026-12-25",
+  "model": false,
+  "publish": false,
+  "sessions": 16,
+  "turns": 25,
+  "results": {
+    "clarified": 10,
+    "denied": 1,
+    "delivered": 3,
+    "unmet": 1,
+    "no_media": 1
+  },
+  "cases": [
+    {
+      "case": 1,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请说明要查哪个视频的弹幕数和日期。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 2,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请说明要查哪个视频的弹幕数和日期。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 3,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "FAILED",
+          "error": "FORBIDDEN",
+          "hint": null,
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "denied"
+    },
+    {
+      "case": 4,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "analyze_video_content",
+            "prepare_comment_draft"
+          ],
+          "draft": "DRAFT",
+          "receipts": [
+            {
+              "kind": "video",
+              "videoId": 1001,
+              "startMs": 0,
+              "endMs": 75000
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1002,
+              "date": "2026-12-24",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        }
+      ],
+      "result": "delivered"
+    },
+    {
+      "case": 5,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请选择最近 30 天内已经结束的一个自然日，可填写昨天、前天或 YYYY-MM-DD。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "unmet"
+    },
+    {
+      "case": 6,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "analyze_video_content"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "video",
+              "videoId": 1001,
+              "startMs": 0,
+              "endMs": 75000
+            }
+          ],
+          "low_claim": false
+        }
+      ],
+      "result": "delivered"
+    },
+    {
+      "case": 7,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "prepare_feedback_materials",
+            "generate_feedback_report"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "feedback",
+              "videoId": 1001,
+              "start": "2026-12-18T11:09:38",
+              "end": "2026-12-25T11:09:38",
+              "sources": [
+                "COMMENT"
+              ]
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请说明这一天需要查询哪个视频的什么数据。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 8,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "analyze_video_content"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "video",
+              "videoId": 1001,
+              "startMs": 4000,
+              "endMs": 8000
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请说明这一天需要查询哪个视频的什么数据。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 9,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_video_metrics",
+            "query_video_metrics"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-23",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            },
+            {
+              "kind": "daily",
+              "videoId": 1001,
+              "date": "2026-12-24",
+              "metric": "bullet_count",
+              "value": 128,
+              "timezone": "Asia/Shanghai",
+              "complete": true
+            }
+          ],
+          "low_claim": false
+        },
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请说明需要查询的视频、指标和日期。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 10,
+      "turns": [
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请选择要查询弹幕数、分析观众反馈、概括视频内容，还是准备评论或弹幕草稿。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 11,
+      "turns": [
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请选择要查询弹幕数、分析观众反馈、概括视频内容，还是准备评论或弹幕草稿。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 12,
+      "turns": [
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "请提供最近 30 天内的有效时间范围，或明确选择全部留存弹幕。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 13,
+      "turns": [
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "来源条件冲突，请重新说明任务以及需要的评论、弹幕或画面。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 14,
+      "turns": [
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "视频编号有冲突或无效。请指定一个视频编号，例如“视频1001”。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "clarified"
+    },
+    {
+      "case": 15,
+      "turns": [
+        {
+          "status": "SUCCEEDED",
+          "error": null,
+          "hint": null,
+          "reply": false,
+          "tools": [
+            "query_danmaku"
+          ],
+          "draft": null,
+          "receipts": [
+            {
+              "kind": "overview",
+              "videoId": 1001,
+              "start": "2026-12-18T11:09:38",
+              "end": "2026-12-25T11:09:38",
+              "total": 120
+            }
+          ],
+          "low_claim": false
+        }
+      ],
+      "result": "delivered"
+    },
+    {
+      "case": 16,
+      "turns": [
+        {
+          "status": "NEEDS_INPUT",
+          "error": null,
+          "hint": "当前没有配置对话模型，暂时不能完成这个对话请求。可以改用已启用的视频或反馈分析。",
+          "reply": false,
+          "tools": [],
+          "draft": null,
+          "receipts": [],
+          "low_claim": false
+        }
+      ],
+      "result": "no_media"
+    }
+  ]
+}

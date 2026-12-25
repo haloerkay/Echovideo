@@ -51,6 +51,11 @@ class Step:
         if self.name not in catalog.allowed(*session.active) & (session.plan.tools | catalog.GENERAL):
             raise AgentError("TOOL_NOT_AVAILABLE")
         functions = catalog.definitions({self.name, "ask_clarification"}, session.plan.skills)
+        # Expanding the 2,000-character question into a constrained-decoding
+        # grammar can prevent either tool from loading. The immutable host
+        # schema still bounds the question before it is admitted.
+        clarify = next(f["function"] for f in functions if f["function"]["name"] == "ask_clarification")
+        clarify["parameters"]["properties"]["question"].pop("maxLength", None)
         definition = next(f["function"] for f in functions if f["function"]["name"] == self.name)
         schema = definition["parameters"]
         props = schema["properties"]
@@ -58,13 +63,28 @@ class Step:
         schema["properties"] = {k: v for k, v in props.items() if k in available}
         for key, value in self.args.items():
             props[key]["enum"] = [value]
-        if "items" in self.fields and (count := session.scope.get("item_count")):
-            props["items"].update(minItems=count, maxItems=count)
+            # Bound values are already defined by the plan and its prompt.
+            props[key].pop("description", None)
+        if "items" in self.fields:
+            items = props["items"]
+            if count := session.scope.get("item_count"):
+                items.update(minItems=count, maxItems=count)
+            entry = items["items"]
+            fields = entry["properties"]
+            if session.audience:
+                topics = session.facts[session.audience]["topics"]
+                fields["feedback_topic_id"]["enum"] = [topic["id"] for topic in topics]
+            else:
+                del fields["feedback_topic_id"]
+            if "playback_ms" in fields:
+                source = session.facts[session.vision]
+                fields["playback_ms"].update(minimum=source["startMs"], maximum=source["endMs"] - 1)
+            entry["required"] = sorted(fields)
         schema["required"] = sorted(set(schema["required"]) | self.args.keys())
         schema["additionalProperties"] = False
         return functions
 
-    def check(self, batch):
+    def check(self, batch, session):
         if len(batch) != 1:
             raise AgentError("INVALID_TOOL_CALL")
         _, name, args = batch[0]
@@ -76,6 +96,14 @@ class Step:
             args.get(key) != value for key, value in self.args.items()
         ):
             raise AgentError("TASK_CONSTRAINT_VIOLATION")
+
+        # A provider may ignore the dynamic schema even when its wire format
+        # is valid. Reject unbound topic IDs and timestamps before dispatch.
+        if "items" in self.fields:
+            functions = self.schemas(session)
+            params = next(f["function"]["parameters"] for f in functions if f["function"]["name"] == name)
+            if catalog.argument_issue(params, args):
+                raise AgentError("TASK_CONSTRAINT_VIOLATION")
 
     def prompt(self, session, messages):
         action = {"name": self.name, "arguments": self.args}
@@ -93,7 +121,15 @@ class Step:
         if session.active:
             instruction += catalog.GUIDES[session.plan.skill]
         content = instruction + "\n" + json.dumps(action, ensure_ascii=False, separators=(",", ":"))
-        return [{"role": "system", "content": content}, *messages[1:]]
+        context = messages[1:]
+        if session.svc.settings.model_structured and not (
+            self.fields or session.corrections or session.transient
+        ):
+            # All arguments are bound by host receipts. Do not send earlier
+            # results again or let a previous call compete with this step.
+            # Free-form drafts and recovery still get their evidence/errors.
+            context = [{"role": "user", "content": session.task.message}]
+        return [{"role": "system", "content": content}, *context]
 
 
 def next_step(session):

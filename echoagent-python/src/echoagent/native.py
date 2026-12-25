@@ -258,7 +258,7 @@ class Session:
             step = guided.next_step(self)
             if step is None:
                 raise AgentError("NO_PROGRESS")
-            step.check(batch)
+            step.check(batch, self)
         days = set(self.metrics)
         for _, name, args in batch:
             if (name, args) in self.completed:

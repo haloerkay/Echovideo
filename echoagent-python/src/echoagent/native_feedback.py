@@ -147,6 +147,9 @@ async def execute(ctx, start):
             task = replace(task, context={**task.context, "videoId": vid})
         return await audience.execute(svc, task)
     job = native.feedback.job
+    if job["phase"] == "WAITING_AUTH":
+        # The RUNNING -> WAITING_OPERATION transition saved this job atomically.
+        raise AgentError("WAITING_AUTH")
     await persist(svc.store, owner, job)
     try:
         state = await svc.graph.ainvoke(start, context=ctx)

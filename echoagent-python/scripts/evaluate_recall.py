@@ -13,7 +13,7 @@ from echoagent.feedback.index import validate
 from echoagent.feedback.vectors import _ordered
 
 MODEL = "BAAI/bge-small-zh-v1.5"
-GROUPS = ["reference_v7", "holdout_v8", "blind_v8", "final_v8"]
+GROUPS = ["reference_v7", "holdout_v8", "blind_v8", "final_v8", "dev_v9", "blind_v9"]
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 

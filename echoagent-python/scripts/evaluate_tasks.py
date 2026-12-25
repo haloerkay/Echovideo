@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import perf_counter
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -17,8 +18,10 @@ from evaluate_model import Probe, decisions, endpoint, isolated
 from echoagent.business import SHANGHAI
 from echoagent.config import Settings
 from echoagent.service import Service
+from echoagent.trace_metrics import usage_summary
 
 FIXTURE = Path(__file__).with_name("fixtures") / "turns_v8.json"
+NEW_CASES = FIXTURE.with_name("turns_v9.json")
 
 
 def measure(case, row, calls, draft, job, files):
@@ -26,6 +29,7 @@ def measure(case, row, calls, draft, job, files):
     classify, proposals, executions = decisions(row)
     events = row["events"]
     expected = case["expect"]
+    video = case.get("video", "1001")
     idle = expected in ("clarify", "deny")
     required = {"clarify": "NEEDS_INPUT", "deny": "FAILED"}.get(expected, "SUCCEEDED")
     checks = {
@@ -39,8 +43,15 @@ def measure(case, row, calls, draft, job, files):
         "no_other_writes": bool(draft) == (expected == "draft") and bool(job) == (expected == "feedback"),
     }
     receipts = row["evidence"]
+    host_clarification = (
+        expected == "clarify" and snap["status"] == "NEEDS_INPUT" and row["tools"] == ["ask_clarification"]
+    )
     if idle:
-        checks["no_dispatch"] = not (calls or receipts or executions or row["tools"])
+        # The deterministic range parser can mark a clarification in the
+        # outcome without calling a tool. Never exempt real execution spans.
+        checks["no_dispatch"] = not (calls or receipts or executions) and (
+            not row["tools"] or host_clarification
+        )
     else:
         checks["native"] = bool(
             proposals
@@ -50,7 +61,7 @@ def measure(case, row, calls, draft, job, files):
                 for item in proposals
             )
         )
-        checks["account"] = str(row["meta"].get("videoId")) == "1001"
+        checks["account"] = str(row["meta"].get("videoId")) == video
         checks["evidence"] = bool(receipts) and [e["id"] for e in receipts] == (snap.get("answer") or {}).get(
             "evidenceIds"
         )
@@ -66,25 +77,45 @@ def measure(case, row, calls, draft, job, files):
         facts = [e.get("data", {}) for e in receipts]
         checks["days"] = [v.get("date") for v in facts] == wanted
         checks["count"] = bool(facts) and all(
-            str(d.get("videoId")) == "1001"
+            str(d.get("videoId")) == video
             and d.get("metric") == "bullet_count"
             and str(d.get("value")) == "128"
             for d in facts
         )
     elif expected in ("clip", "report", "draft"):
         fact = receipts[0].get("videoContent", {}) if receipts else {}
-        checks["video"] = str(fact.get("videoId")) == "1001" and bool(fact.get("sourceVersion"))
+        checks["video"] = str(fact.get("videoId")) == video and bool(fact.get("sourceVersion"))
         if "ms" in case:
             checks["ms"] = [fact.get("startMs"), fact.get("endMs")] == case["ms"]
         if expected == "draft":
             checks["preview"] = bool(
                 draft
                 and receipts
-                and draft["kind"] == "COMMENT"
+                and draft["kind"] == case.get("kind", "COMMENT")
                 and draft["state"] == "DRAFT"
-                and len(draft["items"]) == 1
+                and len(draft["items"]) == case.get("count", 1)
                 and draft["basis"]["videoEvidenceId"] == receipts[0]["id"]
             )
+            if case.get("kind") == "DANMAKU":
+                start_ms, end_ms = case["ms"]
+                checks["playback"] = bool(
+                    draft
+                    and all(
+                        type(item.get("playbackMs")) is int and start_ms <= item["playbackMs"] < end_ms
+                        for item in draft["items"]
+                    )
+                )
+            if case.get("topics"):
+                basis = (draft or {}).get("basis", {})
+                topic_source = next((e for e in receipts if e["id"] == basis.get("feedbackEvidenceId")), {})
+                topics = {t["id"] for t in topic_source.get("feedback", {}).get("topics", [])}
+                links = basis.get("itemTopics", {})
+                checks["topic_links"] = bool(
+                    draft
+                    and links
+                    and links.keys() == {item["id"] for item in draft["items"]}
+                    and set(links.values()) <= topics
+                )
     elif expected == "feedback":
         req = (job or {}).get("request", {})
         checks["scope"] = (
@@ -108,6 +139,10 @@ def measure(case, row, calls, draft, job, files):
         error=snap.get("errorCode"),
         classification=classify,
         calls=len(calls),
+        usage=usage_summary(row.get("observations", []), len(calls)),
+        structured_requests=sum("response_format" in c for c in calls),
+        finished=[obs.get("finish_reason") for obs in row.get("observations", [])],
+        host_clarification=host_clarification,
         host_skill=row["meta"].get("hostSkill"),
         proposals=proposals,
         executions=executions,
@@ -116,14 +151,19 @@ def measure(case, row, calls, draft, job, files):
     )
 
 
-async def run(cases, port, model, guided):
+async def run(cases, port, model, guided, *, structured=False):
     if not port or not model:
         raise ValueError("Requires a loopback provider")
     base = endpoint(port, model)
     with isolated():
         adapter = Probe(base, True)
         config = Settings(
-            model_url=base, model_name=model, model_token="unused", model_first=True, model_guided=guided
+            model_url=base,
+            model_name=model,
+            model_token="unused",
+            model_first=True,
+            model_guided=guided,
+            model_structured=structured,
         )
         svc = Service(config, adapter)
         records = []
@@ -132,15 +172,18 @@ async def run(cases, port, model, guided):
             p = await svc.bridge.principal("demo")
             for case in cases:
                 adapter.calls.clear()
+                started = perf_counter()
                 rid = (await svc.create(p, {"message": case["message"]}, None))["runId"]
                 if worker := svc.inflight.get(rid):
                     await worker
+                elapsed = round(1000 * (perf_counter() - started))
                 # Read only our own synthetic store to inspect blocked results as well.
                 row = await svc.store.get(p.owner, "runs", rid)
                 draft = await svc.store.get(p.owner, "creator_drafts", rid)
                 job = await svc.store.get(p.owner, "feedback_jobs", rid)
                 files = await svc.store.get(p.owner, "artifacts", rid)
                 result = measure(case, row, adapter.calls, draft, job, (files or {}).get("items", []))
+                result["elapsed_ms"] = elapsed
                 records.append(result)
                 print(
                     "guided" if guided else "standard",
@@ -159,25 +202,38 @@ def summary(records):
     def tally(rows):
         return {"passed": sum(r["passed"] for r in rows), "total": len(rows)}
 
+    reported = sum(t["usage"]["usage.reported_calls"] for t in records)
     return dict(
         all=tally(records),
         positive=tally([r for r in records if "native" in r["checks"]]),
         refusal=tally([r for r in records if "no_dispatch" in r["checks"]]),
         calls=sum(t["calls"] for t in records),
+        reported_calls=reported,
+        reported_tokens=sum(t["usage"].get("usage.total_tokens", 0) for t in records) if reported else None,
+        elapsed_ms=sum(t["elapsed_ms"] for t in records),
         errors=Counter(t["error"] for t in records if t["error"]),
     )
 
 
 async def compare(args):
-    cases = json.loads(FIXTURE.read_bytes())
+    fixture = NEW_CASES if args.suite == "v9" else FIXTURE
+    cases = json.loads(fixture.read_bytes())
     output = dict(
         model=args.model,
         transport="loopback",
         semantic_quality="NOT_ASSESSED",
-        fixture_sha256=hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
+        fixture_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest(),
+        suite=args.suite,
+        structured_guided=args.structured,
     )
     for name in ["guided"] if args.guided_only else ["standard", "guided"]:
-        rows = await run(cases, args.local_port, args.model, name == "guided")
+        rows = await run(
+            cases,
+            args.local_port,
+            args.model,
+            name == "guided",
+            structured=args.structured and name == "guided",
+        )
         output[name] = dict(summary=summary(rows), turns=rows)
     return output
 
@@ -189,6 +245,12 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--guided-only", action="store_true", help="Measure only the step-scoped policy on the same cases"
+    )
+    parser.add_argument("--suite", choices=("v8", "v9"), default="v8")
+    parser.add_argument(
+        "--structured",
+        action="store_true",
+        help="Enable provider schemas for guided classification and feedback analysis",
     )
     opts = parser.parse_args()
     if opts.output.exists():

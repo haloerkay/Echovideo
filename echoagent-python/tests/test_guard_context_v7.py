@@ -123,15 +123,15 @@ async def test_conversation_type_is_for_display_only(env):
     assert (await svc.store.get(p.owner, "runs", rid))["snapshot"]["task"] is None
 
 
-@pytest.mark.parametrize("legacy", ["echovideo-python-v7", "echovideo-python-v7.1"])
-async def test_incompatible_v7_snapshots_never_replan_or_cross_restore(env, legacy):
+@pytest.mark.parametrize("legacy", ["echovideo-python-v7", "echovideo-python-v7.1", "echovideo-python-v8"])
+async def test_legacy_snapshots_never_replan_or_cross_restore(env, legacy):
     from echoagent.contracts import AgentError
 
     run, svc, _, _ = env
     row = await run("写一个故事", "春回大地。")
     snap = row["snapshot"]
     policy = snap["executionPolicy"]
-    assert policy["semanticsVersion"] == "echovideo-python-v8"
+    assert policy["semanticsVersion"] == "echovideo-python-v9"
     policy["semanticsVersion"] = legacy
     snap["status"] = "QUEUED"
     with pytest.raises(AgentError, match="EXECUTION_POLICY_CHANGED"):

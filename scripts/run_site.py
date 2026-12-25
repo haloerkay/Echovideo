@@ -203,6 +203,11 @@ def run(args):
         command = [PYTHON, "-m", "echoagent.webdemo", FRONT / "dist"]
         if args.require_visual:
             command.append("--require-visual")
+        if args.local_port is not None:
+            command.extend(["--local-port", str(args.local_port), "--model", args.model])
+            if args.structured:
+                command.append("--structured")
+            print(f"本地模型 {args.model}，消息和演示材料将送到 127.0.0.1:{args.local_port}。")
         start("Vue + Python 本地演示", AGENT, command, env, [8210])
         return "http://127.0.0.1:8210/agent"
     if not dev:
@@ -312,7 +317,24 @@ def main():
         action="store_true",
         help="Ask before generating a feedback-only report in assistant",
     )
+    parser.add_argument("--local-port", type=int, help="assistant 模式使用的本机模型服务端口")
+    parser.add_argument("--model", help="本机模型服务中已加载的模型名称")
+    parser.add_argument(
+        "--structured", action="store_true", help="对支持 JSON Schema 的本机模型启用分类和报告结构约束"
+    )
     args = parser.parse_args()
+    if args.local_port is not None or args.model is not None or args.structured:
+        if args.mode != "assistant":
+            parser.error("本机模型选项仅适用于 assistant")
+        sys.path.insert(0, str(AGENT / "src"))
+        from echoagent.local_provider import demo_options
+
+        try:
+            demo_options(args.local_port, args.model, args.structured, 8210)
+        except ValueError as exc:
+            parser.error(str(exc))
+        finally:
+            sys.path.pop(0)
     if args.mode != "assistant" and args.require_visual:
         parser.error("--require-visual 仅适用于 assistant")
     if args.mode != "dev" and args.agent:

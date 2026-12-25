@@ -708,6 +708,9 @@ async def execute(svc, task: Task) -> Outcome:
 async def _execute_job(svc, task, message, video_id, *, literal=None, source=None):
     p = task.principal
     job = await svc.store.get(p.owner, JOBS, task.run_id)
+    # A confirmed handoff authorizes and saves its own verified chunks. A
+    # fresh request must not leave an analysis job behind on scope denial.
+    pending_admission = not job and not source
     if not job:
         selection = scope.parse(message)
         if not source and (selection.conflict or not selection.sources):
@@ -749,7 +752,8 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
                     return _pending(
                         task, message, "请指定一个完整的画面区间，例如00:02到00:06，最长120秒。", video_id
                     )
-        await persist(svc.store, p.owner, job)
+        if source:
+            await persist(svc.store, p.owner, job)
     else:
         if not recoverable(job):
             raise AgentError("OPERATION_RESULT_UNKNOWN")
@@ -765,6 +769,9 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
         if datetime.now(UTC) >= datetime.fromisoformat(job["deadline"]):
             raise AgentError("DEADLINE_EXCEEDED")
         await svc.bridge.require(p, video_id)
+        if pending_admission:
+            await persist(svc.store, p.owner, job)
+            pending_admission = False
         result = await _process(svc, task, job, message, literal=literal)
         await svc.bridge.require(p, video_id)
         job.update(
@@ -776,6 +783,8 @@ async def _execute_job(svc, task, message, video_id, *, literal=None, source=Non
         return result
     except AgentError as exc:
         expired = exc.code in ("UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH")
+        if pending_admission and not expired:
+            raise
         if expired and uncertain(job):
             job.update(phase="FAILED", error_code="OPERATION_RESULT_UNKNOWN")
             await persist(svc.store, p.owner, job)

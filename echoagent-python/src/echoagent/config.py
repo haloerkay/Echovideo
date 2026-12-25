@@ -33,8 +33,11 @@ class Settings:
     max_pending: int = 200
     memory_embedding_verify_topic: bool = False
     model_guided: bool = False
+    model_structured: bool = False
 
     def __post_init__(self):
+        if self.model_structured and not self.model_guided:
+            raise ValueError("ECHO_MODEL_STRUCTURED requires ECHO_MODEL_GUIDED=1")
         if self.model_guided and not self.model_first:
             raise ValueError("ECHO_MODEL_GUIDED requires ECHO_MODEL_FIRST=1")
         if not self.database.startswith(("mysql+asyncmy://", "sqlite+aiosqlite://")):
@@ -91,6 +94,7 @@ class Settings:
             model_discovery=get("ECHO_MODEL_DISCOVERY") == "1",
             model_first=get("ECHO_MODEL_FIRST") == "1",
             model_guided=get("ECHO_MODEL_GUIDED") == "1",
+            model_structured=get("ECHO_MODEL_STRUCTURED") == "1",
             model_stream=get("ECHO_MODEL_STREAM") == "1",
             live_chat=get("ECHO_LIVE_CHAT") == "1",
             feedback_require_visual=get("ECHO_FEEDBACK_REQUIRE_VISUAL") == "1",

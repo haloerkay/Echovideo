@@ -56,6 +56,8 @@ def policy(settings, choice, now, deadline):
             "feedbackRequireVisual": settings.feedback_require_visual,
         },
     }
+    if settings.model_structured:
+        limits["foreground"]["structuredOutputs"] = "v1"
     if settings.model_guided:
         limits["foreground"]["guidedTools"] = True
     if settings.share_preferences and settings.memory_embedding_port:

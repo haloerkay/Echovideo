@@ -30,7 +30,7 @@ async def bounded_lines(response):
         yield data.decode("utf-8")
 
 
-async def assemble(response, publish=None, *, first_token=None):
+async def assemble(response, publish=None, *, first_token=None, on_finish=None):
     pending = ""
     emitted = 0
     last = None
@@ -96,6 +96,9 @@ async def assemble(response, publish=None, *, first_token=None):
                     first_token = None
                 call["function"][key] += piece
         finish = item.get("finish_reason")
+    # A complete event stream can still be truncated by the provider.
+    if ended and on_finish:
+        on_finish(finish, usage)
     if not ended or finish not in ("stop", "tool_calls") or bool(calls) != (finish == "tool_calls"):
         raise AgentError("INCOMPLETE_MODEL_RESPONSE")
     if publish and pending:

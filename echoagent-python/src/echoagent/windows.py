@@ -19,7 +19,7 @@ _FULL = re.compile(
 # “评论弹幕全部一起带着” quantifies sources. Only an unqualified “全部”
 # or a direct request for retained history can remove the collection bound.
 _ALL_RETAINED = re.compile(r"在(?:全部|所有)的|(?:全部|所有)(?=\s*(?:留存|[，,。！？!?]|$))")
-_RECENT = re.compile(
+PERIOD = re.compile(
     r"(?:最近|近|过去)\s*(?:这\s*)?(\d+|[一二两三四五六七八九十]{1,3}|半)\s*(?:个)?(天|周|月)"
 )
 _WEEK = re.compile(r"(?:这|本)(?:周|礼拜)(?!\s*(?:一(?!共)|[二三四五六日天末0-9]))")
@@ -56,10 +56,11 @@ _SOURCE_DAY = (
 SOURCE_TIME = (
     rf"(?>{_FULL.pattern}|{_SPOKEN_RANGE.pattern}|{_DOT_RANGE.pattern}|{_SOURCE_DAY}(?:{_TO}{_SOURCE_DAY})?)"
 )
-_UNKNOWN = re.compile(
+UNRESOLVED = re.compile(
     r"明天|后天|本月|这个月|上月|下月|下周|上周|这周|本周|近几天|前几天|最近|过去|上个?月|(?:周|星期|礼拜)[一二三四五六日天末]"
     r"|[零〇一二两三四五六七八九十0-9]+\s*[年月日号]|\d{1,4}[/.]\d{1,2}[/.]\d{1,2}"
     r"|昨晚|前晚|昨夜|今早|今晚|昨晨|早晨|凌晨|上午|中午|下午|傍晚|晚上|早上|今年|去年|前年|明年|上礼拜|下礼拜|周末"
+    r"|午后|清晨|半夜|正午|夜里|白天|晚间|早间|[早晚]高峰|[0-9一二两三四五六七八九十]\s*时"
     r"|这几天|这些天|前些天|早些时候|近期|近来|前一?阵子|(?:前|前一|这|近)段时间|月底|月初"
     r"|(?:前|这|头|首|最初)\s*[0-9一二两三四五六七八九十几]+\s*天|[0-9一二两三四五六七八九十]+\s*天前"
 )
@@ -99,7 +100,7 @@ def freeze_relative(text, selected_at, *, overridden):
     """Carry a single accepted rolling window across a title clarification."""
     if not selected_at:
         return text
-    period = _RECENT.search(text) or _WEEK.search(text)
+    period = PERIOD.search(text) or _WEEK.search(text)
     if not period:
         return text
     try:
@@ -144,13 +145,13 @@ def _parse(text, now):
     today = now.replace(hour=0, minute=0, second=0)
     dates = re.findall(_DATE, text)
     relative = re.findall(_RELATIVE, re.sub(r"不包?含今天", "", text))
-    recent = list(_RECENT.finditer(text))
+    recent = list(PERIOD.finditer(text))
     week = _WEEK.search(text)
     full = _FULL.search(text)
-    unparsed = _RECENT.sub("", text)
+    unparsed = PERIOD.sub("", text)
     unparsed = _WEEK.sub("", unparsed)
     residue = re.sub(_DATE, " ", unparsed)
-    if _UNKNOWN.search(residue):
+    if UNRESOLVED.search(residue):
         raise ValueError
     if _PARTIAL_DATE.search(residue) or re.search(r"[0-9]\s*[:：]\s*[0-9]", text):
         from .video.playback import without_ranges

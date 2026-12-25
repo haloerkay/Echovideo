@@ -1,5 +1,7 @@
 # Python 运行追踪与 Trace Studio
 
+[第九轮](ROUND9.md)增加 `model.finish_reason`。仅保留服务返回的有限类别，不记录自由文本。截断时即使收到形似完整的参数，也会停止本次执行。若有用量回执，已报告的用量仍计入预算。缺少该字段不表示请求成功。
+
 [第八轮](ROUND8.md)可用 `model.expected_tool`、`model.selected_tools`、`model.validation`、`model.issues` 区分当前允许的步骤、模型提案、准入和错误类别。实际执行另看工具跨度，交付另看证据和产物。主机预读技能没有模型调用。字段由 [trace_metrics.model_attributes](../echoagent-python/src/echoagent/trace_metrics.py) 导出，不记录提案参数。
 
 [第七轮补强](ROUND7-INTEGRATION.md)在普通问答的元数据中增加 `responsePlan`，以数字、布尔值及状态记录格式约束和可见长度。条目数需要人工确认。模型评测分开统计分类、工具提案、准入和执行，失败交付的 `tools` 可能为空。请结合工具执行记录判断。

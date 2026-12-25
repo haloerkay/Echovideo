@@ -69,6 +69,16 @@ async def prepare(state: State, runtime: Runtime[Context]):
         return {"branch": target}
     runtime.context.native = native = Session(svc, t, plan)
     if plan.waiting:
+        # The next ledger transition also creates the job. Authorize its scope
+        # before persisting it, and still recheck during execution and delivery.
+        try:
+            await svc.check_meta(t.principal, plan.access)
+        except AgentError as exc:
+            if exc.code not in {"UNAUTHORIZED", "AUTH_CONTEXT_EXPIRED", "WAITING_AUTH"}:
+                raise
+            # Preserve the sealed request for renewal, without starting a
+            # planner or taking a snapshot under the expired credentials.
+            native.feedback.job.update(phase="WAITING_AUTH", error_code=exc.code)
         # The intent pass belongs to this same run. Seal its cost with the
         # native job so that recovery never repeats it or resets the budget.
         if (meter := usage.get()) and meter.calls:

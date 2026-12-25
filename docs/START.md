@@ -28,6 +28,18 @@ python3 scripts/run_site.py assistant --require-visual --skip-build
 
 只在本机使用。此入口在 8210 端口托管 Vue 正式构建，给浏览器植入固定的演示账号 `demo`。若该地址已有其他登录信息，请改用独立浏览器窗口。服务重启会清空内存任务。支持助手与 Trace 页面，其他网站功能请使用完整开发站点。模型和业务相关的环境变量不会传给演示服务。
 
+### 接入本机模型
+
+先确认本机推理服务支持 Chat Completions、工具调用和 `tool_choice=required`。以下示例假设已在 18477 端口加载对应别名，且服务还支持 JSON Schema 和 `parallel_tool_calls=false`。首次启动不加 `--skip-build`。
+
+```sh
+python3 scripts/run_site.py assistant --local-port 18477 --model Qwen2.5-1.5B-Instruct --structured
+```
+
+`--local-port` 和 `--model` 必须成对使用。只支持 `127.0.0.1` 上的独立端口。启动器不会下载或拉起模型。若服务不支持结构化输出，去掉 `--structured`，仍然保留分步工具。启动器的 `--check` 只检查环境和参数。服务不可达、格式不兼容或模型放弃执行时，可能得到失败或澄清。
+
+可以输入“视频1002开头那段在演啥呀？”再打开追踪页，分别查看意图判断、工具执行与最后的证据。这里用的仍是演示资料，未接入真实视觉分析。用户输入、对话上下文和工具材料可能发往指定进程，请只连接可信服务，勿填入敏感信息。关闭入口后重新运行不带模型参数的 `assistant` 可回到默认演示。[实测和限制](ROUND9.md)
+
 ## 完整开发站点
 
 请使用隔离的开发环境。原站点有真实写入和消息消费能力，不能连接生产库、线上队列或真实用户数据。先按 [站点部署说明](../EchoVideo/docs/DEPLOYMENT.md) 准备以下服务，启动器不会安装中间件、导入 SQL、创建用户或清空旧库。

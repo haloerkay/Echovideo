@@ -1,6 +1,6 @@
 # EchoAgent Python 服务
 
-**0.8.0** · [第八轮对照与复验命令](../docs/ROUND8.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v8`。旧数据升级前先核对执行策略和历史授权。
+**0.9.0** · [第九轮对照与复验命令](../docs/ROUND9.md) · [双端对照](../docs/DIALOGUE_EVAL.md)。新受理使用 `echovideo-python-v9`。旧数据升级前先核对执行策略和历史授权。
 
 使用 FastAPI、LangGraph、HTTPX、SQLAlchemy。启动和试用见[仓库入口](../README.md)。服务默认采用单写进程和内存 SQL，适合本机对照。使用文件库可复现重启时的状态变化。
 
@@ -18,6 +18,7 @@
 | ECHO_MODEL_URL、ECHO_MODEL_NAME、ECHO_MODEL_TOKEN | 三项同时设置，地址以服务前缀为准，例如 https://provider.example/v1。会向服务商发起 chat/completions 请求。可能产生费用。未配置时使用确定性业务分支 |
 | ECHO_MODEL_CATALOG | 本地 JSON 文件，格式见 [models.example.json](../EchoVideo/agent/models.example.json)。与单模型三项互斥。只在本地受信目录配置。新任务读取最新版本，旧任务按已选版本继续，无法复原时停止 |
 | ECHO_MODEL_GUIDED | 默认 0。设为 1 需要同时启用 ECHO_MODEL_FIRST。对可冻结条件的任务分步提供工具，每步仍要校验模型提案。[范围、失败与回退](../docs/NATIVE.md) |
+| ECHO_MODEL_STRUCTURED | 默认 0。需同时启用 FIRST、GUIDED，且服务支持 `response_format.json_schema`。限制口语意图和反馈主题提案。分步模式下，固定参数的步骤缩短上下文并请求单次工具调用，宿主继续校验。[本地体验](../docs/START.md#接入本机模型) |
 | ECHO_MODEL_FIRST、ECHO_MODEL_STREAM | 分别设为 1 后启用[原生工具](../docs/NATIVE.md)与提供商 SSE。模型优先模式下，部分口语请求会多一次计费的意图判断，详见[第七轮](../docs/ROUND7.md)。默认仅在最终文本通过检查后向浏览器提交分段事件 |
 | ECHO_LIVE_CHAT | 默认 0。与 ECHO_MODEL_STREAM 同时打开后，符合条件的简短日常对话实时输出。中途失败时用户可能已看到部分文字，最终结果以 ANSWER 和 DONE 为准 |
 | ECHO_MODEL_DISCOVERY | 设为 1 才查询默认提供商的 /models。成功缓存十分钟，失败返回空列表并缓存三十秒。发现的参数不覆盖预算 |

@@ -118,7 +118,7 @@ class Rejected(AgentError):
         self.duplicate = duplicate
 
 
-def _check(rule, value, path="$"):
+def argument_issue(rule, value, path="$"):
     """Return the first invalid declared path and reason without echoing any unknown key."""
     kind = rule["type"]
     if kind == "object":
@@ -131,13 +131,13 @@ def _check(rule, value, path="$"):
             if key not in value:
                 return f"{path}.{key}", "REQUIRED"
         for key, item in value.items():
-            if issue := _check(props[key], item, f"{path}.{key}"):
+            if issue := argument_issue(props[key], item, f"{path}.{key}"):
                 return issue
     elif kind == "array":
         if not isinstance(value, list) or not rule["minItems"] <= len(value) <= rule["maxItems"]:
             return path, "INVALID_ARRAY"
         for i, item in enumerate(value):
-            if issue := _check(rule["items"], item, f"{path}[{i}]"):
+            if issue := argument_issue(rule["items"], item, f"{path}[{i}]"):
                 return issue
     elif kind == "integer":
         if type(value) is not int or not rule["minimum"] <= value <= rule.get("maximum", MAX_LONG):
@@ -201,7 +201,7 @@ def validate(batch, active, *, skills=None, permitted=None):
                 raise AgentError("TOOL_NOT_AVAILABLE")
             args = json.loads(raw, object_pairs_hook=_unique)
             prepared.append((cid, name, args))
-            issue = _check(BASELINE["tools"][name]["inputSchema"], args)
+            issue = argument_issue(BASELINE["tools"][name]["inputSchema"], args)
             if issue:
                 issues.append({"call_index": len(prepared) - 1, "path": issue[0], "code": issue[1]})
                 continue

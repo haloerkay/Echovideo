@@ -1,6 +1,23 @@
 # EchoVideo 工程交接 · 2026-12-25
 
-**最新接手点**　分支 `haloerkay/round8`，Python 0.8.0，基于[第七轮整合](https://github.com/haloerkay/Echovideo/commit/9b74692a38ef1c9c69aa55b1ee73189f4d935483)。请先读[第八轮实测、已知缺口与复验命令](docs/ROUND8.md)。Java 网站、原版 Agent、Vue 和 Python 服务都在本仓库。保留对照端，未合并主线或切换流量。
+**最新接手点**　分支 `haloerkay/round9`，Python 0.9.0，基于[第八轮 da4a3e3](https://github.com/haloerkay/Echovideo/commit/da4a3e3270eb03e45b5ded13b03ad0ae93db6ec5)。先读[第九轮实测、失败项与复验命令](docs/ROUND9.md)。Java 网站、原版 Agent、Vue 和 Python 服务仍是仓库内的独立源码。未合并主线或切换流量。
+
+```sh
+git clone --branch haloerkay/round9 https://github.com/haloerkay/Echovideo.git
+cd Echovideo
+git log -1 --oneline
+git diff --stat da4a3e3..HEAD
+python3 scripts/run_site.py assistant
+```
+
+- 默认入口不需要模型密钥。使用合成数据和固定演示账号，内存记录随进程退出清空。需要验证模型提案时可以[用同一套 Vue 页面接入本机模型](docs/START.md#接入本机模型)。服务需要自己提供，启动器不下载权重。
+- 新运行采用 `echovideo-python-v9`。升级前排空旧队列、保留原配置和快照。先看 [Service.restore](echoagent-python/src/echoagent/service.py#L126-L180)，不要通过改写旧版本号恢复或重放工具。分步模式、结构化输出和本机向量服务默认关闭。
+- [业务联调](docs/ROUND9-BUSINESS.md)覆盖服务专用令牌撤销、媒体换版和重启。实际部署时需同步更新网站端拦截器。沿用原有的 Redis 会话寿命，投产前应单独确认。前端源码保持不变。
+- 先看[多轮对照](docs/ROUND9-DIALOGUE.md)和[偏好召回](docs/ROUND9-RECALL.md)的独立样本。下一轮优先核对复合交付、日期连续追问、真实音视频依据和建议质量。已经看过的样本只做回归，另准备新样本检验泛化能力。
+
+## 第八轮历史接手点
+
+**第八轮**　分支 `haloerkay/round8`，Python 0.8.0，基于[第七轮整合](https://github.com/haloerkay/Echovideo/commit/9b74692a38ef1c9c69aa55b1ee73189f4d935483)。请先读[第八轮实测、已知缺口与复验命令](docs/ROUND8.md)。Java 网站、原版 Agent、Vue 和 Python 服务都在本仓库。保留对照端，未合并主线或切换流量。
 
 ```sh
 git clone --branch haloerkay/round8 https://github.com/haloerkay/Echovideo.git

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..contracts import AgentError
 from ..model import usage
+from ..structured import schema_format
 from .index import flight, framed
 from .materials import MODEL_INSTRUCTION, Proposal, Proposals, normalized
 from .snapshot import _unique, compact
@@ -49,13 +50,26 @@ def policy(svc):
     }
     model = svc.model
     return mode, framed(
-        "staged-analysis-v2",
+        "staged-analysis-v2-structured-v1"
+        if getattr(model, "structured", False) and mode == "single"
+        else "staged-analysis-v2",
         getattr(model, "name", None),
         getattr(model, "url", None),
         getattr(model, "limit", None),
         getattr(model, "stream", None),
         compact(config),
     )
+
+
+def topic_schema(items):
+    """Derive the provider contract from the same validator used on replay."""
+    schema = Proposals.model_json_schema()
+    topic = schema.pop("$defs")["Proposal"]
+    members = topic["properties"]["members"]
+    members["items"]["enum"] = [item["id"] for item in items]
+    members["maxItems"] = len(items)
+    schema["properties"]["topics"]["items"] = topic
+    return schema_format("feedback_topics", schema)
 
 
 class Calls:
@@ -140,6 +154,12 @@ class Calls:
             raise AgentError("DEADLINE_EXCEEDED")
         before = (meter.calls, meter.tokens) if meter else (0, 0)
         reservation = len(body.encode()) + len(system.encode()) + 4096
+        options = {}
+        if name == "proposal" and getattr(self.svc.model, "structured", False):
+            items = json.loads(body)
+            if items:
+                options["response_format"] = topic_schema(items)
+                reservation += len(json.dumps(options, ensure_ascii=False).encode())
         if job["model_calls"] >= 16:
             raise AgentError("MODEL_CALL_BUDGET_EXCEEDED")
         if job["charged_tokens"] + reservation > 64000:
@@ -151,7 +171,7 @@ class Calls:
         )
         await self.save()
         try:
-            output = await self.svc.model.complete(system, body)
+            output = await self.svc.model.complete(system, body, **options)
         finally:
             if meter:
                 job["model_calls"] += meter.calls - before[0] - 1

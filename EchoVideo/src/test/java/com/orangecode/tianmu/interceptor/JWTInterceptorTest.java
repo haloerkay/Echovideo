@@ -1,5 +1,6 @@
 package com.orangecode.tianmu.interceptor;
 
+import com.orangecode.tianmu.agentbridge.ContentProcessingController;
 import com.orangecode.tianmu.application.CurrentUser;
 import com.orangecode.tianmu.utils.JwtUtil;
 import org.junit.jupiter.api.*;
@@ -8,6 +9,7 @@ import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.method.HandlerMethod;
 import java.util.Base64;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
@@ -82,6 +84,28 @@ class JWTInterceptorTest {
             assertFalse(interceptor.preHandle(new MockHttpServletRequest("GET",path),new MockHttpServletResponse(),new Object()));
         }
         assertFalse(interceptor.preHandle(new MockHttpServletRequest("POST","/api/internal/agent/notes-processing/other"),new MockHttpServletResponse(),new Object()));
+    }
+
+    @Test void onlyExactGrantRevocationReachesTheServiceTokenControllerWithoutUserAuthentication() throws Exception {
+        var controller = mock(ContentProcessingController.class);
+        var handler = new HandlerMethod(controller, "revoke", String.class, java.util.UUID.class);
+        String prefix = "/api/internal/agent/content-processing/grants/";
+        String route = prefix + java.util.UUID.randomUUID() + "/revoke";
+        var request = new MockHttpServletRequest("POST", route);
+        request.setAttribute(CurrentUser.ATTRIBUTE, 43L);
+        assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), handler));
+        assertNull(request.getAttribute(CurrentUser.ATTRIBUTE));
+        assertFalse(interceptor.preHandle(request, new MockHttpServletResponse(), new Object()));
+        for (String method : List.of("GET", "PUT", "DELETE")) {
+            var other = new MockHttpServletRequest(method, route);
+            assertFalse(interceptor.preHandle(other, new MockHttpServletResponse(), handler));
+        }
+        for (String path : List.of(prefix + "not-a-uuid/revoke", prefix + "1-2-3-4-5/revoke",
+                route + "/", route + "/other", route.replace("/revoke", "/issue"))) {
+            var other = new MockHttpServletRequest("POST", path);
+            assertFalse(interceptor.preHandle(other, new MockHttpServletResponse(), handler));
+        }
+        verifyNoInteractions(values);
     }
 
     @Test void missingOrInvalidTokenCannotPopulateIdentity() throws Exception {

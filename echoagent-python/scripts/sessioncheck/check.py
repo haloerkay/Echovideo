@@ -48,7 +48,7 @@ def wait_for(process, ready, name):
 
 
 @contextmanager
-def mysql(home, work):
+def mysql(home, work, processor=None):
     """No existing server, defaults file, client login path or database is used."""
     data = work / "db"
     data.mkdir()
@@ -89,7 +89,13 @@ def mysql(home, work):
         "GRANT ALL ON bridgecheck.* TO 'fixture'@'127.0.0.1';\n"
         "GRANT SHUTDOWN ON *.* TO 'fixture'@'127.0.0.1';\n"
         f"CREATE USER 'reader'@'127.0.0.1' IDENTIFIED BY '{reader}';\n"
-        "GRANT SELECT ON bridgecheck.* TO 'reader'@'127.0.0.1';\n",
+        "GRANT SELECT ON bridgecheck.* TO 'reader'@'127.0.0.1';\n"
+        + (
+            f"CREATE USER 'processor'@'127.0.0.1' IDENTIFIED BY '{processor}';\n"
+            "GRANT SELECT,INSERT,UPDATE ON bridgecheck.* TO 'processor'@'127.0.0.1';\n"
+            if processor
+            else ""
+        ),
         encoding="ascii",
     )
     bootstrap.chmod(0o600)
@@ -190,7 +196,7 @@ def compile_site(jdk, work, classpath_file=None):
 
 
 @contextmanager
-def website(java, work, port, reader, sql, redis):
+def website(java, work, port, reader, sql, redis, media=None):
     password = secrets.token_hex(16)
     subprocess.run(
         [*java, "seed"],
@@ -218,6 +224,7 @@ def website(java, work, port, reader, sql, redis):
     env = {
         **os.environ,
         **(redis.site_env() if redis else {}),
+        **(media.env if media else {}),
         "SITE_PORT": str(port),
         "SITE_READER_PASSWORD": reader,
         "JWT_SECRET_BASE64": base64.b64encode(secrets.token_bytes(48)).decode(),
@@ -268,13 +275,13 @@ def login(url, uid, password):
     return {"Authorization": "Bearer " + data["token"]}
 
 
-def finish(client, path):
+def finish(client, path, *, calls=0):
     stream = client.get(path + "/events").raise_for_status()
     events = [json.loads(line[5:]) for line in stream.iter_lines() if line.startswith("data:")]
     assert [e["sequence"] for e in events] == list(range(1, len(events) + 1))
     assert sum(e["type"] == "DONE" for e in events) == 1 and events[-1]["type"] == "DONE"
     snapshot = client.get(path).raise_for_status().json()
-    assert snapshot["totalModelCalls"] == 0
+    assert snapshot["totalModelCalls"] == calls, (snapshot["errorCode"], snapshot["totalModelCalls"])
     return snapshot, events
 
 
@@ -483,7 +490,11 @@ def main():
         type=Path,
         help="Start a disposable redis-server with its adjacent redis-cli. Omit for mock sessions.",
     )
+    parser.add_argument("--minio-server", type=Path, help="Disposable MinIO for the extra media checks")
+    parser.add_argument("--ffmpeg", type=Path, help="FFmpeg executable for the silent synthetic clip")
     args = parser.parse_args()
+    if (args.minio_server or args.ffmpeg) and not (args.minio_server and args.ffmpeg and args.redis_server):
+        parser.error("Media checks require --ffmpeg, --minio-server and --redis-server together")
     for key in list(os.environ):
         if key.startswith(("ECHO_", "MYSQL", "SPRING_", "AGENT_", "SITE_", "REDIS")) or key.lower().endswith(
             "_proxy"
@@ -508,13 +519,28 @@ def main():
         sessions = (
             SessionRedis(args.redis_server, work, unused_port()) if args.redis_server else nullcontext()
         )
+        media_store = nullcontext()
+        if args.minio_server:
+            if __package__:
+                from .media_probe import media, verify_media
+            else:
+                from media_probe import media, verify_media
+
+            media_store = media(work, args.minio_server, args.ffmpeg, unused_port())
         java = compile_site(args.jdk_home.resolve(), work, args.site_classpath_file)
         with (
             sessions as redis,
-            mysql(args.mysql_home.resolve(), work) as (port, reader, sql),
-            website(java, work, port, reader, sql, redis) as (url, password),
+            media_store as objects,
+            mysql(
+                args.mysql_home.resolve(), work, objects.env["SITE_PROCESSOR_PASSWORD"] if objects else None
+            ) as (port, reader, sql),
+            website(java, work, port, reader, sql, redis, objects) as (url, password),
         ):
             verify(work, url, password, sql, redis)
+            if objects:
+                verify_media(
+                    work, url, sql, objects, login(url, 43, password), login(url, 88, password), finish
+                )
 
 
 if __name__ == "__main__":

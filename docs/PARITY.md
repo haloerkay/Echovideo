@@ -1,6 +1,6 @@
 # EchoVideo 助手功能对照
 
-2026-12-25 · [第八轮结果](ROUND8.md) · [整合复验与已知差异](ROUND7-INTEGRATION.md) · [第七轮开发进展](ROUND7.md) · [启动与环境](START.md) · [第六轮基线](ROUND6.md) · [第五轮对照记录](ROUND5.md) · [离线评测](EVALUATION.md)
+2026-12-25 · [第九轮结果](ROUND9.md) · [第八轮结果](ROUND8.md) · [整合复验与已知差异](ROUND7-INTEGRATION.md) · [第七轮开发进展](ROUND7.md) · [启动与环境](START.md) · [第六轮基线](ROUND6.md) · [第五轮对照记录](ROUND5.md) · [离线评测](EVALUATION.md)
 
 **当前能独立演示，能与 Java 业务桥联调，尚未证明可以等价替换整套线上服务。** 视频社区、播放器、业务鉴权、弹幕和真实写入继续使用仓库内的 Java 网站与 Vue 前端。以下只评估 Java Agent 到 Python Agent 的替换。网站原有能力不计入移植成果，设计稿里尚未落地的目标也不计作缺失。
 
@@ -9,7 +9,7 @@
 | 入口 | 数据来自哪里 | 成功后能证明什么 |
 | --- | --- | --- |
 | [静态预览](../scripts/run_site.py) · `preview` | 仓库里的视频与预录问答 | 页面和素材可以打开。回放中的模型回答不代表本次执行了模型 |
-| [本地助手](../echoagent-python/src/echoagent/webdemo.py) · `assistant` | Vue 正式构建、Python 服务、演示账号和合成数据 | 可发起新任务、获取事件、生成报告、查看记忆或模拟确认草稿。重启清空内存数据 |
+| [本地助手](../echoagent-python/src/echoagent/webdemo.py) · `assistant` | Vue 正式构建、Python 服务、演示账号和合成数据 | 可发起新任务、获取事件、生成报告、查看记忆或模拟确认草稿。重启清空内存数据。可[另接本机模型](START.md#接入本机模型)检查真实提案 |
 | [开发站点](START.md#完整开发站点) · `dev` | Java 网站和中间件，按启动参数选 Python 或 Java Agent | 需独立配置开发库、登录和业务服务。自由聊天、音画理解等另有模型依赖。Python 开发启动器强制关闭真实发布 |
 
 [Java 演示适配器](../EchoVideo/agent/src/main/java/com/tianmu/agent/demo/DemoAdapters.java#L19-L35)按 profile 使用模拟身份、目录和任务识别。实际网站通过 [BusinessAdapters](../EchoVideo/agent/src/main/java/com/tianmu/agent/adapters/business/BusinessAdapters.java#L25) 接入。另有 [persistent 配置](../EchoVideo/agent/src/main/resources/application-persistent.yml)控制独立存储。比如原版纯 demo 不能直接验证完整个人记忆，缺画面时的演示回答也不能代表接入真实视觉模型后的表现。
