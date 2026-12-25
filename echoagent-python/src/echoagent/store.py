@@ -47,9 +47,12 @@ async def uninterrupted(operation):
 class Tx:
     def __init__(self, conn):
         self.conn = conn
+        self.task = asyncio.current_task()
         self.changed_runs = set()
 
     async def execute(self, statement, parameters=None):
+        if self.task is None or self.task is not asyncio.current_task():
+            raise AgentError("INVALID_TRANSACTION", 409)
         return await uninterrupted(self.conn.execute(statement, parameters))
 
     @staticmethod
@@ -93,6 +96,7 @@ class Tx:
 
 class Store:
     def __init__(self, url):
+        self.current_tx = None
         self.engine = create_async_engine(url, hide_parameters=True)
         self.lock = asyncio.Lock()
         self.file = None
@@ -169,7 +173,12 @@ class Store:
                     ).scalar_one()
                     if active != 1:
                         raise AgentError("STORAGE_FENCED", 409)
-                yield tx
+                self.current_tx = tx
+                try:
+                    yield tx
+                finally:
+                    self.current_tx = None
+                    tx.task = None
                 await uninterrupted(self._commit(tx))
             except BaseException:
                 await uninterrupted(self.conn.rollback())

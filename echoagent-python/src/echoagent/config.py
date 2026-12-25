@@ -39,8 +39,11 @@ class Settings:
     memory_vectors: bool = False
     memory_embedding_dimensions: int | None = None
     memory_consolidation: bool = False
+    worker_leases: bool = False
 
     def __post_init__(self):
+        if type(self.worker_leases) is not bool:
+            raise ValueError("Invalid worker lease option")
         if not all(
             type(flag) is bool
             for flag in (self.generative_digest, self.memory_vectors, self.memory_consolidation)
@@ -148,5 +151,6 @@ class Settings:
             if (dims := get("ECHO_MEMORY_EMBEDDING_DIMENSIONS"))
             else None,
             memory_consolidation=get("ECHO_MEMORY_CONSOLIDATION") == "1",
+            worker_leases=get("ECHO_WORKER_LEASES") == "1",
             background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )

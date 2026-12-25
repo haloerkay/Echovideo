@@ -19,6 +19,7 @@ from .store import Store
 from .targets import VideoAccess
 from .task_view import EXPERIMENTS, PROJECTED, task_view
 from .video import start_workers, stop_workers
+from .worker_lease import WorkerLeases
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ class Service:
         self.store = Store(settings.database)
         self.sse = SSEHub()
         self.store.on_run_commit = self.sse.notify
+        self.leases = WorkerLeases(self.store, settings.worker_leases)
         self.vault = Vault(self.store, settings)
         self.ledger = Ledger(self.store, settings)
         self.client = httpx.AsyncClient(
