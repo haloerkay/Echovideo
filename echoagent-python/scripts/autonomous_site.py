@@ -31,17 +31,54 @@ GROUPS = {
     "reverse_order": (("把视频1001昨天、前天两天的弹幕数按这个顺序列给我。", 1001, (1, 2)),),
 }
 MODEL = "https://offline.invalid/v1"
+REFERENCES = {
+    "missing_target": (
+        ("统计前天这一天的弹幕总条数。", None, ()),
+        ("视频1002，按刚才的日期。", 1002, (2,)),
+    ),
+    "first_date": (
+        ("查视频1001前天的弹幕数。", 1001, (2,)),
+        ("刚说的视频昨天呢？", 1001, (1,)),
+        ("最早那次查的日期。", 1001, (2,)),
+    ),
+    "first_video": (
+        ("查视频1001昨天的弹幕数。", 1001, (1,)),
+        ("查视频1002前天的弹幕数。", 1002, (2,)),
+        ("最初那条视频，还是前天。", 1001, (2,)),
+    ),
+}
+
+
+def catalog_oracle(sql):
+    """Same title on a different account must neither leak nor create ambiguity."""
+    sql("""
+        UPDATE video SET title='海岸云层' WHERE video_id=1001;
+        UPDATE video SET title='海岸日落' WHERE video_id IN (1002,2001);
+    """)
+    titles = {}
+    for line in sql("SELECT video_id,user_id,title FROM video WHERE is_delete=0").splitlines():
+        vid, uid, title = line.split("\t")
+        titles[int(vid)] = (int(uid), title)
+    assert titles[2001] == (88, "海岸日落")
+    selectors = {"unique": "海岸日落", "multiple": "海岸", "empty": "雪山"}
+    pages = {
+        name: dict(query=q, ids=sorted(v for v, (u, title) in titles.items() if u == 43 and q in title))
+        for name, q in selectors.items()
+    }
+    assert [page["ids"] for page in pages.values()] == [[1002], [1001, 1002], []]
+    return pages
 
 
 class SiteTransport(httpx.AsyncHTTPTransport):
     """Only site traffic reaches the network. Never pass the site's login to the model."""
 
-    def __init__(self, relay, grants):
+    def __init__(self, relay, grants, *, catalog=None):
         super().__init__(trust_env=False)
         self.origin = httpx.URL(relay)
         if self.origin.scheme != "http" or self.origin.host != "127.0.0.1" or not self.origin.port:
             raise ValueError("The disposable site relay must be local")
         self.grants = grants
+        self.catalog = catalog
         self.model = MockStrongModel()
         self.blocked = 0
         self.calls = []
@@ -57,7 +94,9 @@ class SiteTransport(httpx.AsyncHTTPTransport):
                 if data.get("tools"):
                     [call] = reply.json()["choices"][0]["message"]["tool_calls"]
                     name = call["function"]["name"]
-                    assert name in {"read_skill", "query_video_metrics", "ask_clarification"}
+                    assert name in {"read_skill", "query_video_metrics", "ask_clarification"} or (
+                        self.catalog is not None and name == "search_my_videos"
+                    )
                     kind = name
                 self.calls.append(kind)
                 return reply
@@ -89,25 +128,68 @@ def passed(row, video, ordered):
     )
 
 
-def evaluate(client, transport, owner, other, today, days, counts, reads, grants):
+def extended_passed(row, video, page, clarification):
+    if row["model_calls"] != len(row["calls"]) or row["catalog"] != ([page] if page else []):
+        return False
+    if page:
+        calls = [c for c in row["calls"] if c != "read_skill"]
+        unique = page["ids"][0] if len(page["ids"]) == 1 else None
+        actions = ["catalog", "metric"] if video else ["catalog"]
+        if (
+            row["planning"] != "autonomous"
+            or unique != video
+            or row["completed"] != actions
+            or calls != ["proposal", "search_my_videos"] + (["query_video_metrics"] if video else [])
+        ):
+            return False
+    if video:
+        return passed(row, video, False)
+    return (
+        row["status"] == "NEEDS_INPUT"
+        and not (row["error"] or row["answer"] or row["observed"] or row["reads"])
+        and bool(clarification)
+        and "2001" not in clarification
+        and (
+            all(str(vid) in clarification for vid in page["ids"])
+            if page
+            else row["planning"] == "clarify" and row["calls"] == ["proposal"]
+        )
+    )
+
+
+def evaluate(client, transport, owner, other, today, days, counts, reads, grants, *, pages=None):
     svc = client.app.state.service
     principal = client.portal.call(svc.bridge.principal, owner["Authorization"].removeprefix("Bearer "))
     assert principal.user == "43"
     rows = []
-    for group, questions in GROUPS.items():
-        session = None
+    groups = GROUPS.copy()
+    if pages:
+        groups.update(REFERENCES)
+        for name, page in pages.items():
+            message = f"先按标题查我的视频“{page['query']}”，再取它昨天的弹幕数。"
+            groups[name] = (
+                (message, page["ids"][0], (1,)) if len(page["ids"]) == 1 else (message, None, ()),
+            )
+    for group, questions in groups.items():
+        session = reply = None
+        page = (pages or {}).get(group)
         for i, (message, video, offsets) in enumerate(questions, 1):
             reads.clear()
             grants.clear()
             transport.calls.clear()
+            if pages:
+                transport.catalog.clear()
             body = {"message": message}
             if session:
                 body["sessionId"] = session
+            if reply:
+                body["replyToRunId"] = reply
             created = client.post(BASE + "/runs", json=body)
             assert created.status_code == 202, (group, i, created.status_code)
             snap, events = terminal(client, created)
             assert snap["turnSeq"] == i and (not session or session == snap["sessionId"])
             session = snap["sessionId"]
+            reply = snap["runId"] if snap["status"] == "NEEDS_INPUT" else None
             assert datetime.fromisoformat(snap["createdAt"]).astimezone(SHANGHAI).date() == today
             evidence = facts(client, snap)
             assert [r["id"] for r in evidence] == (snap.get("answer") or {}).get("evidenceIds", [])
@@ -126,7 +208,7 @@ def evaluate(client, transport, owner, other, today, days, counts, reads, grants
                 "error",
             }
             if mode == "autonomous":
-                assert saved["planning"]["intent"] == "metric"
+                assert saved["planning"]["intent"] == ("compound" if page else "metric")
             row = dict(
                 case=f"{group}.{i}",
                 status=snap["status"],
@@ -140,7 +222,14 @@ def evaluate(client, transport, owner, other, today, days, counts, reads, grants
                 reads=reads.copy(),
                 creator=[list(g) for g in sorted(grants)],
             )
-            row["passed"] = passed(row, video, group in {"order", "reverse_order"})
+            if group in GROUPS:
+                assert not transport.catalog
+                row["passed"] = passed(row, video, group in {"order", "reverse_order"})
+            else:
+                row.update(
+                    catalog=transport.catalog.copy(), completed=saved.get("compound", {}).get("completed")
+                )
+                row["passed"] = extended_passed(row, video, page, snap["clarification"])
             print(row["case"], mode, row["status"], row["error"], row["calls"], row["passed"], flush=True)
             rows.append(row)
     return rows
@@ -154,11 +243,15 @@ def run(args, work):
         check.website(java, work, port, reader, sql, redis) as (site, password),
     ):
         today, days, counts = daily_probe.fixture(sql)
+        pages = catalog_oracle(sql) if args.extended else None
+        catalog = [] if args.extended else None
         owner, other = (check.login(site, uid, password) for uid in (43, 88))
         redis.verify_session(43, owner)
         redis.verify_session(88, other)
         reads, grants, rejected = [], set(), []
-        with serving(compare_agents.observer(site, owner, other, reads, grants, rejected)) as relay:
+        with serving(
+            compare_agents.observer(site, owner, other, reads, grants, rejected, catalog=catalog)
+        ) as relay:
             config = Settings(
                 bridge_url=relay + "/api",
                 model_url=MODEL,
@@ -170,9 +263,11 @@ def run(args, work):
                 autonomous=True,
             )
             assert not config.allow_publish
-            transport = SiteTransport(relay, grants)
+            transport = SiteTransport(relay, grants, catalog=catalog)
             with TestClient(build_app(config, transport), headers=owner) as client:
-                rows = evaluate(client, transport, owner, other, today, days, counts, reads, grants)
+                rows = evaluate(
+                    client, transport, owner, other, today, days, counts, reads, grants, pages=pages
+                )
             assert not rejected and not transport.blocked, "Rejected traffic in isolated site test"
         assert datetime.now(SHANGHAI).date() == today
         report = dict(
@@ -189,7 +284,7 @@ def run(args, work):
             passed=sum(r["passed"] for r in rows),
             total=len(rows),
             autonomous_deliveries=sum(r["passed"] and bool(r["expected"]) for r in rows),
-            denials=sum(r["passed"] and not r["expected"] for r in rows),
+            denials=sum(r["passed"] and r["error"] == "FORBIDDEN" for r in rows),
             metric_requests=sum(len(r["reads"]) for r in rows),
             plan_requests=sum(r["calls"].count("proposal") for r in rows),
             fallback_turns=sum(r["planning"] == "host_fallback" for r in rows),
@@ -198,6 +293,12 @@ def run(args, work):
             foreign_snapshot_404=len(rows),
             turns=rows,
         )
+        if pages:
+            report.update(
+                sql_catalog=pages,
+                catalog_requests=sum(len(r.get("catalog", [])) for r in rows),
+                clarifications=sum(r["passed"] and r["status"] == "NEEDS_INPUT" for r in rows),
+            )
         raw = json.dumps(report)
         assert not any(
             secret in raw
@@ -214,6 +315,9 @@ def run(args, work):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument(
+        "--extended", action="store_true", help="Also verify metric references and title selection"
+    )
     for key in ("jdk-home", "mysql-home", "redis-server", "output"):
         cli.add_argument("--" + key, type=Path, required=True)
     args = cli.parse_args(argv)

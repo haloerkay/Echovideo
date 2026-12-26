@@ -106,3 +106,78 @@ def test_report_no_overwrite(probe, monkeypatch, tmp_path):
     assert json.loads(path.read_bytes())["passed"] == 0
     with pytest.raises(SystemExit):
         probe.main(args)
+
+
+@pytest.mark.parametrize("ids", [[], [1001, 1002]])
+def test_extended_no_metric_after_ambiguous_or_empty_catalog(probe, ids):
+    page = dict(query="海岸", ids=ids)
+    row = dict(
+        status="NEEDS_INPUT",
+        planning="autonomous",
+        error=None,
+        answer=False,
+        calls=["proposal", "search_my_videos"],
+        model_calls=2,
+        completed=["catalog"],
+        observed=[],
+        reads=[],
+        catalog=[page],
+    )
+    prompt = "请指定唯一的视频编号 " + " ".join(map(str, ids))
+    assert probe.extended_passed(row, None, page, prompt)
+    assert not probe.extended_passed(row, None, page, prompt + " 2001")
+    if ids:
+        assert not probe.extended_passed(row, None, page, "请指定唯一的视频编号")
+    for changed in (
+        dict(catalog=[]),
+        dict(catalog=[dict(page, ids=[2001])]),
+        dict(reads=[[1001, "2026-12-25"]]),
+        dict(completed=["catalog", "metric"]),
+        dict(calls=row["calls"] + ["query_video_metrics"], model_calls=3),
+    ):
+        assert not probe.extended_passed({**row, **changed}, None, page, prompt)
+
+
+def test_extended_unique_requires_correct_order_and_fresh_grant(probe):
+    page = dict(query="海岸日落", ids=[1002])
+    expected = [[1002, "2026-12-25", 1]]
+    row = dict(
+        status="SUCCEEDED",
+        planning="autonomous",
+        error=None,
+        answer=True,
+        expected=expected,
+        calls=["proposal", "search_my_videos", "query_video_metrics"],
+        model_calls=3,
+        completed=["catalog", "metric"],
+        observed=expected,
+        reads=[expected[0][:2]],
+        creator=[[1002, True]],
+        catalog=[page],
+    )
+    assert probe.extended_passed(row, 1002, page, None)
+    for changed in (
+        dict(creator=[]),
+        dict(calls=["proposal", "query_video_metrics", "search_my_videos"]),
+        dict(completed=["catalog"]),
+        dict(catalog=[dict(page, ids=[1002, 2001])]),
+    ):
+        assert not probe.extended_passed({**row, **changed}, 1002, page, None)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_catalog_relay_rejects_non_owner_without_disclosing_tokens(probe, capsys, enabled):
+    from fastapi.testclient import TestClient
+
+    owner = {"Authorization": "Bearer owner-test"}
+    other = {"Authorization": "Bearer second-test"}
+    rejected, pages = [], []
+    app = probe.compare_agents.observer(
+        "http://127.0.0.1:1/api", owner, other, [], set(), rejected, catalog=pages if enabled else None
+    )
+    with TestClient(app) as client:
+        result = client.get("/api/internal/agent/my-videos", headers=other)
+    assert result.status_code == 403 and not pages and rejected
+    captured = capsys.readouterr()
+    for token in (owner["Authorization"], other["Authorization"]):
+        assert token not in str((captured.out, captured.err, result.text, rejected))

@@ -59,7 +59,7 @@ def agent(args, work, bridge):
     return serve("java", work, cmd, env, port, "/actuator/health/readiness")
 
 
-def observer(site, owner, other, reads, grants, rejected):
+def observer(site, owner, other, reads, grants, rejected, *, catalog=None):
     """Record only authorized synthetic target IDs, days and metric reads. Never expose credentials."""
 
     @asynccontextmanager
@@ -70,6 +70,8 @@ def observer(site, owner, other, reads, grants, rejected):
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
     safe = {"principal": "GET", "metrics": "GET", "authorize": "POST", "authorize-readable": "POST"}
+    if catalog is not None:
+        safe["my-videos"] = "GET"
 
     @app.api_route("/api/internal/agent/{name:path}", methods=["GET", "POST"])
     async def relay(name: str, request: Request):
@@ -79,6 +81,12 @@ def observer(site, owner, other, reads, grants, rejected):
             return Response(status_code=403)
         payload = await request.body()
         params = request.query_params
+        if name == "my-videos":
+            if auth != owner["Authorization"] or reads:
+                rejected.append("unexpected catalog request")
+                return Response(status_code=403)
+            assert len(params.multi_items()) == 3 and set(params) == {"query", "offset", "limit"}
+            assert params["query"] and params["offset"] == "0" and params["limit"] == "10"
         if name == "metrics":
             assert params["metric"] == "bullet_count" and auth == owner["Authorization"]
             assert date.fromisoformat(params["date"]).isoformat() == params["date"]
@@ -93,6 +101,13 @@ def observer(site, owner, other, reads, grants, rejected):
         if name == "authorize" and auth == owner["Authorization"] and result.status_code == 200:
             allowed = set(map(int, result.json()["videoIds"]))
             grants.update((int(v), int(v) in allowed) for v in json.loads(payload)["videoIds"])
+        if name == "my-videos":
+            assert result.status_code == 200
+            page = result.json()
+            ids = sorted(int(item["videoId"]) for item in page["items"])
+            assert page["hasMore"] is False and int(page["nextOffset"]) == len(ids)
+            catalog.append(dict(query=params["query"], ids=ids))
+            grants.clear()  # The subsequent metric needs a creator check after this page.
         if result.status_code >= 500:
             rejected.append("bridge unavailable")
         return Response(result.content, status_code=result.status_code, media_type="application/json")
