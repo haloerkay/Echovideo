@@ -78,7 +78,10 @@ async def tick(svc, cursor):
     # In combined mode live website credentials stay with the local producer.
     if svc.settings.process_role == "worker" or not svc.bridge.base_url:
         await poll_indexes(svc)
-    pending = await svc.store.scan("_", "active")
+    available = svc.settings.workers - len(svc.inflight)
+    if available <= 0:
+        return cursor
+    pending = await svc.store.due("_", "active", ready=True, limit=min(256, available), rotate=True)
     ids = sorted(rid for rid, item in pending.items() if not item.get("paused"))
     if not ids:
         return 0

@@ -502,7 +502,7 @@ async def flush(svc):
     if svc._trace_flush.locked():
         return
     async with svc._trace_flush:
-        backlog = await svc.store.scan(*OUTBOX)
+        backlog = await svc.store.due(*OUTBOX, limit=BATCH_LIMIT, rotate=True)
         now = datetime.now(UTC)
         batch = []
         for rid, entry in backlog.items():

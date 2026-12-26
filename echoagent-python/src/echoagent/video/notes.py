@@ -68,7 +68,7 @@ async def find(v, p, identity, jid, creating, key):
         if not jid and creating:
             check(len(v.pending_notes) < 18, "CAPACITY_EXCEEDED", 429)
             if v.svc.leases.enabled:
-                check(len(await tx.scan(*ACTIVE)) < 18, "CAPACITY_EXCEEDED", 429)
+                check(len(await tx.queue_owners(*ACTIVE, 18)) < 18, "CAPACITY_EXCEEDED", 429)
             jid = str(uuid4())
             context = {**identity, "tenantId": p.tenant, "userId": p.user}
             job = {
@@ -154,7 +154,7 @@ async def handle(v, p, vid, jid, operation, key, version):
 
 async def poll_notes(v):
     store = v.svc.store
-    for jid, ref in (await store.scan(*ACTIVE)).items():
+    for jid, ref in (await store.due(*ACTIVE, limit=18, rotate=True)).items():
         if jid in v.pending_notes:
             continue
         owner = ref["owner"]

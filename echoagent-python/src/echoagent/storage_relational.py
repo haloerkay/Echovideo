@@ -19,6 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.exc import IntegrityError
 
+from . import storage_due
 from .contracts import AgentError
 from .ledger import ACTIVE, fingerprint, stamp
 from .store import Tx
@@ -326,7 +327,9 @@ class RelationalTx(Tx):
 
     async def put(self, owner, ns, key, value):
         if ns not in CORE:
-            return await super().put(owner, ns, key, value)
+            await super().put(owner, ns, key, value)
+            await storage_due.sync(self, owner, ns, key, value)
+            return
         require(
             ns == "runs"
             and isinstance(value, VersionedRun)
@@ -357,10 +360,18 @@ class RelationalTx(Tx):
 
     async def delete(self, owner, ns, key):
         if ns not in CORE:
+            await storage_due.discard(self, owner, ns, key)
             return await super().delete(owner, ns, key)
         require(ns == "runs", "STORAGE_VERSION_CONFLICT")
         await self.execute(delete(runs).where(runs.c.owner == owner, runs.c.run_id == key))
         self.changed_runs.add((owner, key))
+
+    async def queue_owners(self, owner, ns, limit):
+        require(storage_due.SCOPES.get(ns) == owner and limit > 0)
+        queue = storage_due.queue
+        return list(
+            (await self.execute(select(queue.c.owner).where(queue.c.queue == ns).limit(limit))).scalars()
+        )
 
     async def page(self, owner, sid, before):
         # Avoid reading session membership or authorizing turns beyond this cursor.

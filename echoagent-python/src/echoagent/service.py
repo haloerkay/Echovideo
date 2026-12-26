@@ -165,7 +165,7 @@ class Service:
             if self.vault.backend and asyncio.get_running_loop().time() >= sweep_at:
                 await self.vault.sweep()
                 sweep_at = asyncio.get_running_loop().time() + 60
-            for rid, info in (await self.store.scan("_", "active")).items():
+            for rid, info in (await self.store.due("_", "active", rotate=True)).items():
                 if datetime.fromisoformat(info["deadline"]) <= datetime.now(UTC):
                     try:
                         await self.ledger.stop(info["owner"], rid, code="DEADLINE_EXCEEDED")
@@ -252,7 +252,7 @@ class Service:
             for token in ("demo", "demo-alice", "demo-bob", "other"):
                 p = await self.bridge.principal(token)
                 demo[p.owner] = p
-        for rid, info in (await self.store.scan("_", "active")).items():
+        async for rid, info in self.store.pending_runs():
             owner = info["owner"]
             row = await self.store.get(owner, "runs", rid)
             status = row["snapshot"]["status"]

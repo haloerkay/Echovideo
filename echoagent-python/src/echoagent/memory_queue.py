@@ -94,7 +94,7 @@ async def _consume(tx, rid, item, enabled):
 
 async def drain(store, enabled=True, *, leases=None):
     # Content mutation, receipt and removal are one local fenced transaction.
-    pending = await store.scan("_", PENDING)
+    pending = await store.due("_", PENDING, limit=MAX_BATCH, rotate=True)
     # Within a batch let the newest correction establish the ordering barrier first.
     batch = sorted(pending, key=lambda key: pending[key]["created"])[:MAX_BATCH]
     taken = 0

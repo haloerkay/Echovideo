@@ -4,6 +4,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import JSON, Column, MetaData, String, Table, delete, insert, inspect, select, text, update
@@ -115,6 +116,10 @@ class Tx:
         )
         return dict(rows.all())
 
+    async def queue_owners(self, owner, ns, limit):
+        entries = (await self.scan(owner, ns)).values()
+        return [entry.get("owner") if isinstance(entry, dict) else None for entry in entries]
+
 
 class Store:
     def __init__(self, url, *, normalized=False, pooled=False, cohort=None):
@@ -150,6 +155,7 @@ class Store:
         self.mysql = self.engine.dialect.name == "mysql"
         self.lease = None
         self.on_run_commit = None
+        self._queue_cursors = {}
 
     @property
     def current_tx(self):
@@ -220,7 +226,11 @@ class Store:
                 if ok != 1:
                     raise AgentError("STORAGE_FENCED", 409)
                 self.lease = await self.conn.scalar(text("SELECT CONNECTION_ID()"))
-            await self._schema(existing)
+            tables = await self._schema(existing)
+            if self.normalized:
+                from .storage_due import install
+
+                await install(self.conn, tables, existing=existing)
             await self.conn.commit()
             if self.pooled:
                 self._keepalive = asyncio.create_task(keepalive(self.conn, self.member))
@@ -230,6 +240,7 @@ class Store:
 
     async def _schema(self, existing, *, preflight=False):
         from . import storage_relational as relational
+        from .storage_due import queue
 
         tables = set(await self.conn.run_sync(lambda conn: inspect(conn).get_table_names()))
         if self.mysql and not self.pooled and "echo_row_locks_v2" in tables:
@@ -239,9 +250,11 @@ class Store:
         core = set(relational.metadata.tables)
         if existing and docs.name not in tables:
             raise AgentError("STORAGE_SOURCE_NOT_FOUND", 404)
-        if not self.normalized and core & tables:
+        if not self.normalized and (core | {queue.name}) & tables:
             raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
         if self.normalized:
+            if existing and queue.name not in tables:
+                raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
             bootstrapping = self.pooled and not existing and docs.name not in tables
             if (existing or core & tables) and not bootstrapping and not (core | {docs.name}) <= tables:
                 raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
@@ -275,11 +288,12 @@ class Store:
                 for table in [*relational.metadata.sorted_tables, docs]:
                     if table.name not in tables:
                         await self.conn.execute(CreateTable(table, if_not_exists=True))
-                return
+                return tables
             if not existing:
                 await self.conn.run_sync(relational.metadata.create_all)
         if not existing:
             await self.conn.run_sync(metadata.create_all)
+        return tables
 
     async def close(self):
         if self.pooled:
@@ -381,6 +395,40 @@ class Store:
     async def scan(self, owner, namespace):
         async with self.transaction() as tx:
             return await tx.scan(owner, namespace)
+
+    async def due(self, owner, namespace, *, limit=64, ready=False, rotate=False):
+        if not self.normalized:
+            return await self.scan(owner, namespace)
+        from .storage_due import micros, page
+
+        key = owner, namespace, ready
+        async with self.transaction() as tx:
+            until = await tx.now_us() if self.pooled else micros(datetime.now(UTC))
+            cursor = self._queue_cursors.get(key) if rotate else None
+            rows, more = await page(tx, owner, namespace, until, limit, after=cursor, ready=ready)
+            if cursor and not rows:
+                rows, more = await page(tx, owner, namespace, until, limit, ready=ready)
+        # Discovery cursors confer no ownership. A held job or incompatible
+        # revision on the first page must not starve later work.
+        if rotate:
+            self._queue_cursors[key] = more
+        return rows
+
+    async def pending_runs(self):
+        if not self.normalized:
+            for item in (await self.scan("_", "active")).items():
+                yield item
+            return
+        from .storage_due import MAX_US, page
+
+        cursor = None
+        while True:
+            async with self.transaction() as tx:
+                rows, cursor = await page(tx, "_", "active", MAX_US, 64, after=cursor)
+            for item in rows.items():
+                yield item
+            if cursor is None:
+                return
 
     async def put(self, owner, namespace, key, value):
         async with self.transaction() as tx:

@@ -181,7 +181,7 @@ class Vault:
 
     async def sweep(self):
         if self.backend:
-            for key, ref in (await self.store.scan("_", "object_gc")).items():
+            for key, ref in (await self.store.due("_", "object_gc", limit=256, rotate=True)).items():
                 if not re.fullmatch("[0-9a-f]{32}", key) or datetime.fromisoformat(
                     ref["after"]
                 ) > datetime.now(UTC):

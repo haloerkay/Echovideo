@@ -269,7 +269,7 @@ async def poll_transcripts(v):
     if v.transcriber.locked():
         return
     async with v.transcriber:
-        jobs = await v.svc.store.scan(*ACTIVE)
+        jobs = await v.svc.store.due(*ACTIVE, rotate=True)
         queue = sorted(
             (item.get("queuedAt", ""), job) for job, item in jobs.items() if item["revision"] == revision(v)
         )

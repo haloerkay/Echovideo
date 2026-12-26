@@ -263,7 +263,10 @@ class Ledger:
                     body.setdefault("context", page)
             if prev:
                 await finish(tx, o, prev, "CANCELLED", "SUPERSEDED")
-            if len(await tx.scan("_", "active")) >= self.settings.max_pending:
+            if (
+                len(await tx.queue_owners("_", "active", self.settings.max_pending))
+                >= self.settings.max_pending
+            ):
                 raise AgentError("CAPACITY_EXCEEDED", 429)
             rid = str(uuid4())
             now = stamp()

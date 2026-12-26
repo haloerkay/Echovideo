@@ -109,9 +109,9 @@ async def request_index(v, p, key, action, source):
         await tx.put(*key, job)
         if svc.leases.enabled:
             jid = job["jobId"]
-            pending = await tx.scan(*QUEUE)
+            owners = await tx.queue_owners(*QUEUE, 18)
             check(
-                len(pending) < 18 and sum(x["owner"] == p.owner for x in pending.values()) < 2,
+                len(owners) < 18 and owners.count(p.owner) < 2,
                 "CAPACITY_EXCEEDED",
                 429,
             )
@@ -142,7 +142,7 @@ def schedule(v, p, key, job):
 
 async def poll_indexes(svc):
     v = video(svc)
-    for jid, record in (await svc.store.scan(*QUEUE)).items():
+    for jid, record in (await svc.store.due(*QUEUE, limit=18, rotate=True)).items():
         if len(v.index_tasks) >= 18:
             return
         owner = record["owner"]

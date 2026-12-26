@@ -23,6 +23,7 @@ from echoagent.config import Settings
 from echoagent.contracts import AgentError
 from echoagent.ledger import event, fingerprint, policy
 from echoagent.service import Service
+from echoagent.storage_due import queue
 from echoagent.storage_relational import CORE, RelationalTx, events, messages, runs
 from echoagent.store import Store, docs
 
@@ -50,7 +51,13 @@ def pilot_url(tmp_path, monkeypatch):
             port, _, sql = stack.enter_context(check.mysql(Path(home).resolve(), Path(work).resolve()))
         assert not sql("SHOW TABLES")
         yield f"mysql+asyncmy://fixture:{password}@127.0.0.1:{port}/bridgecheck"
-        assert set(sql("SHOW TABLES").splitlines()) == {docs.name, runs.name, events.name, messages.name}
+        assert set(sql("SHOW TABLES").splitlines()) == {
+            docs.name,
+            runs.name,
+            events.name,
+            messages.name,
+            queue.name,
+        }
     assert not Path(work).exists()
 
 

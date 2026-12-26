@@ -65,7 +65,8 @@ async def register(conn, cohort):
     gate = mysql_insert(locks).values(name="membership")
     await conn.execute(gate.on_duplicate_key_update(name="membership"))
     group = b"" if cohort is None else b":" + cohort.encode("utf-8")
-    prefix = _MEMBER + sha256(group).hexdigest()[:24] + "."
+    # Older pooled writers don't maintain the due index. Never mix cohorts.
+    prefix = _MEMBER + sha256(b"due-v2:" + group).hexdigest()[:24] + "."
     await prune(conn, exclusive=False, cohort=prefix)
     # MySQL user lock identifiers have a 64-character limit.
     name = prefix + uuid4().hex[:28]
@@ -220,7 +221,13 @@ class PooledTx(RelationalTx):
 
     async def put(self, owner, ns, key, value):
         await self._scope(owner, ns, key)
+        if ns == "notes_job":
+            await self._guard("indexes")
         return await super().put(owner, ns, key, value)
+
+    async def queue_owners(self, owner, ns, limit):
+        await self._scope(owner, ns)
+        return await super().queue_owners(owner, ns, limit)
 
     async def delete(self, owner, ns, key):
         await self._scope(owner, ns, key)
