@@ -1,0 +1,205 @@
+{
+  "idempotency": {
+    "concurrent_posts": 2,
+    "accepted_runs": 1,
+    "conflict": 409,
+    "query": {
+      "events": 5,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "issuer": "api2",
+      "worker": "worker1",
+      "redis_hints": 2,
+      "release_to_next_ms": 234.296,
+      "replayed": 4,
+      "video": 1002,
+      "day": "2026-12-25",
+      "sql": 1,
+      "observed": 1,
+      "bridge_calls": 1
+    }
+  },
+  "metrics": [
+    {
+      "events": 5,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "issuer": "api1",
+      "worker": "worker1",
+      "redis_hints": 2,
+      "release_to_next_ms": 164.547,
+      "replayed": 4,
+      "video": 1001,
+      "day": "2026-12-25",
+      "sql": 4,
+      "observed": 4,
+      "bridge_calls": 1
+    },
+    {
+      "events": 5,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "issuer": "api1",
+      "worker": "worker1",
+      "redis_hints": 2,
+      "release_to_next_ms": 193.691,
+      "replayed": 4,
+      "same_fence_replay": 401,
+      "replay_error": "AUTH_CONTEXT_EXPIRED",
+      "extra_principals": 0,
+      "video": 1001,
+      "day": "2026-12-24",
+      "sql": 2,
+      "observed": 2,
+      "bridge_calls": 1
+    },
+    {
+      "events": 5,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "issuer": "api1",
+      "worker": "worker1",
+      "redis_hints": 2,
+      "release_to_next_ms": 145.153,
+      "replayed": 4,
+      "video": 1001,
+      "day": "2026-12-23",
+      "sql": 0,
+      "observed": 0,
+      "bridge_calls": 1
+    }
+  ],
+  "report": {
+    "events": 13,
+    "done": 1,
+    "status": "SUCCEEDED",
+    "sql_match": true,
+    "issuer": "api1",
+    "worker": "worker1",
+    "redis_hints": 8,
+    "release_to_next_ms": 137.933,
+    "replayed": 12,
+    "comments": 5,
+    "danmaku": 4,
+    "originals": 9,
+    "html": true,
+    "json": true
+  },
+  "isolation": {
+    "resources": [
+      "run",
+      "events",
+      "html",
+      "json"
+    ],
+    "cross_account": [
+      404,
+      404,
+      404,
+      404
+    ],
+    "video_revoked": [
+      403,
+      403,
+      403,
+      403
+    ]
+  },
+  "logout": {
+    "events": 4,
+    "done": 1,
+    "status": "FAILED",
+    "sql_match": true,
+    "after_mtls": true,
+    "stream_close_ms": 70.42,
+    "new_frames": 0,
+    "worker_bridge": 401,
+    "api_read": 401,
+    "metrics": 0
+  },
+  "renewal": {
+    "events": 16,
+    "done": 1,
+    "status": "SUCCEEDED",
+    "sql_match": true,
+    "paused": "WAITING_AUTH",
+    "expired_resume": 401,
+    "renewed": "RESUMED",
+    "same_job": true,
+    "authGeneration": 1,
+    "manifest_unchanged": true,
+    "snapshot_reads": 1,
+    "fence_tokens": [
+      1,
+      2
+    ],
+    "originals": 9
+  },
+  "cancel": {
+    "events": 5,
+    "done": 1,
+    "status": "CANCELLED",
+    "sql_match": true,
+    "before": "WAITING_OPERATION",
+    "artifacts": 0
+  },
+  "takeover": {
+    "events": 13,
+    "done": 1,
+    "status": "SUCCEEDED",
+    "sql_match": true,
+    "killed": "worker1",
+    "replacement": "worker2",
+    "fence_tokens": [
+      1,
+      2
+    ],
+    "takeover_ms": 6059.903,
+    "stale_status": 409,
+    "stale_error": "STALE_WORKER_LEASE",
+    "stale_commit": false,
+    "artifact_ready": 1,
+    "kill_after_mtls": true,
+    "mtls_reissued_to_new_fence": true
+  },
+  "redis_hints": {
+    "frames": 49,
+    "runs": 9,
+    "digest_bytes": 32,
+    "unexpected_payloads": 0
+  },
+  "publication_calls": 0,
+  "credentials": {
+    "tables_scanned": {
+      "agent": 5,
+      "website": 6
+    },
+    "plaintext_sql_matches": 0,
+    "pbkdf2_accounts": 2,
+    "agent_redis_keys": 0,
+    "website_ttl_plaintext_jwt_keys": 2,
+    "redis_persistence": false,
+    "keys_after_logout": 0
+  },
+  "environment": {
+    "mysql": "8.0.45",
+    "redis": "8.12.2",
+    "mode": "business",
+    "site": "Spring MVC",
+    "synthetic_fixture": true,
+    "api": 2,
+    "workers": 2,
+    "mtls": true,
+    "model": false,
+    "allow_publish": false
+  },
+  "cleanup": {
+    "children_stopped": true,
+    "temp_removed": true,
+    "certificates_removed": true
+  }
+}
