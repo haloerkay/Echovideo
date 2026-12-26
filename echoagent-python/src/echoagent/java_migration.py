@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from . import java_history as h
+from . import java_memory, memory_support
 from .contracts import AgentError, Principal
 from .java_history import require
 from .ledger import fingerprint
@@ -44,10 +45,14 @@ MIGRATE = frozenset(
         "agent_memory_account",
         "agent_memory_item",
         "agent_memory_revision",
+        "agent_memory_run",
         "agent_memory_dependency",
         "agent_memory_source",
         "agent_memory_topic",
         "agent_memory_tombstone",
+        "agent_video_notes_binding",
+        "agent_video_notes_document",
+        "agent_video_notes_job",
     }
 )
 
@@ -85,7 +90,6 @@ EXCLUDE = frozenset(
         "agent_memory_job",
         "agent_memory_mutation",
         "agent_memory_observation",
-        "agent_memory_run",
         "agent_memory_window",
         "agent_outbox",
         "agent_qa_catalog",
@@ -93,11 +97,8 @@ EXCLUDE = frozenset(
         "agent_report_leases",
         "agent_tool_call",
         "agent_video_content_cache",
-        "agent_video_notes_binding",
         "agent_video_notes_call",
         "agent_video_notes_dependency",
-        "agent_video_notes_document",
-        "agent_video_notes_job",
         "demo_video_metric",
     }
 )
@@ -179,6 +180,8 @@ async def inventory(db):
                 require(states <= h.TERMINAL, h.BUSY)
             if name == "agent_feedback_job":
                 require(states <= {"READY", "CANCELLED", "FAILED"}, h.BUSY)
+            if name == "agent_video_notes_job":
+                require(states <= {"READY", "FAILED", "EXPIRED", "REVOKED", "STALE"}, h.BUSY)
     for table, condition in (
         (
             "agent_session",
@@ -301,6 +304,7 @@ class LedgerImport:
         log = await children("run_event", "event_seq")
         texts = await children("message", "message_seq")
         row = h.archive_run(r, previous, texts, log, receipts, grants)
+        await java_memory.bind_usage(self, r, row, grants)
         archive = row["javaHistory"]
         archive["session"] = h.project(session, "version generation history_version session_epoch status")
         # A run is an indivisible read unit. Never extend retention of an
@@ -309,14 +313,15 @@ class LedgerImport:
         limits.extend(child["expires_at"] for child in (*objects, *facts, *texts) if child.get("expires_at"))
         archive["expiresAt"] = h.timestamp(min(limits))
         archive["eventsExpireAt"] = h.timestamp(r["events_expires_at"])
-        row["meta"]["javaExpiresAt"] = archive["expiresAt"]
         row["meta"]["javaEventsExpireAt"] = archive["eventsExpireAt"]
         require(datetime.fromisoformat(archive["expiresAt"]) > datetime.now(UTC), "JAVA_MIGRATION_EXPIRED")
         drafts = await self.rows("SELECT run_id,payload FROM agent_creator_draft WHERE run_id=:r", r=rid)
         if drafts:
             archive["draft"] = h.archive_draft(r, drafts[0], p, grants, receipts)
+            archive["draftHash"] = fingerprint(archive["draft"])
             self.counts["drafts"] += 1
         await self.reports(p, r, grants, archive, receipts, assets)
+        row["meta"]["javaExpiresAt"] = archive["expiresAt"]
         self.counts.update(
             runs=1,
             messages=len(texts),
@@ -349,45 +354,75 @@ class LedgerImport:
                 job, "job_id phase model_calls charged_tokens version completed_work"
             )
             self.counts["feedback_jobs"] += 1
+
+        async def feedback(binding):
+            rows = await self.rows(
+                """SELECT j.job_id,j.tenant_id,j.user_id,j.run_id,j.phase,j.asset_json,
+                r.data_expires_at,s.expires_at FROM agent_feedback_job j
+                JOIN agent_run r ON r.run_id=j.run_id AND r.tenant_id=j.tenant_id AND r.owner_user_id=j.user_id
+                JOIN agent_session s ON s.session_id=r.session_id AND s.tenant_id=r.tenant_id
+                AND s.owner_user_id=r.owner_user_id
+                WHERE j.job_id=:j AND s.status='OPEN'""",
+                j=binding["jobId"],
+            )
+            require(len(rows) == 1)
+            job = rows[0]
+            # A cached feedback job can have a different producer run. Keep its
+            # shorter retention even if the consuming run was created later.
+            expires = datetime.fromisoformat(h.timestamp(min(job["data_expires_at"], job["expires_at"])))
+            require(expires > datetime.now(UTC), "JAVA_MIGRATION_EXPIRED")
+            archive["expiresAt"] = min(expires, datetime.fromisoformat(archive["expiresAt"])).isoformat()
+            require(
+                (job["tenant_id"], job["user_id"], job["phase"])
+                == (r["tenant_id"], r["owner_user_id"], "READY")
+            )
+            registered = {
+                e["object_key"]: e["expires_at"]
+                for e in await self.rows(
+                    "SELECT object_key,expires_at FROM agent_feedback_object WHERE job_id=:j", j=job["job_id"]
+                )
+            }
+            h.bind_feedback(r, job, binding, registered, self.root, archive, grants)
+            return job, registered
+
+        basis = archive.get("draft", {}).get("basis") or {}
+        if ref := basis.get("feedbackEvidenceId"):
+            job, registered = await feedback(receipts[ref]["feedback"])
+            # Java topics can be intermediate nodes. Validate against the exact
+            # completed work of this job, not just the visible report cards.
+            topics = set(basis["itemTopics"].values())
+            for work in {t[:36] for t in topics}:
+                rows = await self.rows(
+                    """SELECT kind,result_json FROM agent_feedback_work
+                    WHERE job_id=:j AND work_id=:w AND state='COMPLETE'""",
+                    j=job["job_id"],
+                    w=work,
+                )
+                require(len(rows) == 1)
+                node = h.feedback_object(h.decoded(rows[0]["result_json"]), registered, self.root, archive)
+                require(node["workId"] == work and node["kind"] == rows[0]["kind"])
+                names = {item["id"] for item in node["topics"]}
+                require(len(names) == len(node["topics"]) and {t for t in topics if t[:36] == work} <= names)
+
         for asset in assets:
             if asset["mediaType"] != "text/html":
                 continue
             self.counts["reports"] += 1
-            require(any(not grant["readable"] for grant in grants.values()))
             fact = receipts[asset["evidenceId"]]
+            video = next((fact[k] for k in ("analysis", "videoContent", "data") if k in fact), None)
+            if video:
+                require(not grants[str((video.get("query") or video)["videoId"])]["readable"])
+            else:
+                require("feedback" in fact)
             if "feedback" in fact:
                 binding = fact["feedback"]
-                rows = await self.rows(
-                    "SELECT job_id,tenant_id,user_id,run_id,phase,asset_json FROM agent_feedback_job WHERE job_id=:j",
-                    j=binding["jobId"],
-                )
-                require(len(rows) == 1)
-                job = rows[0]
-                require(
-                    (job["tenant_id"], job["user_id"], job["phase"])
-                    == (r["tenant_id"], r["owner_user_id"], "READY")
-                )
-                registered = {
-                    e["object_key"]
-                    for e in await self.rows(
-                        "SELECT object_key FROM agent_feedback_object WHERE job_id=:j", j=job["job_id"]
-                    )
-                }
+                job, registered = await feedback(binding)
                 refs = await self.rows(
                     """SELECT step,state,result_json FROM agent_feedback_preparation
                     WHERE job_id=:j AND step IN ('REPORT_JSON','SNAPSHOT')""",
                     j=job["job_id"],
                 )
-                source = h.decoded(job["asset_json"])
-                if "key" in source:
-                    require(source["key"] in registered, h.OBJECT)
-                    source = h.decoded(h.body_at(self.root, source["key"], source["bytes"], source["sha256"]))
-                require(
-                    (source["tenantId"], source["userId"], source["producerRun"], source["jobId"])
-                    == (r["tenant_id"], r["owner_user_id"], job["run_id"], job["job_id"])
-                )
-                require(source["request"] == binding["request"])
-                view = h.report_json(r, job, refs, registered, self.root, binding)
+                view = h.report_json(r, job, refs, registered, self.root, binding, archive)
                 if view is not None:
                     reports[asset["id"]] = view
         if assets:
@@ -412,12 +447,12 @@ class LedgerImport:
         require(all(0 <= prefs[k] < 2**63 for k in ("version", "sequence", "consentEpoch", "eraseEpoch")))
         await self.put(owner, "prefs", "memory", prefs)
         self.counts["settings"] += 1
-        topics = set()
+        topics = {}
         for topic in await self.rows(
             f"SELECT topic_id,name FROM agent_memory_topic WHERE {scope} ORDER BY topic_id", **args
         ):
             tid = h.uid(topic["topic_id"])
-            topics.add(tid)
+            topics[tid] = topic["name"]
             await self.put(owner, "topics", tid, dict(id=tid, name=topic["name"]))
             self.counts["topics"] += 1
         tombs = {
@@ -451,7 +486,7 @@ class LedgerImport:
             require(item["status"] == "ACTIVE" and mid not in tombs)
             query = dict(**args, m=mid, v=version)
             revs = await self.rows(
-                f"""SELECT scope_type,scope_key,valid_from_seq,expires_at,kind,content,created_at
+                f"""SELECT *
                 FROM agent_memory_revision WHERE {scope} AND memory_id=:m AND version=:v AND valid_to_seq IS NULL""",
                 **query,
             )
@@ -461,38 +496,54 @@ class LedgerImport:
             require(0 < seq <= prefs["sequence"])
             scope_type, scope_key = rev["scope_type"], rev["scope_key"]
             require(scope_type != "TOPIC" or scope_key in topics)
+            require(scope_type != "SESSION", memory_support.UNSUPPORTED)
+            if self.stats["tables"]["agent_memory_index"]:
+                retired = await self.rows(
+                    f"""SELECT retired FROM agent_memory_index WHERE {scope} AND memory_id=:m AND version=:v""",
+                    **query,
+                )
+                require(not any(row["retired"] for row in retired), memory_support.UNSUPPORTED)
             sources = await self.rows(
-                """SELECT s.source_kind,s.status,s.origin_run_id,s.origin_session_id,s.source_expires_at,s.content_hash
+                """SELECT s.*
                     FROM agent_memory_dependency d LEFT JOIN agent_memory_source s
                     ON s.tenant_id=d.tenant_id AND s.owner_user_id=d.owner_user_id AND s.source_id=d.source_id
-                    WHERE d.tenant_id=:t AND d.owner_user_id=:o AND d.memory_id=:m AND d.version=:v""",
+                    WHERE d.tenant_id=:t AND d.owner_user_id=:o AND d.memory_id=:m AND d.version=:v
+                    ORDER BY d.source_id LIMIT 7""",
                 **query,
             )
             require(sources and all(x["status"] == "ACTIVE" for x in sources))
-            # Python has one origin per derived entry. Do not flatten multi-source
-            # consent or convert a session-scoped item to a global preference.
-            require(len(sources) == 1 and scope_type != "SESSION", "JAVA_MIGRATION_UNSUPPORTED_MEMORY_SCOPE")
-            src = sources[0]
-            if src["source_kind"] == "MANUAL":
-                require(src["content_hash"] == h.digest(rev["content"]))
-            else:
-                origin = await self.tx.get(owner, "runs", src["origin_run_id"])
-                require(origin and origin["snapshot"]["sessionId"] == src["origin_session_id"])
-                await self.put(
-                    owner,
-                    "memory_origins",
-                    mid,
-                    dict(
-                        session=src["origin_session_id"],
-                        run=src["origin_run_id"],
-                        version=version,
-                        observed=h.timestamp(rev["created_at"]),
-                        explicit=src["source_kind"] == "EXPLICIT_DECLARATION",
-                    ),
+            policy = rev.get("support_policy", "LEGACY_V1")
+            if policy == memory_support.POLICY:
+                binding, expiry = await memory_support.bind(
+                    self.tx, owner, rev, sources, topics.get(scope_key)
                 )
-            expiry = min(
-                (v for v in [src["source_expires_at"], rev["expires_at"]] if v is not None), default=None
-            )
+                await self.put(owner, "memory_origins", mid, binding)
+            else:
+                require(policy == "LEGACY_V1" and len(sources) == 1, memory_support.UNSUPPORTED)
+                src = sources[0]
+                require(not src.get("origin_message_id") and not src.get("origin_message_hash"))
+                if src["source_kind"] == "MANUAL":
+                    require(src["content_hash"] == h.digest(rev["content"]))
+                else:
+                    require(src["source_kind"] in {"EXPLICIT_DECLARATION", "AUTO_EXTRACTED", "TASK_DERIVED"})
+                    require(src["source_kind"] == "EXPLICIT_DECLARATION" or src["source_expires_at"])
+                    origin = await self.tx.get(owner, "runs", src["origin_run_id"])
+                    require(origin and origin["snapshot"]["sessionId"] == src["origin_session_id"])
+                    await self.put(
+                        owner,
+                        "memory_origins",
+                        mid,
+                        dict(
+                            session=src["origin_session_id"],
+                            run=src["origin_run_id"],
+                            version=version,
+                            observed=h.timestamp(rev["created_at"]),
+                            explicit=src["source_kind"] == "EXPLICIT_DECLARATION",
+                        ),
+                    )
+                expiry = min(
+                    (v for v in [src["source_expires_at"], rev["expires_at"]] if v is not None), default=None
+                )
             content = Content(
                 scope={"type": scope_type, "key": scope_key},
                 kind=rev["kind"],
@@ -500,27 +551,28 @@ class LedgerImport:
                 expiresAt=h.timestamp(expiry) if expiry else None,
             ).model_dump(mode="json")
             require(content["text"] == rev["content"])
-            await self.put(
-                owner,
-                "memory",
-                mid,
-                dict(
-                    id=mid,
-                    version=version,
-                    sequence=seq,
-                    content=content,
-                    createdAt=h.timestamp(rev["created_at"]),
-                ),
+            entry = dict(
+                id=mid,
+                version=version,
+                sequence=seq,
+                content=content,
+                createdAt=h.timestamp(rev["created_at"]),
             )
+            if policy == memory_support.POLICY:
+                memory_support.seal(owner, entry, binding)
+            await self.put(owner, "memory", mid, entry)
             self.counts["memories"] += 1
         require(not tombs)
 
     async def process(self):
+        from .java_notes import import_notes
+
         await self.put("_", "schema", "site", dict(site=fingerprint(self.site)))
         async for session in self.session_pages():
             await self.session(session)
         for account in await self.rows("SELECT * FROM agent_memory_account ORDER BY tenant_id,owner_user_id"):
             await self.memory(account)
+        await import_notes(self)
         self.counts["accounts"] = len(self.accounts)
         counts = self.counts
         expected = dict(
@@ -533,6 +585,7 @@ class LedgerImport:
             creator_draft=counts["drafts"],
             feedback_job=counts["feedback_jobs"],
             memory_account=counts["settings"],
+            memory_run=counts["memory_boundaries"],
             memory_item=counts["memories"] + counts["tombstones"],
             memory_topic=counts["topics"],
             memory_tombstone=counts["tombstones"],

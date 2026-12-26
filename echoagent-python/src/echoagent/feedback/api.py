@@ -72,11 +72,13 @@ async def report_json(request: Request, run_id: UUID, artifact_id: str):
     artifact = await _report(svc, p, rid, artifact_id)
     if "javaSha256" in artifact:
         # Older Java reports can be HTML-only. Never synthesize a structured report.
+        from ..java_history import creator_report
+
         _, doc = await svc.artifact_record(p, rid)
         report = doc.get("javaReports", {}).get(artifact_id)
         if not report:
             raise AgentError("RESULT_NOT_FOUND", 404)
-        return JSONResponse(report, headers=_HEADERS)
+        return JSONResponse(creator_report(report), headers=_HEADERS)
     row, job = await _get_job(svc, p, rid)
     snap = row["snapshot"]
     facts = next(

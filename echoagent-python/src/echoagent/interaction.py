@@ -425,6 +425,9 @@ async def _owned(svc, p, run_id):
         raise AgentError("DRAFT_NOT_READY")
     if "javaHistory" in row:
         draft = row["javaHistory"].get("draft")
+        expected = row["javaHistory"].get("draftHash")
+        if expected is not None and fingerprint(draft) != expected:
+            raise AgentError("DRAFT_CONFLICT", 409)
         if draft:
             if (draft.get("runId"), draft.get("tenantId"), draft.get("userId")) != (run_id, p.tenant, p.user):
                 raise AgentError("FORBIDDEN", 403)

@@ -92,6 +92,8 @@ async def find(v, p, identity, jid, creating, key):
         if not jid:
             return None
         job = await tx.get(p.owner, "notes_job", jid)
+        if job is None and tx.normalized and not creating:
+            return None
         check(job and job["identity"]["asset"]["videoId"] == identity["asset"]["videoId"], "NOTES_NOT_FOUND")
         changed(identity == job["identity"])
         if job["status"] in ("QUEUED", "RUNNING", "PARTIAL") and now() >= datetime.fromisoformat(
@@ -122,9 +124,24 @@ async def handle(v, p, vid, jid, operation, key, version):
             "INVALID_REQUEST",
         )
         changed(version == identity["asset"]["sourceVersion"])
+        # A pre-cutover idempotency key must not trigger new paid work, even
+        # when no generator is configured on the read-only destination.
+        if v.svc.store.normalized:
+            from ..java_notes import historical
+
+            previous = await historical(v, p, identity, jid, operation, key)
+            if previous is not None:
+                return previous
         configured(v)
     job = await find(v, p, identity, jid, operation == "create", key)
     if not job:
+        if v.svc.store.normalized and operation != "create":
+            from ..java_notes import historical
+
+            previous = await historical(v, p, identity, jid, operation, key)
+            if previous is not None:
+                return previous
+        check(not jid, "NOTES_NOT_FOUND")
         return status(identity, None)
     if operation == "document":
         check(job["status"] == "READY", "NOTES_NOT_READY")
