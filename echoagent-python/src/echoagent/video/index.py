@@ -10,6 +10,12 @@ from .analysis import IndexUsage, analyze
 from .bridge import changed, check, now, video, window
 
 ACTIVE = {"QUEUED", "RUNNING"}
+QUEUE = ("_", "video_index_pending")
+
+
+async def _forget(tx, owner, jid):
+    await tx.delete(*QUEUE, jid)
+    await tx.delete(owner, "worker_routes", jid)
 
 
 def state(doc, status, chunks=(), error=None):
@@ -40,6 +46,8 @@ async def index(svc, p, vid, action):
             interrupt(v, job)
             cancelled = state(job, "CANCELLED")
             await tx.put(*key, cancelled)
+            if svc.leases.enabled:
+                await _forget(tx, p.owner, job["jobId"])
             return cancelled
     try:
         source = await v.source(p, vid)
@@ -48,6 +56,8 @@ async def index(svc, p, vid, action):
             async with svc.store.transaction() as tx:
                 if old := await tx.get(*key):
                     await tx.put(*key, state(old, "REVOKED"))
+                    if svc.leases.enabled:
+                        await _forget(tx, p.owner, old["jobId"])
                     interrupt(v, old)
         raise
     async with v.index_admission:
@@ -65,13 +75,20 @@ async def request_index(v, p, key, action, source):
                 await tx.put(*key, job)
             elif job["status"] in ACTIVE and (
                 datetime.fromisoformat(job["deadline"]) < now()
-                or datetime.fromisoformat(job["updatedAt"]) < now() - timedelta(seconds=120)
+                or not svc.leases.enabled
+                and datetime.fromisoformat(job["updatedAt"]) < now() - timedelta(seconds=120)
             ):
                 interrupt(v, job)
-                job = state(job, "FAILED", error="INDEX_INTERRUPTED")
+                marker = await tx.get(*QUEUE, job["jobId"]) if svc.leases.enabled else None
+                interrupted = (
+                    "OPERATION_RESULT_UNKNOWN" if marker and marker["reserved"] else "INDEX_INTERRUPTED"
+                )
+                job = state(job, "FAILED", error=interrupted)
                 await tx.put(*key, job)
             if job["status"] in ACTIVE | {"READY"}:
                 return job
+            if svc.leases.enabled:
+                await _forget(tx, p.owner, job["jobId"])
         if action == "GET":
             return job or {"status": "NOT_INDEXED", "chunks": []}
         v.require_models()
@@ -90,9 +107,30 @@ async def request_index(v, p, key, action, source):
             "QUEUED",
         )
         await tx.put(*key, job)
+        if svc.leases.enabled:
+            jid = job["jobId"]
+            pending = await tx.scan(*QUEUE)
+            check(
+                len(pending) < 18 and sum(x["owner"] == p.owner for x in pending.values()) < 2,
+                "CAPACITY_EXCEEDED",
+                429,
+            )
+            await tx.put(*QUEUE, jid, dict(owner=p.owner, video=key[2], reserved=False))
+            if svc.grants:
+                await svc.grants.issue(tx, p, "index", jid, job["deadline"])
+            if svc.settings.process_role == "api":
+                return job
+    schedule(v, p, key, job)
+    return job
+
+
+def schedule(v, p, key, job):
+    svc = v.svc
     v.index_users[job["jobId"]] = p.owner
     jid = job["jobId"]
-    task = svc.spawn(_worker(v, p, key, job))
+    if jid in v.index_tasks:
+        return
+    task = svc.spawn(claim_index(v, key, jid, p) if svc.leases.enabled else _worker(v, p, key, job))
     v.index_tasks[jid] = task
 
     def release(_):
@@ -100,35 +138,97 @@ async def request_index(v, p, key, action, source):
         v.index_users.pop(jid, None)
 
     task.add_done_callback(release)
-    return job
+
+
+async def poll_indexes(svc):
+    v = video(svc)
+    for jid, record in (await svc.store.scan(*QUEUE)).items():
+        if len(v.index_tasks) >= 18:
+            return
+        owner = record["owner"]
+        if jid in v.index_tasks or list(v.index_users.values()).count(owner) >= 2:
+            continue
+        task = svc.spawn(claim_index(v, (owner, "video_index", record["video"]), jid))
+        v.index_users[jid] = owner
+        v.index_tasks[jid] = task
+
+        def release(_, job_id=jid):
+            v.index_tasks.pop(job_id, None)
+            v.index_users.pop(job_id, None)
+
+        task.add_done_callback(release)
+
+
+async def claim_index(v, key, jid, p=None):
+    from ..worker_runtime import principal
+
+    svc = v.svc
+    async with svc.leases.hold(key[0], "index", jid) as lease:
+        if not lease:
+            return
+        async with svc.store.transaction() as tx:
+            job = await tx.get(*key)
+            info = await tx.get(*QUEUE, jid)
+            if not info or not job or job["jobId"] != jid or job["status"] not in ACTIVE:
+                await _forget(tx, key[0], jid)
+                return
+            if info["reserved"]:
+                await tx.put(*key, state(job, "FAILED", error="OPERATION_RESULT_UNKNOWN"))
+                await _forget(tx, key[0], jid)
+                return
+        try:
+            p = p or await principal(svc, lease)
+            check(p.owner == key[0], "FORBIDDEN", 403)
+            source = await v.source(p, key[2])
+            changed(all(job[k] == source[k] for k in ("sourceVersion", "durationMs")))
+            await _worker(v, p, key, job)
+        except AgentError as exc:
+            await svc.store.replace(*key, job, state(job, "FAILED", error=exc.code))
+        async with svc.store.transaction() as tx:
+            current = await tx.get(*key)
+            if not current or current["jobId"] != jid or current["status"] not in ACTIVE:
+                await _forget(tx, key[0], jid)
 
 
 async def _worker(v, p, key, job):
     store = v.svc.store
 
-    async def update(status, chunks=(), error=None):
+    async def update(status, chunks=(), error=None, *, reserve=False):
         nonlocal job
         async with store.transaction() as tx:
             check(await tx.get(*key) == job, "INDEX_CONFLICT", 409)
+            if v.svc.leases.enabled:
+                marker = await tx.get(*QUEUE, job["jobId"])
+                check(
+                    marker and marker["owner"] == p.owner and marker["video"] == key[2], "INDEX_CONFLICT", 409
+                )
+                await tx.put(*QUEUE, job["jobId"], dict(marker, reserved=reserve))
             job = state(job, status, chunks, error)
             await tx.put(*key, job)
 
     async def run():
         async with v.workers:
             usage.set(IndexUsage())
-            await update("RUNNING")
-            for i in range(job["total"]):
+            await update("RUNNING", job["chunks"])
+            for i in range(len(job["chunks"]), job["total"]):
                 start = i * 120000
                 end = min(start + 120000, job["durationMs"])
+                if v.svc.leases.enabled:
+                    await update("RUNNING", job["chunks"], reserve=True)
                 for attempt in range(2):
                     try:
                         facts = await analyze(v.svc, p, key[2], start, end, job["sourceVersion"])
                         break
                     except AgentError as e:
-                        if attempt or e.code not in (
-                            "VIDEO_CONTENT_UNAVAILABLE",
-                            "VIDEO_MODEL_UNAVAILABLE",
-                            "VIDEO_MODEL_TIMEOUT",
+                        if (
+                            v.svc.leases.enabled
+                            or attempt
+                            or e.code
+                            not in (
+                                "VIDEO_CONTENT_UNAVAILABLE",
+                                "VIDEO_MODEL_UNAVAILABLE",
+                                "VIDEO_MODEL_TIMEOUT",
+                            )
                         ):
                             raise
                 chunk = {
@@ -159,8 +259,12 @@ async def _worker(v, p, key, job):
             await run()
     except (Exception, asyncio.CancelledError) as e:
         code = e.code if isinstance(e, AgentError) else "INDEX_INTERRUPTED"
+        if v.svc.leases.enabled and (await store.get(*QUEUE, job["jobId"]) or {}).get("reserved"):
+            if code not in {"VIDEO_VERSION_CHANGED", "FORBIDDEN"}:
+                code = "OPERATION_RESULT_UNKNOWN"
         if isinstance(e, asyncio.CancelledError):
-            await store.replace(*key, job, state(job, "CANCELLED"))
+            if not v.svc.leases.enabled:
+                await store.replace(*key, job, state(job, "CANCELLED"))
         else:
             if code == "VIDEO_VERSION_CHANGED":
                 code = "INDEX_SOURCE_CHANGED"

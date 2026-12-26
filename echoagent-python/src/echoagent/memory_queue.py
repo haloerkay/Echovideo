@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from contextlib import nullcontext
 from uuid import uuid4
 
 from . import memory_learning
@@ -83,25 +84,34 @@ async def _consume(tx, rid, item, enabled):
     await tx.put(owner, "memory_jobs", rid, job)
 
 
-async def drain(store, enabled=True):
-    # The store holds the single writer fence. Claim, content mutation, receipt
-    # and removal are atomic. A crash leaves the original pending row retryable.
+async def drain(store, enabled=True, *, leases=None):
+    # Content mutation, receipt and removal are one local fenced transaction.
     pending = await store.scan("_", PENDING)
     # Within a batch let the newest correction establish the ordering barrier first.
     batch = sorted(pending, key=lambda key: pending[key]["created"])[:MAX_BATCH]
+    taken = 0
     for rid in reversed(batch):
-        async with store.transaction() as tx:
-            if await tx.get("_", PENDING, rid) != pending[rid]:
+        owner = pending[rid]["owner"]
+        # No heartbeat needed for one bounded local transaction. A missed
+        # deadline rolls back the batch item, not the long-lived consumer.
+        async with (
+            leases.hold(owner, "memory", rid, heartbeat=False) if leases else nullcontext(True)
+        ) as claim:
+            if not claim:
                 continue
-            await _consume(tx, rid, pending[rid], enabled)
-            await tx.delete("_", PENDING, rid)
-    return len(batch)
+            taken += 1
+            async with store.transaction() as tx:
+                if await tx.get("_", PENDING, rid) != pending[rid]:
+                    continue
+                await _consume(tx, rid, pending[rid], enabled)
+                await tx.delete("_", PENDING, rid)
+    return taken
 
 
-async def worker(store):
+async def worker(store, *, leases=None):
     while True:
         try:
-            if await drain(store) == MAX_BATCH:
+            if await drain(store, leases=leases) == MAX_BATCH:
                 continue
         except Exception as error:
             log.error("Automatic memory processing failed [%s]", type(error).__name__)

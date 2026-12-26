@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import httpx
 
@@ -27,10 +28,24 @@ log = logging.getLogger(__name__)
 class Service:
     def __init__(self, settings, transport=None):
         self.settings = settings
-        self.store = Store(settings.database, normalized=settings.storage_normalized)
+        self.store = Store(
+            settings.database,
+            normalized=settings.storage_normalized,
+            pooled=settings.storage_pooled,
+            # A combined website instance owns non-transferable in-memory
+            # identities. Only split roles have a credential handoff channel.
+            cohort="leases-v1"
+            if settings.worker_leases and not (settings.process_role == "all" and settings.bridge_url)
+            else uuid4().hex,
+        )
         self.sse = make_broker(settings.sse_redis_url)
         self.store.on_run_commit = self.sse.notify
         self.leases = WorkerLeases(self.store, settings.worker_leases)
+        if settings.worker_leases:
+            self.store.before_begin = self.leases.lock_owner
+            self.store.before_commit = self.leases.fence_writes
+        self.grants = None
+        self.dispatcher = None
         self.vault = Vault(self.store, settings)
         self.ledger = Ledger(self.store, settings)
         self.client = httpx.AsyncClient(
@@ -78,12 +93,33 @@ class Service:
                 raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
         await self.vault.bind()
         await self.sse.start()
+        if self.settings.process_role != "all" and self.bridge.base_url:
+            from .worker_grants import Grants
+
+            self.grants = Grants(self)
+            if self.settings.process_role == "api":
+                await self.grants.start()
+                self.ledger.grants = self.grants
+        if self.settings.process_role == "api":
+            return
         if self.settings.background_memory:
-            self.memory_worker = self.spawn(memory_queue.worker(self.store))
+            self.memory_worker = self.spawn(memory_queue.worker(self.store, leases=self.leases))
         else:
-            while await memory_queue.drain(self.store, enabled=False) == memory_queue.MAX_BATCH:
+            while (
+                await memory_queue.drain(self.store, enabled=False, leases=self.leases)
+                == memory_queue.MAX_BATCH
+            ):
                 pass
-        await self.recover()
+        if (
+            self.settings.worker_leases
+            and self.settings.storage_pooled
+            and (self.settings.process_role == "worker" or not self.bridge.base_url)
+        ):
+            from .worker_runtime import dispatch
+
+            self.dispatcher = self.spawn(dispatch(self))
+        else:
+            await self.recover()
         self.feedback_warmer = feedback.start_warmer(self)
         await start_workers(self)
         self.watch = self.spawn(self.expire())
@@ -91,6 +127,8 @@ class Service:
             self.exporter = self.spawn(telemetry.dispatch(self))
 
     async def close(self):
+        if self.dispatcher:
+            self.dispatcher.cancel()
         # Finish outstanding database statements before closing the single connection.
         if self.watch:
             self.watch.cancel()
@@ -114,6 +152,8 @@ class Service:
             except Exception:
                 # An optional exporter must not prevent transport and storage shutdown.
                 log.warning("Trace flush failed during shutdown")
+        if self.grants:
+            await self.grants.close()
         await self.sse.close()
         await self.client.aclose()
         await self.store.close()
@@ -230,7 +270,12 @@ class Service:
                 await feedback.recover(self, owner, rid, row, demo)
             elif status == "RUNNING":
                 if not row.get("graphHash"):
-                    await self.ledger.stop(owner, rid, code="RUNNER_LOST")
+                    reserved = self.settings.worker_leases and (
+                        row.get("liveMeter") or row.get("toolSpans") or row.get("planning")
+                    )
+                    await self.ledger.stop(
+                        owner, rid, code="OPERATION_RESULT_UNKNOWN" if reserved else "RUNNER_LOST"
+                    )
                     continue
                 try:
                     await self.saver.latest(owner, rid)
@@ -255,6 +300,8 @@ class Service:
         # could still spend a model call, so it needs the same POST and key.
         snap = row["snapshot"]
         if row.get("phase") != "awaiting_identity" or snap["runId"] in self.inflight:
+            return
+        if self.settings.process_role == "api":
             return
         if snap["status"] == "RUNNING" or (retry and snap["status"] == "QUEUED"):
             self.schedule(p, snap["runId"])
@@ -327,9 +374,9 @@ class Service:
     async def create(self, p, body, key):
         # Resolve only after idempotency lookup. A catalog change must not orphan a retried run.
         row, fresh = await self.ledger.admit(p, body, key, lambda: self.registry.select(body.get("modelId")))
-        if fresh:
+        if fresh and self.settings.process_role != "api" and row["snapshot"]["runId"] not in self.inflight:
             self.schedule(p, row["snapshot"]["runId"])
-        else:
+        elif not fresh:
             await history.authorized_meta(self, p, row)
             self.reconnect(p, row, retry=True)
         return row["snapshot"]
@@ -337,7 +384,12 @@ class Service:
     def schedule(self, p, rid, resume=False):
         if rid in self.inflight:
             raise AgentError("INVALID_OPERATION_STATE")
-        worker = self.spawn(self.work(p, rid, resume))
+        if self.settings.worker_leases:
+            from .worker_runtime import run_claimed
+
+            worker = self.spawn(run_claimed(self, p.owner, rid, p, resume))
+        else:
+            worker = self.spawn(self.work(p, rid, resume))
         self.inflight[rid] = worker
         worker.add_done_callback(lambda _: self.inflight.pop(rid, None))
 
@@ -363,6 +415,22 @@ class Service:
         if current is None:
             if row.get("phase") != "waiting_auth":
                 raise AgentError("INVALID_OPERATION_STATE")
+            if self.settings.process_role == "api":
+                async with self.store.transaction() as tx:
+                    current_row = await tx.get(p.owner, "runs", rid)
+                    if (
+                        not current_row
+                        or current_row.get("phase") != "waiting_auth"
+                        or current_row["snapshot"]["status"] != "WAITING_OPERATION"
+                        or current_row.get("authGeneration") != generation
+                    ):
+                        raise AgentError("INVALID_OPERATION_STATE")
+                    if self.grants:
+                        await self.grants.issue(tx, p, "run", rid, current_row["deadline"])
+                    current_row["phase"] = "resume_ready"
+                    await tx.put(p.owner, "runs", rid, current_row)
+                    await tx.put("_", "active", rid, dict(owner=p.owner, deadline=current_row["deadline"]))
+                return {"status": "RESUMED", "job_id": rid}
             self.schedule(p, rid, True)
             # Bind the receipt only to this live worker and its credentials, never to disk.
             worker = self.inflight[rid]
@@ -493,9 +561,14 @@ class Service:
                     return
                 ctx, out = prepared
         if out is None:
-            out = await self._waiting(ctx, counter, resume=resume)
-        if out is not None:
-            await self._deliver(p, rid, out, counter)
+            async with self.leases.hold(p.owner, "feedback", rid) as claim:
+                if not claim:
+                    return
+                out = await self._waiting(ctx, counter, resume=resume)
+                if out is not None:
+                    await self._deliver(p, rid, out, counter)
+                return
+        await self._deliver(p, rid, out, counter)
 
     async def _foreground(self, p, rid, row):
         """Admit or restore a foreground run. Only the ledger can transfer it to a job."""

@@ -67,6 +67,8 @@ async def find(v, p, identity, jid, creating, key):
             jid = current and current["id"]
         if not jid and creating:
             check(len(v.pending_notes) < 18, "CAPACITY_EXCEEDED", 429)
+            if v.svc.leases.enabled:
+                check(len(await tx.scan(*ACTIVE)) < 18, "CAPACITY_EXCEEDED", 429)
             jid = str(uuid4())
             context = {**identity, "tenantId": p.tenant, "userId": p.user}
             job = {
@@ -172,11 +174,13 @@ async def poll_notes(v):
 
 
 def schedule(v, owner, job):
+    if v.svc.settings.process_role == "api":
+        return
     if job["id"] not in v.pending_notes and (
         job["status"] == "QUEUED"
         and ("nextAttemptAt" not in job or datetime.fromisoformat(job["nextAttemptAt"]) <= now())
         or job["status"] == "RUNNING"
-        and datetime.fromisoformat(job["leaseUntil"]) <= now()
+        and (v.svc.leases.enabled or datetime.fromisoformat(job["leaseUntil"]) <= now())
     ):
         configured(v)
         check(len(v.pending_notes) < 18, "CAPACITY_EXCEEDED", 429)
@@ -248,6 +252,17 @@ class NotesWorker:
 
     async def run(self):
         try:
+            async with self.v.svc.leases.hold(self.owner, "notes", self.job["id"]) as claim:
+                if not claim:
+                    return
+                if self.v.svc.leases.enabled and await self.store.get(*self.key) != self.job:
+                    return
+                await self._run()
+        finally:
+            self.v.pending_notes.discard(self.job["id"])
+
+    async def _run(self):
+        try:
             async with self.v.note_workers:
                 if self.job["status"] not in ("QUEUED", "RUNNING"):
                     return
@@ -256,7 +271,10 @@ class NotesWorker:
                     return
                 # Do not replay a lost in-flight request automatically.
                 if self.job["status"] == "RUNNING":
-                    check(datetime.fromisoformat(self.job["leaseUntil"]) <= now(), "NOTES_SOURCE_CONFLICT")
+                    check(
+                        self.v.svc.leases.enabled or datetime.fromisoformat(self.job["leaseUntil"]) <= now(),
+                        "NOTES_SOURCE_CONFLICT",
+                    )
                     if await self.unknown():
                         return
                 await self.save(status="RUNNING", leaseUntil=(now() + timedelta(seconds=240)).isoformat())
@@ -299,15 +317,13 @@ class NotesWorker:
                 "NOTES_QUALITY_REJECTED": "PARTIAL",
             }.get(code, "FAILED")
             await self.store.replace(*self.key, self.job, {**self.job, "status": terminal, "error": code})
-        finally:
-            self.v.pending_notes.discard(self.job["id"])
 
     async def unknown(self):
         for name, call in self.job["calls"].items():
             if call["state"] == "DISPATCHING":
                 await self.save(
                     status="PARTIAL",
-                    error="NOTES_CALL_UNKNOWN",
+                    error="OPERATION_RESULT_UNKNOWN" if self.v.svc.leases.enabled else "NOTES_CALL_UNKNOWN",
                     calls={**self.job["calls"], name: {**call, "state": "UNKNOWN"}},
                 )
                 return True
