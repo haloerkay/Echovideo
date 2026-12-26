@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from ..contracts import AgentError
 from ..model import usage
+from . import materials
 from .analysis import IndexUsage, analyze
 from .bridge import changed, check, now, video, window
 
@@ -172,7 +173,7 @@ async def claim_index(v, key, jid, p=None):
             if not info or not job or job["jobId"] != jid or job["status"] not in ACTIVE:
                 await _forget(tx, key[0], jid)
                 return
-            if info["reserved"]:
+            if info["reserved"] and not (v.analysis_flights.shared and info.get("analysisKey")):
                 await tx.put(*key, state(job, "FAILED", error="OPERATION_RESULT_UNKNOWN"))
                 await _forget(tx, key[0], jid)
                 return
@@ -181,7 +182,7 @@ async def claim_index(v, key, jid, p=None):
             check(p.owner == key[0], "FORBIDDEN", 403)
             source = await v.source(p, key[2])
             changed(all(job[k] == source[k] for k in ("sourceVersion", "durationMs")))
-            await _worker(v, p, key, job)
+            await _worker(v, p, key, job, recovery=info if info["reserved"] else None)
         except AgentError as exc:
             await svc.store.replace(*key, job, state(job, "FAILED", error=exc.code))
         async with svc.store.transaction() as tx:
@@ -190,10 +191,56 @@ async def claim_index(v, key, jid, p=None):
                 await _forget(tx, key[0], jid)
 
 
-async def _worker(v, p, key, job):
+def _chunk(i, start, end, facts):
+    return {
+        "ordinal": i,
+        **window(start, end),
+        "text": facts["summary"],
+        **{k: facts[k] for k in ("transcript", "coverage", "sampledAtMs")},
+    }
+
+
+async def bind_publication(tx, claim, key, digest):
+    """Bind exactly this publication to the pending chunk, in the cache write transaction."""
+    info = await tx.get(*QUEUE, claim.job_id)
+    check(
+        info and info["owner"] == claim.owner and info["reserved"] and info.get("analysisKey") == key,
+        "INDEX_CONFLICT",
+        409,
+    )
+    await tx.put(*QUEUE, claim.job_id, dict(info, analysisDigest=digest))
+
+
+async def _recover_chunk(tx, v, p, source, job, info):
+    """The cache can commit before index progress. Never infer again to close that gap."""
+    missing = "OPERATION_RESULT_UNKNOWN"
+    i = len(job["chunks"])
+    start, end = i * 120000, min((i + 1) * 120000, source["durationMs"])
+    key = materials.cache_id(v, p, source, start, end)
+    check(
+        job["videoId"] == source["videoId"]
+        and job["completed"] == i < job["total"]
+        and job["total"] == (source["durationMs"] + 119999) // 120000
+        and start < end
+        and key == info["analysisKey"],
+        missing,
+        409,
+    )
+    row = await tx.get(p.owner, "video_cache", key)
+    check(
+        materials.valid(row, key, source, start, end, v.model)
+        and row["digest"] == info.get("analysisDigest"),
+        missing,
+        409,
+    )
+    check(materials.cache_id(v, p, source, start, end) == key, missing, 409)
+    return _chunk(i, start, end, row["facts"])
+
+
+async def _worker(v, p, key, job, *, recovery=None):
     store = v.svc.store
 
-    async def update(status, chunks=(), error=None, *, reserve=False):
+    async def update(status, chunks=(), error=None, *, reserve=False, resume_source=None):
         nonlocal job
         async with store.transaction() as tx:
             check(await tx.get(*key) == job, "INDEX_CONFLICT", 409)
@@ -202,14 +249,36 @@ async def _worker(v, p, key, job):
                 check(
                     marker and marker["owner"] == p.owner and marker["video"] == key[2], "INDEX_CONFLICT", 409
                 )
-                await tx.put(*QUEUE, job["jobId"], dict(marker, reserved=reserve))
+                if resume_source is not None:
+                    # Recheck both the pending binding and actual publication
+                    # under the same lock as progress, after fresh authorization.
+                    check(marker == recovery, "OPERATION_RESULT_UNKNOWN", 409)
+                    chunk = await _recover_chunk(tx, v, p, resume_source, job, marker)
+                    chunks = [*chunks, chunk]
+                marker["reserved"] = reserve
+                marker.pop("analysisKey", None)
+                marker.pop("analysisDigest", None)
+                if reserve and v.analysis_flights.shared:
+                    source = {k: job[k] for k in ("videoId", "sourceVersion", "durationMs")}
+                    start = len(chunks) * 120000
+                    end = min(start + 120000, job["durationMs"])
+                    cache_key = materials.cache_id(v, p, source, start, end)
+                    marker["analysisKey"] = cache_key
+                    prior = await tx.get(p.owner, "video_cache", cache_key)
+                    if materials.valid(prior, cache_key, source, start, end, v.model):
+                        marker["analysisDigest"] = prior["digest"]
+                await tx.put(*QUEUE, job["jobId"], marker)
             job = state(job, status, chunks, error)
             await tx.put(*key, job)
 
     async def run():
         async with v.workers:
             usage.set(IndexUsage())
-            await update("RUNNING", job["chunks"])
+            source = None
+            if recovery:
+                source = await v.source(p, key[2])
+                changed(all(job[k] == source[k] for k in ("videoId", "durationMs", "sourceVersion")))
+            await update("RUNNING", job["chunks"], resume_source=source)
             for i in range(len(job["chunks"]), job["total"]):
                 start = i * 120000
                 end = min(start + 120000, job["durationMs"])
@@ -231,12 +300,7 @@ async def _worker(v, p, key, job):
                             )
                         ):
                             raise
-                chunk = {
-                    "ordinal": i,
-                    **window(start, end),
-                    "text": facts["summary"],
-                    **{k: facts[k] for k in ("transcript", "coverage", "sampledAtMs")},
-                }
+                chunk = _chunk(i, start, end, facts)
                 await update("RUNNING", job["chunks"] + [chunk])
             latest = await v.source(p, key[2])
             changed(all(job[k] == latest[k] for k in ("durationMs", "sourceVersion")))

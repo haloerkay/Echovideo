@@ -70,7 +70,7 @@ class IndexUsage(Usage):
     """Index jobs do not consume the foreground model budget."""
 
 
-async def provider(v, path, **kwargs):
+async def provider(v, path, *, dispatch=None, **kwargs):
     meter = usage.get()
     span = None
     max_calls, max_tokens = (120, 250000) if isinstance(meter, IndexUsage) else (16, 64000)
@@ -89,6 +89,8 @@ async def provider(v, path, **kwargs):
             meter.observations.append(span)
             await meter.audit(meter)
     try:
+        if dispatch is not None:
+            await dispatch.reserve("AUDIO" if path == "/audio/transcriptions" else "VISUAL")
         async with (
             asyncio.timeout(60),
             v.svc.client.stream(
@@ -124,8 +126,12 @@ async def provider(v, path, **kwargs):
             span["result"] = "OK"
         return result
     except (TimeoutError, httpx.TimeoutException):
+        if dispatch is not None and dispatch.marker:
+            raise AgentError("OPERATION_RESULT_UNKNOWN", 409) from None
         raise AgentError("VIDEO_MODEL_TIMEOUT", 503) from None
     except (httpx.HTTPError, ValueError):
+        if dispatch is not None and dispatch.marker:
+            raise AgentError("OPERATION_RESULT_UNKNOWN", 409) from None
         raise AgentError("VIDEO_MODEL_UNAVAILABLE", 503) from None
     finally:
         if span is not None:
@@ -147,7 +153,7 @@ async def processing_transcript(v, media):
     return await transcribe(v, media)
 
 
-async def transcribe(v, media):
+async def transcribe(v, media, *, dispatch=None):
     start, end = media["startMs"], media["endMs"]
     check(media["audioBase64"], "CONTENT_AUDIO_UNAVAILABLE")
     if v.demo:
@@ -158,6 +164,7 @@ async def transcribe(v, media):
     response = await provider(
         v,
         "/audio/transcriptions",
+        dispatch=dispatch,
         files={"file": ("clip.wav", audio, "audio/wav")},
         data={"model": v.asr, "response_format": "verbose_json"},
     )
@@ -217,7 +224,7 @@ def observations(data, samples, start, screen):
     }
 
 
-async def visual(v, media, *, screen=False, transcript=""):
+async def visual(v, media, *, screen=False, transcript="", dispatch=None):
     samples = [frame["atMs"] for frame in media["frames"]]
     if v.demo:
         labels = [demo_caption(media["source"]["videoId"], t) for t in samples]
@@ -248,6 +255,7 @@ async def visual(v, media, *, screen=False, transcript=""):
         data = await provider(
             v,
             "/chat/completions",
+            dispatch=dispatch,
             json={
                 "model": v.model,
                 "max_tokens": 4096,
@@ -287,12 +295,13 @@ async def visual(v, media, *, screen=False, transcript=""):
     return {**facts, "sampledAtMs": samples}
 
 
-async def understand(v, media, screen):
+async def understand(v, media, screen, *, dispatch=None):
     start, end = media["startMs"], media["endMs"]
+    options = {"dispatch": dispatch} if dispatch is not None else {}
 
     async def audio():
         if not screen and v.asr and media["audioBase64"] and end - start <= 120000:
-            return await transcribe(v, media)
+            return await transcribe(v, media, **options)
         return timed({}, start, end)
 
     def speech(clip):
@@ -303,12 +312,15 @@ async def understand(v, media, screen):
     if not v.parallel:
         clip = await audio()
         text = speech(clip)
-        return clip, text, await visual(v, media, screen=screen, transcript=text)
+        return clip, text, await visual(v, media, screen=screen, transcript=text, **options)
 
     # Both adapters share one bounded pair. Never cache one half of a failed pair.
     check(not v.av_pairs.locked(), "VIDEO_ANALYSIS_CAPACITY_EXCEEDED", 429)
     async with v.av_pairs:
-        tasks = [asyncio.create_task(audio()), asyncio.create_task(visual(v, media, screen=screen))]
+        tasks = [
+            asyncio.create_task(audio()),
+            asyncio.create_task(visual(v, media, screen=screen, **options)),
+        ]
         try:
             clip, facts = await asyncio.gather(*tasks)
             return clip, speech(clip), facts
@@ -380,13 +392,28 @@ async def analyze(
             409,
         )
 
-    async def compute():
+    def valid(entry):
+        return materials.valid(entry, key, source, start, end, v.model)
+
+    async def compute(dispatch=None):
         # The first SQL lookup may have raced a completing flight (including
         # another process) or a force refresh. Recheck after leader election.
         prior = None if refresh else await svc.store.get(*cache_key)
         verify_revision()
-        if materials.valid(prior, key, source, start, end, v.model):
+        if valid(prior):
             return prior["facts"]
+        if dispatch is not None:
+            # This caller may have waited for another process to leave.
+            changed(await v.source(p, vid) == source)
+            await dispatch.preflight()
+        elif not refresh and svc.store.normalized:
+            # A normalized database can be rolled back to a single writer.
+            # Disabling leases must not silently reopen an unresolved charge.
+            check(
+                await svc.store.get(p.owner, "video_dispatch", key) is None,
+                "OPERATION_RESULT_UNKNOWN",
+                409,
+            )
         if opening_frame and not v.demo:
             frame = await v.frame(p, source, 0)
             media = {"source": source, **window(0, 1), "frames": [frame], "audioBase64": ""}
@@ -395,7 +422,7 @@ async def analyze(
             if opening_frame:
                 media["audioBase64"] = ""
         verify_revision()
-        transcript, text, facts = await understand(v, media, screen)
+        transcript, text, facts = await understand(v, media, screen, dispatch=dispatch)
         changed(await v.source(p, vid) == source)
         verify_revision()
         result = {
@@ -416,19 +443,28 @@ async def analyze(
         if not screen and (pictures := await asyncio.to_thread(thumbnails, media["frames"])):
             entry["thumbnails"] = pictures
             entry["picturesDigest"] = digest([key, entry["digest"], pictures])
-        if refresh:
+        if dispatch is not None:
+            verify_revision()
+            check(valid(entry), "INVALID_VIDEO_ANALYSIS")
+            await dispatch.publish(prior, entry)
+        elif refresh:
             await svc.store.put(*cache_key, entry)
         else:
             # A forced refresh may have committed while this older request was in flight.
             await svc.store.replace(*cache_key, prior, entry)
         return result
 
-    if materials.valid(cached, key, source, start, end, v.model):
+    if valid(cached):
         result = cached["facts"]
     elif refresh:
         result = await compute()
     else:
-        result = await v.analysis_flights.run(key, compute, cancel_orphan=isinstance(usage.get(), IndexUsage))
+        flights = v.analysis_flights
+        result = await flights.run(
+            key,
+            lambda: flights.coordinate(p.owner, key, valid, compute),
+            cancel_orphan=isinstance(usage.get(), IndexUsage),
+        )
     # Joining an existing flight must not borrow the first caller's live authorization.
     changed(await v.source(p, vid) == source)
     verify_revision()
