@@ -203,8 +203,8 @@ async def delete(request: Request, id: UUID):
 @router.get("/runs/{id}/artifacts")
 async def artifacts(request: Request, id: UUID):
     svc, p = await actor(request)
-    await svc.owned(p, id)
-    items = (await svc.store.get(p.owner, "artifacts", str(id)) or {}).get("items", [])
+    _, record = await svc.artifact_record(p, id)
+    items = record.get("items", [])
     result = []
     for item in items:
         # Private objects are JSON-wrapped on disk. Their storage digest

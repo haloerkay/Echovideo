@@ -313,6 +313,8 @@ class Service:
         return await self.bridge.principal(auth[7:])
 
     async def check_meta(self, p, meta):
+        if "javaExpiresAt" in meta and datetime.now(UTC) >= datetime.fromisoformat(meta["javaExpiresAt"]):
+            raise AgentError("RUN_NOT_FOUND", 404)
         if access := VideoAccess.from_metadata(meta):
             await access.require(self.bridge, p)
 
@@ -333,6 +335,7 @@ class Service:
         # Older accepted runs predate the task projection. Never rewrite their snapshots.
         if (
             row["snapshot"]["status"] == "SUCCEEDED"
+            and "javaHistory" not in row
             and not row["snapshot"].get("task")
             and row["snapshot"].get("executionPolicy", {}).get("semanticsVersion")
             not in ("echovideo-python-v4", "echovideo-python-v7", *PROJECTED)
@@ -349,6 +352,9 @@ class Service:
         else:
             row = await self.record(p, rid)
             row = {**row, "eventTail": len(row["events"]), "events": row["events"][after:]}
+        expiry = row["meta"].get("javaEventsExpireAt")
+        if expiry and datetime.now(UTC) >= datetime.fromisoformat(expiry):
+            raise AgentError("EVENTS_EXPIRED", 410)
         if not 0 <= after <= row["eventTail"]:
             raise AgentError("INVALID_CURSOR")
         return row
@@ -373,11 +379,19 @@ class Service:
             await history.authorized_meta(self, p, row)
         return page
 
+    async def artifact_record(self, p, run_id):
+        row = await self.record(p, run_id)
+        doc = await self.store.get(p.owner, "artifacts", str(run_id))
+        if "javaHistory" in row:
+            expected = row["javaHistory"].get("artifactHash")
+            if expected != (fingerprint(doc) if doc is not None else None):
+                raise AgentError("STORAGE_CORRUPT", 409)
+        return row["snapshot"], doc or {}
+
     async def artifact(self, p, run_id, artifact_id):
-        snap = await self.owned(p, run_id)
+        snap, doc = await self.artifact_record(p, run_id)
         if snap["status"] == "SUCCEEDED":
-            doc = await self.store.get(p.owner, "artifacts", str(run_id))
-            for artifact in (doc or {}).get("items", []):
+            for artifact in doc.get("items", []):
                 if str(artifact["id"]) == str(artifact_id):
                     item = await self.vault.read(p.owner, str(run_id), artifact)
                     await self.owned(p, run_id)

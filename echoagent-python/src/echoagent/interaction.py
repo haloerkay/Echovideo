@@ -423,6 +423,14 @@ async def _owned(svc, p, run_id):
     row = await svc.record(p, run_id)
     if row["snapshot"]["status"] != "SUCCEEDED":
         raise AgentError("DRAFT_NOT_READY")
+    if "javaHistory" in row:
+        draft = row["javaHistory"].get("draft")
+        if draft:
+            if (draft.get("runId"), draft.get("tenantId"), draft.get("userId")) != (run_id, p.tenant, p.user):
+                raise AgentError("FORBIDDEN", 403)
+            await svc.bridge.require(p, str(draft["videoId"]))
+            return {**draft, "archiveOnly": True}
+        return None
     draft = await svc.store.get(p.owner, _DRAFTS, run_id)
     if draft is not None:
         if not isinstance(draft, dict):
@@ -443,6 +451,8 @@ async def confirm(svc, p, run_id: str, items: list, *, arrival=None) -> dict:
         current = await _owned(svc, p, run_id)
         if not current:
             raise AgentError("DRAFT_NOT_FOUND")
+        if current.get("archiveOnly"):
+            raise AgentError("DRAFT_CONFLICT", 409)
         selected = _checked(items, current["kind"], tuple(current["interval"]))
         if current["state"] != "DRAFT" and selected != current["items"]:
             raise AgentError("DRAFT_CONFLICT", 409)

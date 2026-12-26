@@ -244,6 +244,9 @@ class Ledger:
                 if not seq:
                     raise AgentError("SESSION_NOT_FOUND", 404)
                 prev = await load(tx, o, seq["runs"][-1])
+                # Foreign history is readable, not a Python clarification or execution checkpoint.
+                if "javaHistory" in prev:
+                    raise AgentError("HISTORY_READ_ONLY", 409)
             else:
                 if reply:
                     raise AgentError("INVALID_REQUEST")
