@@ -11,7 +11,7 @@ import httpx
 from . import structured
 from .contracts import AgentError
 from .stream import assemble, validate_finish
-from .trace_metrics import response_metrics
+from .trace_metrics import measure, response_metrics
 
 MAX_CALLS = 16
 TOKEN_LIMIT = 64000
@@ -186,6 +186,7 @@ class Model:
             await count.checkpoint()
         count.final_stream = None
         span = {"model": self.name, "start": time_ns(), "state": "UNKNOWN", "result": "ERROR"}
+        span["context"] = measure(payload, digest=digest)
         if digest:
             span["digest"] = True
         if recheck:

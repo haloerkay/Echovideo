@@ -95,6 +95,7 @@ class Session:
         self.transient = {}
         self.live = False
         self.chat_meta = {}
+        self.trace_inputs = {}
         self.response_plan = None
 
     async def bootstrap(self):
@@ -190,6 +191,7 @@ class Session:
             # A conversational continuation cannot expand into catalog search.
             self.plan.tools.discard("search_my_videos")
             self.chat_meta = context.metadata()
+            self.trace_inputs = {k: self.chat_meta[k] for k in ("chatMode", "chatPairs", "chatSummaryPairs")}
             if context.mode in ("DIGEST", "DIGEST_REUSED"):
                 intro += "summary 中每项为[原轮次,问题节选,回答节选]，omittedTurns 表示省略轮数。"
             if context.mode in ("GENERATIVE", "GENERATIVE_REUSED"):
@@ -215,6 +217,13 @@ class Session:
             intro += self.response_plan.directive()
         messages = [{"role": "system", "content": intro + encode(instructions)}]
         if context and context.records:
+            if context.summarized:
+                first = context.records[0]
+                self.trace_inputs["digest_bytes"] = len(encode(first).encode())
+                if "throughTurn" in first and "fromTurn" in first:
+                    self.trace_inputs["omitted"] = (
+                        first["throughTurn"] - first["fromTurn"] + 1 - context.summarized
+                    )
             messages.append(
                 {
                     "role": "user",
@@ -239,6 +248,7 @@ class Session:
         if self.live:
             messages[0]["content"] = "仅做日常对话。不能调用工具、声称已办理业务或索取凭证。"
         if preferences:
+            self.trace_inputs["memory_index"] = len(messages)
             messages.append({"role": "user", "content": "参考偏好数据：" + encode(preferences)})
         messages.append({"role": "user", "content": self.task.message})
         return dict(branch="model", messages=messages, refs=refs, tools=[], steps=0)

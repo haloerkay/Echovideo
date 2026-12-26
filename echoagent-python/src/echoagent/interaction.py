@@ -20,6 +20,7 @@ from .draft_plan import draft_conditions as draft_conditions
 from .feedback.workflow import playback_reply
 from .ledger import fingerprint, load
 from .query import clarify
+from .trace_metrics import observed
 
 router = APIRouter()
 _DRAFTS = "creator_drafts"
@@ -139,7 +140,9 @@ async def _propose(
             "endMs": facts["endMs"],
             "topics": topics,
         }
-        raw = await svc.model.complete(prompt, json.dumps(payload, ensure_ascii=False))
+        body = json.dumps(payload, ensure_ascii=False)
+        with observed(evidence=len(body.encode()) - len(message.encode())):
+            raw = await svc.model.complete(prompt, body)
         try:
             return json.loads(raw)["items"]
         except (ValueError, KeyError, TypeError, RecursionError):

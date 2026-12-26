@@ -22,6 +22,7 @@ from . import (
     planning,
     preparation,
     query,
+    trace_metrics,
     video,
 )
 from .catalog import validate as validate
@@ -171,6 +172,7 @@ async def model(state: State, runtime: Runtime[Context]):
         available = step.schemas(native)
     else:
         available = native.available()
+    token = trace_metrics.inputs.set(native.trace_inputs)
     try:
         if native.live:
             msg = await adapter.invoke(state["messages"], None, live=True)
@@ -186,6 +188,7 @@ async def model(state: State, runtime: Runtime[Context]):
         else:
             msg = await adapter.invoke(messages, available)
     finally:
+        trace_metrics.inputs.reset(token)
         # A transport timeout still consumes the reserved call and its budget.
         if meter:
             if step and meter.calls > before[0] and meter.observations:

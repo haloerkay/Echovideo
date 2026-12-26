@@ -12,6 +12,7 @@ from . import chat_window as window
 from .contracts import AgentError
 from .ledger import fingerprint
 from .native_dialog import verify_text
+from .trace_metrics import observed
 
 VERSION = "session-generative-v1"
 TIMEOUT = 0.8
@@ -226,7 +227,8 @@ async def project(svc, task, current, turns, local, saved):
     ]
     try:
         async with asyncio.timeout(TIMEOUT):
-            answer = await svc.model.summarize(messages, _schema(), recheck)
+            with observed(chatPairs=len(visible), omitted=count - len(visible)):
+                answer = await svc.model.summarize(messages, _schema(), recheck)
     except TimeoutError:
         return fallback
     except AgentError as exc:

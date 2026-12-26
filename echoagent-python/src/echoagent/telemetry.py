@@ -15,9 +15,9 @@ import httpx
 
 from .catalog import SKILLS, TOOLS
 from .contracts import AgentError
-from .ledger import ACTIVE
+from .ledger import ACTIVE, fingerprint
 from .structured import decode_object
-from .trace_metrics import model_attributes, usage_summary
+from .trace_metrics import feedback_dependencies, model_attributes, usage_summary
 
 MAX_SPANS = 2000
 MAX_ATTEMPTS = 5
@@ -27,6 +27,7 @@ BATCH_LIMIT = 128
 MAX_ACK_BYTES = 65536
 OUTBOX = ("_", "trace_outbox")
 DEAD = ("_", "trace_dead_letter")
+REPLAY = "trace_replay"
 log = logging.getLogger(__name__)
 
 
@@ -192,9 +193,11 @@ def render(row):
     main.update(runId=rid, startedAt=s["createdAt"])
     _link(main, body)
     spans = [main]
+    prior = {}
     for i, item in enumerate(items, 1):
         fields, result = model_attributes(item)
         spans.append(span("agent.model", i, item["start"], item.get("end", stop), fields, result))
+        feedback_dependencies(spans[-1], item.get("context"), prior)
     for index, tool in enumerate(tools, 1):
         result = tool.get("result", "UNSET")
         fields = {
@@ -323,6 +326,9 @@ def otlp(spans):
             )
             if field:
                 pairs.append({"key": key, "value": {field: str(value) if type(value) is int else value}})
+            elif key in {"context.present_slots", "context.slot_bytes", "analysis.predecessor_span_ids"}:
+                values = [{"stringValue": text} for text in value]
+                pairs.append({"key": key, "value": {"arrayValue": {"values": values}}})
         return pairs
 
     data = []
@@ -427,14 +433,30 @@ def _due(entry):
     return None
 
 
-async def _quarantine(tx, rid, attempts, reason):
+def replay_version(row):
+    # A terminal export is immutable. Compare both the normalized CAS token
+    # and the content fingerprint (also available for legacy document rows).
+    return fingerprint([getattr(row, "version", None), row])
+
+
+async def _quarantine(tx, rid, attempts, reason, *, owner=None, row=None):
+    failed = datetime.now(UTC).isoformat()
+    if row is not None:
+        audit = await tx.get(owner, REPLAY, rid) or {}
+        count = audit.get("count", 0) if isinstance(audit, dict) else -1
+        await tx.put(
+            owner,
+            REPLAY,
+            rid,
+            dict(count=count if type(count) is int else -1, version=replay_version(row), failedAt=failed),
+        )
     await tx.put(
         *DEAD,
         rid,
         {
             "attempts": attempts,
             "reason": reason,
-            "failedAt": datetime.now(UTC).isoformat(),
+            "failedAt": failed,
         },
     )
     await tx.delete(*OUTBOX, rid)
@@ -465,12 +487,23 @@ async def _deliver(svc, rid, entry):
         if row is None:
             await tx.delete(*OUTBOX, rid)
             return
+        if "replayVersion" in entry:
+            audit = await tx.get(owner, REPLAY, rid)
+            if (
+                not isinstance(audit, dict)
+                or entry["replayVersion"] != audit.get("version")
+                or replay_version(row) != entry["replayVersion"]
+            ):
+                await _quarantine(tx, rid, attempts, "STALE_REPLAY")
+                return
         if attempts >= MAX_ATTEMPTS:
-            await _quarantine(tx, rid, attempts, "ATTEMPTS_EXHAUSTED")
+            await _quarantine(tx, rid, attempts, "ATTEMPTS_EXHAUSTED", owner=owner, row=row)
             return
         attempts += 1
         lease = datetime.now(UTC) + timedelta(seconds=EXPORT_TIMEOUT)
         claim = {"owner": owner, "attempts": attempts, "next": lease.isoformat()}
+        if "replayVersion" in entry:
+            claim["replayVersion"] = entry["replayVersion"]
         await tx.put(*OUTBOX, rid, claim)
 
     reason = None
@@ -490,7 +523,7 @@ async def _deliver(svc, rid, entry):
         if reason is None or await tx.get(owner, "runs", rid) is None:
             await tx.delete(*OUTBOX, rid)
         elif attempts >= MAX_ATTEMPTS or reason == "TRACE_TOO_LARGE":
-            await _quarantine(tx, rid, attempts, reason)
+            await _quarantine(tx, rid, attempts, reason, owner=owner, row=row)
         else:
             after = datetime.now(UTC) + timedelta(seconds=2**attempts)
             await tx.put(*OUTBOX, rid, dict(claim, next=after.isoformat()))

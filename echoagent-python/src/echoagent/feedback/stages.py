@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..contracts import AgentError
 from ..model import usage
 from ..structured import schema_format
+from ..trace_metrics import observed
 from .index import flight, framed
 from .materials import MODEL_INSTRUCTION, Proposal, Proposals, normalized
 from .snapshot import _unique, compact
@@ -87,7 +88,7 @@ class Calls:
     async def save(self):
         await persist(self.svc.store, self.p.owner, self.job)
 
-    async def stage(self, name, instruction, payload, validator, *, correct=False):
+    async def stage(self, name, instruction, payload, validator, *, correct=False, parents=()):
         job, svc = self.job, self.svc
         body = compact(payload).decode()
         key = framed(
@@ -127,7 +128,8 @@ class Calls:
                 if attempt:
                     await svc.bridge.require(self.p, str(job["request"]["videoId"]))
                     instruction += "\n上次输出未满足结构或引用要求，请复核所有 ID、代表与数量。"
-                output = await self.invoke(name, instruction, body)
+                with observed(stage=name, parents=parents, evidence=len(body.encode())):
+                    output = await self.invoke(name, instruction, body)
                 try:
                     value = validator(output)
                 except AgentError as exc:
@@ -235,21 +237,23 @@ async def batch(calls, materials, quick=False):
         "groups": len(materials.members),
         "excerpts": sum(row["excerpt"] for part in batches for row in part),
     }
-    nodes = []
+    nodes, stages = [], []
     for i, items in enumerate(batches):
         ids = {item["id"] for item in items}
         results = await calls.stage(
             f"classify-{i}", CLASSIFY, items, lambda output: assignments(output, ids), correct=True
         )
         nodes.append(results)
+        stages.append(f"classify-{i}")
     level = 0
     while len(nodes) > 1:
         level += 1
-        reduced = []
+        reduced, merged_stages = [], []
         for i in range(0, len(nodes), 4):
             chunk = nodes[i : i + 4]
             if len(chunk) == 1:
                 reduced.append(chunk[0])
+                merged_stages.append(stages[i])
                 continue
             children = {f"G{g}.{n}": t for g, node in enumerate(chunk) for n, t in enumerate(node)}
             payload = [
@@ -267,14 +271,16 @@ async def batch(calls, materials, quick=False):
                 payload,
                 lambda output: assignments(output, children),
                 correct=True,
+                parents=stages[i : i + 4],
             )
+            merged_stages.append(f"merge-{level}-{i}")
             reduced.append(
                 [
                     t.model_copy(update={"members": [k for cid in t.members for k in children[cid].members]})
                     for t in merged
                 ]
             )
-        nodes = reduced
+        nodes, stages = reduced, merged_stages
     job["selection"]["merge_depth"] = level
     return nodes[0]
 
@@ -415,7 +421,12 @@ async def review(calls, items):
         "evidence": [row for row in items if row["id"] in chosen],
     }
     proposals, selection = await calls.stage(
-        "writing", WRITE, body, lambda output: write(output, confirmed, evidence), correct=True
+        "writing",
+        WRITE,
+        body,
+        lambda output: write(output, confirmed, evidence),
+        correct=True,
+        parents=("confirmation",),
     )
     job["confirmed"] = selection
     return proposals
