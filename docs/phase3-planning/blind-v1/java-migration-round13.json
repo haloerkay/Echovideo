@@ -1,0 +1,45 @@
+{
+  "mysql": "8.0.45",
+  "profiles": [
+    "demo",
+    "persistent"
+  ],
+  "model": "java-scripted-demo",
+  "external_model": false,
+  "flyway": "36",
+  "source_tables": 58,
+  "source_select_only": true,
+  "counts": {
+    "accounts": 1,
+    "artifacts": 6,
+    "done": 3,
+    "drafts": 0,
+    "events": 59,
+    "evidence": 5,
+    "feedback_jobs": 1,
+    "memories": 3,
+    "messages": 6,
+    "reports": 1,
+    "runs": 3,
+    "sessions": 2,
+    "settings": 1,
+    "tombstones": 1,
+    "topics": 1
+  },
+  "not_drained": "JAVA_MIGRATION_NOT_DRAINED",
+  "object_bytes_unchanged": true,
+  "verify": true,
+  "migrate_again": true,
+  "python": {
+    "cross_account_denials": 18,
+    "role_case_normalized": true,
+    "account_scoped_memories": true,
+    "session_texts": true,
+    "run_snapshots": true,
+    "sse_order": true,
+    "artifact_sha256": true,
+    "report_html": true,
+    "json_http": 404
+  },
+  "cleanup": true
+}
