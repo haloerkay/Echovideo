@@ -8,6 +8,7 @@ from uuid import uuid4
 from . import memory_consolidation, memory_vectors
 from . import memory_learning as learning
 from .ledger import fingerprint, stamp
+from .memory_policy import check_capacity
 
 ORIGINS = "memory_origins"
 _PENDING = re.compile(
@@ -211,6 +212,7 @@ async def commit(tx, owner, row, conf, contents, explicit):
         counts[decision] += 1
         if target:
             changes.append((content, decision, *target))
+    check_capacity(entries, counts["ADD"])
     for change in changes:
         await _apply(tx, owner, row["snapshot"], conf, explicit, *change)
     return dict(counts)

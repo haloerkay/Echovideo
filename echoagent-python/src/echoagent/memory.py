@@ -13,9 +13,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from . import chat_digest, memory_recall, memory_sources, memory_support, memory_vectors, query
 from . import memory_learning as learning
-from .business import java_length, valid_id
+from .business import valid_id
 from .contracts import AgentError, Outcome
 from .ledger import fingerprint, stamp
+from .memory_policy import QuotaExceeded, check_capacity, keywords, listed_topics, topic_key, visible
 from .native_dialog import sensitive
 
 
@@ -86,7 +87,8 @@ class Content(Input):
 
 
 class Change(Input):
-    expectedVersion: int = Field(ge=0, strict=True)
+    # The Python API has always treated 0 on PATCH as a stale version (409).
+    expectedVersion: int = Field(ge=0, lt=2**63, strict=True)
     content: Content
 
 
@@ -101,7 +103,7 @@ class Mode(Input):
 
 
 class Topic(Input):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=40)
 
 
 async def actor(request):
@@ -159,28 +161,30 @@ async def configure(request, version, **changes):
 @router.get("/memory-topics")
 async def topics(request: Request):
     svc, p = await actor(request)
-    return sorted((await svc.store.scan(p.owner, "topics")).values(), key=lambda t: t["name"].casefold())
+    return listed_topics((await svc.store.scan(p.owner, "topics")).values())
 
 
 @router.post("/memory-topics")
 async def topic(request: Request, body: Topic):
     svc, p = await actor(request)
     name = body.name.strip()
-    if not name or java_length(name) > 40 or re.search(r"[\x00-\x1f\x7f-\x9f]", name):
+    if not name or re.search(r"[\x00-\x1f\x7f-\x9f]", name):
         raise AgentError("INVALID_REQUEST")
+    normalized = topic_key(name)
     # Reuse the first spelling and ID across concurrent retries.
     async with svc.store.transaction() as tx:
-        for item in (await tx.scan(p.owner, "topics")).values():
-            if item["name"].casefold() == name.casefold():
-                return {"id": item["id"]}
+        existing = (await tx.scan(p.owner, "topics")).values()
+        matches = [item for item in existing if topic_key(item["name"]) == normalized]
+        if matches:
+            # Legacy stores can contain both a full-width and an ASCII spelling.
+            exact = [item for item in matches if item["name"].lower() == name.lower()]
+            candidates = exact or matches
+            if len(candidates) != 1:
+                raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+            return {"id": candidates[0]["id"]}
         tid = str(uuid4())
         await tx.put(p.owner, "topics", tid, {"id": tid, "name": name})
         return {"id": tid}
-
-
-def visible(item):
-    expires = item["content"]["expiresAt"]
-    return not expires or datetime.fromisoformat(expires) > datetime.now(UTC)
 
 
 @router.get("/memories")
@@ -201,18 +205,17 @@ async def page(
         raise AgentError("INVALID_REQUEST") from None
     if scope["type"] == "VIDEO":
         await authorize(svc, p, scope)
-    terms = set(query.casefold().split())
-    # A contiguous Han pair also matches a longer query, without exposing
-    # unrelated one-character hits or treating SQL wildcards specially.
-    terms.update(re.findall(r"(?=([一-鿿]{2}))", query))
+    terms = keywords(query, 16) if query.strip() else None
+    if terms is not None and not terms:
+        return dict(items=[], moreAvailable=False, nextBeforeSequence=0)
     async with svc.store.transaction() as tx:
         entries = [
             entry
             for entry in (await tx.scan(p.owner, "memory")).values()
             if entry["content"]["scope"] == scope
             and entry["sequence"] < beforeSequence
-            and (not terms or any(term in entry["content"]["text"].casefold() for term in terms))
             and visible(entry)
+            and (terms is None or not terms.isdisjoint(keywords(entry["content"]["text"], 1024)))
         ]
         entries = await memory_support.supported(tx, p.owner, entries)
     entries.sort(key=lambda e: e["sequence"], reverse=True)
@@ -275,7 +278,7 @@ async def _write_locked(tx, o, action, key, digest, mid, version, content, old, 
         if not await tx.get(o, "topics", content["scope"]["key"]):
             raise AgentError("MEMORY_NOT_FOUND", 404)
     if mid:
-        if not old:
+        if not old or (action == "UPDATE" and not visible(old)):
             raise AgentError("MEMORY_NOT_FOUND", 404)
         if old["version"] != version or old != await tx.get(o, "memory", mid):
             raise AgentError("MEMORY_VERSION_CONFLICT", 409)
@@ -314,6 +317,8 @@ async def _write_locked(tx, o, action, key, digest, mid, version, content, old, 
             raise AgentError("MEMORY_DISABLED")
         if content["expiresAt"] and datetime.fromisoformat(content["expiresAt"]) <= datetime.now(UTC):
             raise AgentError("INVALID_REQUEST")
+        if action == "CREATE":
+            check_capacity((await tx.scan(o, "memory")).values(), 1)
         version += 1
         mid = mid or str(uuid4())
         if action == "UPDATE":
@@ -468,14 +473,18 @@ async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
 
 # Only complete, unquoted requests can take the private DIRECT path.
 _OVERVIEW = re.compile(
-    r"(?:请)?(?:你(?:还)?(?:了解我吗|对我了解多少|知道我是谁吗|记得我吗|记得我(?:的)?(?:什么|哪些)(?:信息|事情|偏好|目标)?|记住了我(?:的)?(?:什么|哪些)(?:信息|偏好|目标)?)"
-    r"|我的信息你知道多少|关于我你知道什么|我是谁|(?:查看|看看|显示|列出)(?:一下)?我的(?:个人)?(?:记忆|信息|偏好|目标)|我的(?:偏好|目标)(?:是什么|有哪些))"
+    r"(?:请)?(?:你(?:都|还)?(?:了解|知道|认识|记得)我(?:吗|多少|什么|哪些信息)?"
+    r"|你(?:还)?(?:对我(?:了解多少|有多少了解)|知道我是谁吗)"
+    r"|关于我你(?:知道|了解|记得)(?:哪些|多少|什么)"
+    r"|你(?:还)?(?:记得|记住|记录|保存)了?我(?:的)?(?:什么|哪些|多少|信息|资料|偏好|目标|事情|记忆)*"
+    r"|我的(?:信息|资料|记忆|偏好|目标)(?:你知道多少|有哪些|是什么)?"
+    r"|(?:查看|看看|显示|列出|说说)(?:一下)?(?:你记住的|我的)(?:个人)?(?:记忆|信息|资料|偏好|目标)|我是谁)"
 )
 _MANAGE = re.compile(
     r"(?:请|帮我|麻烦)?(?:删除|清空|修改|忘记|忘掉|更改|更正|更新)(?:我(?:的)?)?(?:全部|所有|关于我的)?"
     r"(?:个人)?(?:记忆|学校|名字|目标|偏好|姓名|个人信息)(?:(?:是|为|改成|改为|到|[：:，,]).*)?"
 )
-_CONTINUE = re.compile(r"继续(?:查看)?|下一页|查看更多")
+_CONTINUE = re.compile(r"(?:请)?(?:继续(?:查看|看)?|下一页|查看更多|还有呢|还有吗)")
 _PAGE_SIZE = 3
 _PAGE_LIMIT = 4096
 
@@ -670,13 +679,17 @@ async def extract(tx, owner, rid, epoch, erase, prior=None, *, consolidate=False
         job.update(status="FAILED", errorCode="INVALID_REQUEST")
     else:
         before = conf["sequence"]
-        counts = await memory_sources.commit(tx, owner, row, conf, contents, explicit)
-        if consolidate and conf["sequence"] > before:
-            from .memory_maintenance import schedule
+        try:
+            counts = await memory_sources.commit(tx, owner, row, conf, contents, explicit)
+        except QuotaExceeded as exc:
+            job.update(status="FAILED", errorCode=exc.code)
+        else:
+            if consolidate and conf["sequence"] > before:
+                from .memory_maintenance import schedule
 
-            await schedule(tx, owner, conf)
-        job.pop("errorCode", None)
-        job.update(status="SUCCEEDED", decision_counts=counts)
+                await schedule(tx, owner, conf)
+            job.pop("errorCode", None)
+            job.update(status="SUCCEEDED", decision_counts=counts)
     await tx.put(owner, "memory_jobs", rid, job)
     return job
 
@@ -713,7 +726,7 @@ async def for_chat(svc, task):
         if run.get("memoryEpochs") != [conf["consentEpoch"], conf["eraseEpoch"]]:
             return [], []
         snapshot = run["memorySequence"]
-        topics = (await tx.scan(p.owner, "topics")).values() if scoped else ()
+        topics = listed_topics((await tx.scan(p.owner, "topics")).values()) if scoped else ()
         candidates = [
             item
             for item in (await tx.scan(p.owner, "memory")).values()
