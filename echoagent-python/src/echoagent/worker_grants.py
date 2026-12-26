@@ -11,7 +11,7 @@ import secrets
 import ssl
 from contextlib import suppress
 from contextvars import Context
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -55,6 +55,7 @@ class _Grant:
     job_id: str
     deadline: datetime
     timer: asyncio.TimerHandle = field(repr=False)
+    last_fence: int = 0
 
 
 async def _close(writer):
@@ -169,8 +170,13 @@ class Grants:
                 _require(
                     not self._closed
                     and self._entries.get(ref) is entry
+                    and token > entry.last_fence
                     and datetime.now(UTC) < entry.deadline
                 )
+                # Consume before write, with no intervening await. A lost
+                # response cannot authorize a second transfer for this claim.
+                # A takeover proves a new, strictly greater fence in SQL.
+                self._entries[ref] = replace(entry, last_fence=token)
                 writer.write(entry.principal.token.encode("ascii") + b"\n")
                 await writer.drain()
         except Exception:
