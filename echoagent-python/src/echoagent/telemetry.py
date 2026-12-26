@@ -17,6 +17,7 @@ from .catalog import SKILLS, TOOLS
 from .contracts import AgentError
 from .ledger import ACTIVE, fingerprint
 from .structured import decode_object
+from .task_view import JOINT_VERSION
 from .trace_metrics import feedback_dependencies, model_attributes, usage_summary
 
 MAX_SPANS = 2000
@@ -189,6 +190,19 @@ def render(row):
         "run.background_model_calls": s.get("backgroundModelCalls"),
         "run.e2e_ms": (stop - start) / 1e6,
     }
+    if (s.get("executionPolicy") or {}).get("semanticsVersion") == JOINT_VERSION:
+        from .joint_recognition import decision
+
+        if prepared := decision(items):
+            attrs.update(
+                {
+                    "preparation.mode": "joint-v1",
+                    "preparation.intent": prepared["intent"],
+                    "preparation.emotion": prepared["emotion"],
+                    "preparation.decision": prepared["outcome"],
+                    "preparation.repair_count": int(items[0].get("proposal") == "INCOMPLETE"),
+                }
+            )
     main = span("agent.run", 0, start, stop, attrs, status)
     main.update(runId=rid, startedAt=s["createdAt"])
     _link(main, body)

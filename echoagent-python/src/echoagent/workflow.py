@@ -17,6 +17,7 @@ from . import (
     guided,
     history,
     interaction,
+    joint_recognition,
     memory,
     native_feedback,
     native_plan,
@@ -185,10 +186,12 @@ async def model(state: State, runtime: Runtime[Context]):
         available = step.schemas(native)
     else:
         available = native.available()
+    if runtime.context.svc.settings.joint_recognition and meter:
+        messages = joint_recognition.contextualize(meter.observations, messages)
     token = trace_metrics.inputs.set(native.trace_inputs)
     try:
         if native.live:
-            msg = await adapter.invoke(state["messages"], None, live=True)
+            msg = await adapter.invoke(messages, None, live=True)
             if msg.get("tool_calls"):
                 raise AgentError("TOOL_NOT_AVAILABLE")
         elif native.feedback:

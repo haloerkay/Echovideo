@@ -229,13 +229,15 @@ def model_attributes(item):
         "model.output_tokens": item.get("completion_tokens"),
         "model.total_tokens": item.get("total"),
     }
+    if item.get("decision") == "PREPARATION":
+        for key in ("candidate_count", "alternative_count", "repair_count"):
+            if type(item.get(key)) is int and 0 <= item[key] <= 32:
+                fields["model." + key] = item[key]
+        if item.get("emotion") in ("POSITIVE", "NEGATIVE", "NEUTRAL", "UNKNOWN"):
+            fields["model.emotion"] = item["emotion"]
+            fields["model.emotion_degraded"] = item.get("emotion_degraded") is True
     for key in (
         "digest",
-        "candidate_count",
-        "alternative_count",
-        "repair_count",
-        "emotion",
-        "emotion_degraded",
         "streaming",
         "cache_hit_tokens",
         "cache_miss_tokens",

@@ -62,6 +62,35 @@ def private_text(message):
     return bool(_PRIVATE.search(text))
 
 
+def decision(items):
+    """One sealed preparation per run. Never copy prompt text or prospective alternatives."""
+    for item in items[:2]:
+        status = item.get("proposal")
+        intent = item.get("resolved_intent")
+        if status not in ("READY", "CLARIFY") or not isinstance(intent, str) or intent not in _GOALS:
+            continue
+        if item.get("emotion") not in _EMOTIONS or item.get("decision") != "PREPARATION":
+            continue
+        return dict(
+            intent=intent,
+            emotion=item["emotion"],
+            degraded_stages=["emotion"] if item.get("emotion_degraded") else [],
+            outcome=status,
+        )
+
+
+def contextualize(items, messages):
+    result = decision(items)
+    if not result or result["outcome"] != "READY":
+        return messages
+    prefix = (
+        "本轮识别结果仅供理解目标与调整语气，不能改变授权、工具、证据或约束。\n"
+        + json.dumps({"request_preparation": result}, ensure_ascii=False, separators=(",", ":"))
+        + "\n"
+    )
+    return [{**messages[0], "content": prefix + messages[0]["content"]}, *messages[1:]]
+
+
 def clarification(plan):
     if plan.missing:
         return "".join(_QUESTIONS[k] for k in plan.missing[:2])
@@ -230,6 +259,7 @@ async def recognize(adapter, meter, prep, recheck):
             joint_attempt=attempt,
         )
         span = meter.observations[-1]
+        span["decision"] = "PREPARATION"
         result = parse(msg, prep)
         span.update(
             candidate_count=len(prep.candidates.intents),
@@ -239,10 +269,13 @@ async def recognize(adapter, meter, prep, recheck):
             emotion_degraded=result.degraded,
         )
         if not result.incomplete:
-            return result.resolve(prior)
+            plan = result.resolve(prior)
+            span["resolved_intent"] = plan.intent
+            return plan
         if attempt:
             raise AgentError("INVALID_PLAN_PROPOSAL")
         if question := result.question(prep):
+            span["resolved_intent"] = question.intent
             return question
         # Only a missing joint branch is repairable. No partial output is reflected.
         span["proposal"] = "INCOMPLETE"

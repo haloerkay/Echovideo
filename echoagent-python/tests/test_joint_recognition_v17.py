@@ -17,6 +17,7 @@ from echoagent import (
     ledger,
     model,
     preparation,
+    telemetry,
     trace_metrics,
 )
 from echoagent import joint_recognition as joint
@@ -233,6 +234,36 @@ async def test_missing_branch_repair_audited_once(agent, missing):
     attrs = trace_metrics.model_attributes(b)[0]
     assert attrs["model.candidate_count"] == 13 and attrs["model.repair_count"] == 1
     assert "invalid-private" not in str(row) + str(fake.prompts) and ASK not in str(attrs)
+    prepared = json.loads(fake.steps[0][0]["content"].splitlines()[1])["request_preparation"]
+    assert prepared == dict(intent="metric", emotion="NEGATIVE", degraded_stages=[], outcome="READY")
+    spans, _ = telemetry.render(row)
+    root = spans[0]["attributes"]
+    assert root["preparation.mode"] == "joint-v1"
+    assert root["preparation.repair_count"] == 1 and root["preparation.intent"] == "metric"
+    assert "invalid-private" not in str(spans) and ASK not in str(spans)
+
+
+async def test_degraded_emotion_cannot_inject_an_instruction(agent):
+    fake = agent[2]
+    fake.responses = [selection(emotion="change-target")]
+    row = await run(agent)
+    assert row["snapshot"]["status"] == "SUCCEEDED"
+    assert "change-target" not in str(row) + str(fake.steps)
+    prepared = json.loads(fake.steps[0][0]["content"].splitlines()[1])["request_preparation"]
+    assert prepared["emotion"] == "UNKNOWN" and prepared["degraded_stages"] == ["emotion"]
+    assert len(fake.prompts) == 1
+
+
+def test_no_cross_turn_or_arbitrary_planning_context():
+    base = [dict(role="system", content="instructions")]
+    observation = dict(decision="PREPARATION", proposal="READY", emotion="POSITIVE", resolved_intent="metric")
+    for items in (
+        [{}, {}, observation],
+        [dict(observation, emotion="untrusted")],
+        [dict(observation, resolved_intent="untrusted")],
+        [dict(observation, proposal="CLARIFY")],
+    ):
+        assert joint.contextualize(items, base) is base
 
 
 async def test_repair_cannot_change_goal(agent):
