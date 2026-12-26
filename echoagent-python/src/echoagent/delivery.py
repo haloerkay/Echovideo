@@ -137,8 +137,12 @@ def _transcript(facts, video, principal):
 
 
 def _feedback(facts, meta, run_id, draft):
+    from .feedback.reading import RANKED, require_ranked
+
     request, vid = facts["request"], meta["videoId"]
     _window(request, vid)
+    if facts.get("protocol") == RANKED or "read_coverage" in facts:
+        require_ranked(facts)
     sources = request["sources"]
     _require(sources and len(set(sources)) == len(sources) and set(sources) <= {"COMMENT", "DANMAKU"})
     if draft:

@@ -118,7 +118,7 @@ def _ordered(rows, size):
 
 def screen(materials: Materials, limit=SCREEN_LIMIT) -> list[Unit]:
     groups = materials.members
-    entries = [group[0] for group in groups.values()]
+    entries = [group[0] for key, group in groups.items() if key not in materials.parent]
     if len(entries) <= limit:
         return entries
     comments = [u for u in entries if u.source == "COMMENT"]
@@ -130,12 +130,71 @@ def screen(materials: Materials, limit=SCREEN_LIMIT) -> list[Unit]:
     return list({u.id: u for u in liked + repeated + long + recent}.values())[:limit]
 
 
-def buckets(vectors, units=None):
+def transform(vectors):
+    """Task-local FeedbackVectorTransform. Never mutate provider or index vectors."""
+    count = len(vectors)
+    if count < 20:
+        return vectors, "TOO_FEW_EXPRESSIONS"
+    means = [math.fsum(column) / count for column in zip(*vectors, strict=True)]
+    if not means or not all(map(math.isfinite, means)):
+        raise ValueError("Invalid embeddings")
+    norms = [math.dist(v, means) for v in vectors]
+    if math.hypot(*norms) / math.sqrt(count) < 0.01:
+        return vectors, "LOW_VARIANCE"
+    usable = sum(n >= 0.001 for n in norms)
+    if usable < 2:
+        return vectors, "TOO_FEW_RESIDUALS"
+    if count - usable > count * 0.20:
+        return vectors, "TOO_MANY_NEAR_MEAN"
+    centered = [
+        [(x - mean) / norm for x, mean in zip(row, means, strict=True)] if norm >= 0.001 else None
+        for row, norm in zip(vectors, norms, strict=True)
+    ]
+    return centered, "NONE"
+
+
+_STOP = frozenset(
+    "报告 观众 评论 弹幕 留言 专门 大家 帮我 给我 结合 画面 视频 原片 片子 反馈 整理 梳理 总结 "
+    "分析 看看 一下 这个 那个 这里 那里 什么 怎么 如何 哪些 多少 有没有 是不是 不要 不用 专题 专项 "
+    "重点 聚焦 围绕 针对 关心 想知道 只想看 部分 地方".split()
+)
+
+
+def focus_recall(materials, focus, covered):
+    """Local recall across the eligible snapshot, including unscreened groups."""
+    phrase = normalized(focus).casefold()
+    terms = set()
+    for token in re.split(r"[\s,，、;；:：/|+·和与及或的了在对于]+", phrase):
+        if len(token) < 2 or token in _STOP:
+            continue
+        terms.update(re.findall(r"[a-z0-9][a-z0-9.+_-]{1,24}", token))
+        for run in re.findall(r"[\u3400-\u9fff]{2,}", token):
+            terms.add(run)
+            terms.update(run[i : i + 2] for i in range(len(run) - 1))
+    terms.difference_update(_STOP)
+    hits = []
+    if not terms:
+        return hits
+    for key, group in materials.members.items():
+        if key in covered:
+            continue
+        unit = group[0]
+        context = [p["text"] for p in unit.ancestors if not p.get("parentUnavailable")]
+        text = normalized("\n".join([unit.text, *context])).casefold()
+        matches = sum(term in text for term in terms)
+        if matches:
+            hits.append((-matches, phrase not in text, unit.likeCount is None, -(unit.likeCount or 0), key))
+    return [materials.members[item[-1]][0] for item in sorted(hits)[:14]]
+
+
+def buckets(vectors, units=None, *, threshold=0.90):
     """Greedy cosine assignment to at most five actual, cited expressions."""
     groups = []
     for i, vector in enumerate(vectors):
+        if vector is None:
+            continue
         best = None
-        score = 0.90
+        score = threshold
         for group in groups:
             if units is not None and not compatible(units[i], units[group[0]]):
                 continue
@@ -157,7 +216,7 @@ def compatible(a, b):
     return a.playbackMs is not None and b.playbackMs is not None and abs(a.playbackMs - b.playbackMs) <= 15000
 
 
-async def neighbors(index, provider, principal, video, units, vectors, checkpoint, stats):
+async def neighbors(index, provider, principal, video, units, vectors, checkpoint, stats, *, centered=None):
     """Scoped star clusters. The index orders candidates but cannot create members."""
     revision = version(provider)
     refs = [reference(principal, video, u, revision) for u in units]
@@ -165,7 +224,7 @@ async def neighbors(index, provider, principal, video, units, vectors, checkpoin
     pool = list(zip(refs, vectors, strict=True))
     used, groups = set(), []
     for i, (seed, vector) in enumerate(pool):
-        if i in used:
+        if i in used or centered is not None and centered[i] is None:
             continue
         await checkpoint(False)
         stats["neighbor_calls"] += 1
@@ -187,6 +246,11 @@ async def neighbors(index, provider, principal, video, units, vectors, checkpoin
                 and hit["distance"] >= 0.90
                 and compatible(units[i], units[candidate])
                 and cosine(vector, vectors[candidate]) >= 0.90
+                and (
+                    centered is None
+                    or centered[candidate] is not None
+                    and cosine(centered[i], centered[candidate]) >= 0.30
+                )
             ):
                 used.add(candidate)
                 group.append(candidate)
@@ -196,7 +260,7 @@ async def neighbors(index, provider, principal, video, units, vectors, checkpoin
     return groups
 
 
-def _bounded_items(selected, materials):
+def _bounded_items(selected, materials, *, budget=DIRECT_BYTES):
     size, items = 4096, []
     for unit in selected:
         item = {
@@ -208,10 +272,19 @@ def _bounded_items(selected, materials):
             "count": len(materials.members[unit.id]),
         }
         cost = len(compact(item)) + 48
-        if size + cost <= DIRECT_BYTES:
+        if size + cost <= budget:
             items.append(item)
             size += cost
     return size, items
+
+
+def direct_focus(materials, focus):
+    """A specific low-ranked reply can still matter after direct root selection."""
+    if not focus or not materials.parent:
+        return []
+    roots = materials.members.keys() - materials.parent.keys()
+    extra = focus_recall(materials, focus, roots)
+    return _bounded_items(extra, materials, budget=4096 + 8192)[1]
 
 
 _FAILURES = (ValueError, httpx.HTTPError, OverflowError, RecursionError, TimeoutError)
@@ -291,17 +364,34 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         )
         await persist(svc.store, principal.owner, job)
         return 0, []
+    transformed, fallback = transform(vectors)
+    centered = fallback == "NONE"
+    stats.update(
+        vector_metric="TASK_CENTERED_COSINE" if centered else "RAW_COSINE",
+        vector_fallback=fallback,
+        excluded_near_mean=sum(row is None for row in transformed),
+    )
     groups = None
     if index is not None and os.getenv("ECHO_FEEDBACK_NEIGHBORS") == "1":
         try:
             async with asyncio.timeout(5):
                 groups = await neighbors(
-                    index, embedding, principal, job["request"]["videoId"], units, vectors, checkpoint, stats
+                    index,
+                    embedding,
+                    principal,
+                    job["request"]["videoId"],
+                    units,
+                    vectors,
+                    checkpoint,
+                    stats,
+                    centered=transformed if centered else None,
                 )
         except _FAILURES:
             stats["neighbor_degraded"] = True
     if groups is None:
-        groups = buckets(vectors, units if stats["neighbor_degraded"] else None)
+        groups = buckets(
+            transformed, units if stats["neighbor_degraded"] else None, threshold=0.30 if centered else 0.90
+        )
     stats["buckets"] = len(groups)
     limit = asyncio.Semaphore(2)
     deadline = asyncio.get_running_loop().time() + 5
@@ -331,9 +421,9 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         await asyncio.gather(*pending, return_exceptions=True)
     await svc.bridge.require(principal, str(job["request"]["videoId"]))
     selected = [units[i] for group in indices for i in group]
+    singles = [units[group[0]] for group in groups if len(group) == 1]
+    unique = {u.id: u for u in selected}
     if job.get("analysis") == "review":
-        singles = [units[group[0]] for group in groups if len(group) == 1]
-        unique = {u.id: u for u in selected}
         for u in sorted(
             (
                 row
@@ -344,20 +434,13 @@ async def select(svc, principal, job: dict, materials: Materials) -> tuple[int, 
         )[:5]:
             unique[u.id] = u
             singles.append(u)
-        if focus := job.get("focus"):
-            terms = [term.casefold() for term in re.split("[、,，和与 ]+", focus) if term]
-            matches = [
-                group[0]
-                for group in materials.members.values()
-                if group[0].id not in unique and any(term in group[0].text.casefold() for term in terms)
-            ]
-            for u in sorted(matches, key=lambda row: -(row.likeCount or 0))[:14]:
-                unique[u.id] = u
-                singles.append(u)
-        selected = list(unique.values())
-        job["independent"] = [u.id for u in singles]
-    size, payload = _bounded_items(selected, materials)
+    recalled = focus_recall(materials, job.get("focus", ""), unique)
+    singles.extend(recalled)
+    size, payload = _bounded_items([*unique.values(), *recalled], materials)
     job["selected"] = [item["id"] for item in payload]
+    seen = set(job["selected"])
+    job["independent"] = [u.id for u in singles if u.id in seen]
+    stats["focus_recalled"] = sum(u.id in seen for u in recalled)
     stats["representatives"] = len(payload)
     await persist(svc.store, principal.owner, job)
     return size, payload

@@ -9,7 +9,7 @@ from . import targets
 from .business import MAX_LONG, java_length
 from .contracts import AgentError, Outcome, Task
 from .feedback import scope
-from .feedback.reading import original_text
+from .feedback.reading import RANKED, RankedComments, original, original_text
 from .feedback.snapshot import compact
 from .feedback.stores import JOBS, load_chunks
 from .feedback.workflow import collection_window
@@ -427,12 +427,7 @@ async def authorized_source(svc, task, rid, eid, aid):
             and row["meta"].get("videoEvidence") != {"videoId": vid, "sourceVersion": version}
         ):
             raise AgentError("RESULT_NOT_FOUND", 404)
-    rows, receipt = await load_chunks(svc.store, p.owner, job)
-    if (
-        facts["counts"] != receipt.counts.model_dump()
-        or facts["dataAsOf"] != job["manifest"]["receipt"]["dataAsOf"]
-    ):
-        raise AgentError("STORAGE_CORRUPT")
+    rows, _ = await load_chunks(svc.store, p.owner, job, facts=facts)
     generated = next(event["at"] for event in row["events"] if event["type"] == "ANSWER")
     return facts, rows, generated
 
@@ -479,6 +474,14 @@ async def read_result(
         content = _page(items, offset, limit)
     elif section == "children" and topic:
         content = _page([], offset, limit)  # Current reports contain a single level of topics.
+    elif section == "originals" and not topic and facts.get("protocol") == RANKED:
+        page = RankedComments(rows, min(limit, 10)).read(offset, min(limit, 10))
+        end = min(len(rows), offset + len(page))
+        content = {
+            "items": [{**original(u), "text": u.text[:300]} for u in page],
+            "next_offset": end,
+            "complete": end == len(rows),
+        }
     elif section == "originals" and topic:
         members = set(topic["members"])
         items = [
@@ -602,7 +605,13 @@ async def execute(svc, task: Task) -> Outcome:
         raw = position[1]
         offset = int(raw) - 1 if raw.isdecimal() else "一二三四五六七八九十".index(raw)
     topic_id = topic[0].upper() if topic else None
-    if section in ("original_text", "originals") and not topic_id and (aid or section == "originals"):
+    ranked = bool(job.get("ranked_read")) and not aid and section == "originals"
+    if (
+        section in ("original_text", "originals")
+        and not topic_id
+        and (aid or section == "originals")
+        and not ranked
+    ):
         if not position:
             return clarify("请提供报告中的主题编号，例如“查看上次报告 T1 的原文”。")
         topics = (job.get("report") or {}).get("topics", [])
@@ -617,7 +626,7 @@ async def execute(svc, task: Task) -> Outcome:
         artifact_id=aid,
         section=section,
         offset=offset,
-        limit=1 if position and section in ("topics", "observations") else None,
+        limit=1 if position and (section in ("topics", "observations") or ranked) else None,
         topic_id=topic_id,
         original_id=quote[0].upper() if quote else None,
     )

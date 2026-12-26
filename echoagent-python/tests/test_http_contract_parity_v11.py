@@ -369,13 +369,7 @@ async def feedback(wire, _):
         dto(body["topics"][0], "feedback/FeedbackReportJson.TopicView", extra="members")
         dto(body["playback"], "feedback/FeedbackPlaybackTrend.FeedbackPlaybackTrend")
         dto(body["keywords"][0], "feedback/FeedbackReportJson.Keyword")
-        # Exact aggregation counts, compression provenance and reply context
-        # are not supplied by the current Python representative renderer.
-        dto(
-            body["topics"][0]["representatives"][0],
-            "feedback/FeedbackCompression.Representative",
-            omitted="context exactMessages textProvenance contextProvenance replies",
-        )
+        dto(body["topics"][0]["representatives"][0], "feedback/FeedbackCompression.Representative")
         dto(
             body["videoDetails"],
             "feedback/FeedbackReportJson.VideoDetails",

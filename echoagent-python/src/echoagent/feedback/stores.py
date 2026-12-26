@@ -8,6 +8,7 @@ from uuid import uuid4
 from ..contracts import AgentError
 from ..ledger import event, fingerprint, load
 from ..model import usage
+from .reading import RANKED
 from .snapshot import Receipt, Unit, compact, counts
 
 JOBS = "feedback_jobs"
@@ -135,8 +136,19 @@ async def _save(store, owner: str, job_id: str, rows: list[dict]) -> dict:
     return ref
 
 
-async def load_chunks(store, owner: str, job: dict) -> tuple[list[Unit], Receipt]:
+async def load_chunks(store, owner: str, job: dict, *, facts=None) -> tuple[list[Unit], Receipt]:
     manifest = job["manifest"]
+    # A terminal run has dropped its checkpoint hash. Bind replay to the
+    # separately delivered receipt, including the order and hashes of chunks.
+    if facts is not None and (
+        facts.get("jobId") != job["job_id"]
+        or facts.get("request") != job["request"]
+        or facts.get("counts") != manifest["receipt"]["counts"]
+        or facts.get("dataAsOf") != manifest["receipt"]["dataAsOf"]
+        or "snapshotHash" in facts
+        and facts["snapshotHash"] != fingerprint(manifest)
+    ):
+        raise AgentError("STORAGE_CORRUPT")
     if (
         manifest["job_id"] != job["job_id"]
         or manifest["request"] != job["request"]
@@ -181,6 +193,8 @@ async def verify_handoff(tx, owner, rid, row, out, calls, tokens):
         or facts.get("jobId") != rid
         or facts.get("request") != job["request"]
         or facts.get("demo") is not job["demo"]
+        or "ranked_read" in job
+        and (facts.get("protocol") != RANKED or job["ranked_read"] != facts.get("read_coverage"))
         or out.meta.get("feedbackRunId") != rid
         or out.meta.get("videoId") != str(job["request"]["videoId"])
         or out.meta.get("readable")

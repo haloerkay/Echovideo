@@ -25,6 +25,82 @@ def ranked(rows: list[Unit]) -> list[Unit]:
     return sorted(rows, key=lambda u: (u.likeCount is None, -(u.likeCount or 0), int(u.originalId)))
 
 
+RANKED = "feedback-ranked-comments-v1"
+
+
+class RankedComments:
+    """Collect only positions actually read from this immutable, comment-only snapshot."""
+
+    def __init__(self, rows, target):
+        if type(target) is not int or not 1 <= target <= 10:
+            raise AgentError("INVALID_ARGUMENTS")
+        if any(u.source != "COMMENT" for u in rows) or len({u.id for u in rows}) != len(rows):
+            raise AgentError("INVALID_EVIDENCE")
+        self.rows = ranked(rows)
+        self.target = target
+        self._seen = {}
+        self.contiguous = 0
+
+    def read(self, offset, limit):
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 10:
+            raise AgentError("INVALID_ARGUMENTS")
+        rows = self.rows[offset : offset + limit]
+        self._seen.update((i, u.id) for i, u in enumerate(rows, offset))
+        while self.contiguous in self._seen:
+            self.contiguous += 1
+        return rows
+
+    def receipt(self):
+        required = min(self.target, len(self.rows))
+        if self.contiguous < required:
+            raise AgentError("INVALID_EVIDENCE")
+        return {
+            "target": self.target,
+            "contiguous": self.contiguous,
+            "ids": [self._seen[i] for i in range(self.contiguous)],
+        }
+
+
+def require_ranked(facts):
+    """Validate the host's contiguous prefix, including after a waiting handoff."""
+    coverage = facts.get("read_coverage") or {}
+    target, total = coverage.get("target"), facts["counts"]["comments"]
+    if (
+        facts.get("protocol") != RANKED
+        or facts["request"]["sources"] != ["COMMENT"]
+        or type(facts["counts"]["danmaku"]) is not int
+        or facts["counts"]["danmaku"] != 0
+        or type(target) is not int
+        or not 1 <= target <= 10
+        or type(total) is not int
+        or total < 0
+    ):
+        raise AgentError("INVALID_EVIDENCE")
+    required = min(target, total)
+    items = facts["originals"]
+    ids = [item["id"] for item in items]
+    if (
+        len(ids) != required
+        or len(set(ids)) != required
+        or any(not re.fullmatch(r"C:[1-9][0-9]{0,18}", uid) for uid in ids)
+        or coverage.get("ids") != ids
+        or type(coverage.get("contiguous")) is not int
+        or coverage.get("contiguous") != required
+        or type(facts["next_offset"]) is not int
+        or facts["next_offset"] != required
+        or facts["complete"] is not (required == total)
+        or any(
+            item["source"] != "COMMENT"
+            or not isinstance(item["text"], str)
+            or item["likes"] is not None
+            and (type(item["likes"]) is not int or item["likes"] < 0)
+            for item in items
+        )
+        or items != sorted(items, key=lambda i: (i["likes"] is None, -(i["likes"] or 0), int(i["id"][2:])))
+    ):
+        raise AgentError("INVALID_EVIDENCE")
+
+
 def original_text(rows: list[Unit], original_id: str, offset=0, limit=2048, *, members=None) -> dict:
     if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 4096 or offset < 0:
         raise AgentError("INVALID_ARGUMENTS")

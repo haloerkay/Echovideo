@@ -7,7 +7,7 @@ from html import escape
 from ..contracts import AgentError
 from .materials import Materials, Proposal
 from .pictures import picture_html
-from .reading import original, ranked
+from .reading import ranked
 from .snapshot import SHANGHAI, Receipt, Unit
 
 CSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
@@ -197,9 +197,7 @@ def build_report(
         "videoCoverage": video["coverage"] if video else None,
         "videoDetails": video,
         "keywords": [{"word": word, "records": count} for word, count in words.most_common(16)],
-        "unclassifiedExamples": [
-            {**original(u), "text": u.text[:300], "excerpt": len(u.text) > 300} for u in remaining
-        ],
+        "unclassifiedExamples": [materials.representative(u) for u in remaining],
         "overallSummary": [summary],
         "originalSearchPool": [],
         "demo": job["demo"],
@@ -228,7 +226,10 @@ def _quotes(reps: list[dict]) -> str:
     return "".join(content)
 
 
-def render(report: dict) -> str:
+HTML_BYTES = 256 * 1024
+
+
+def _body(report: dict, *, images: bool) -> str:
     method, scope = report["method"], report["scope"]
     title = ("【模拟数据】" if report["demo"] else "") + report["title"]
     mode = {
@@ -258,8 +259,9 @@ def render(report: dict) -> str:
         pieces.append(f"<p>{escape(playback_text(report['playback']))}</p>")
     if report["videoSummary"]:
         pieces.append(f"<article><h2>视频抽样概览</h2>{escape(report['videoSummary'])}</article>")
-        for frame in report["videoDetails"].get("peakFrames", []):
-            pieces.append(picture_html(frame, "弹幕密集时段采样"))
+        if images:
+            for frame in report["videoDetails"].get("peakFrames", []):
+                pieces.append(picture_html(frame, "弹幕密集时段采样"))
     if scope.get("feedback_only_confirmed"):
         pieces.append("<p>已按你的确认仅分析本次留言快照，未用视频画面推断观众意图。</p>")
     elif "video_fallback_reason" in scope:
@@ -270,7 +272,7 @@ def render(report: dict) -> str:
                 f"<article><h2>{escape(topic['title'])}</h2>",
                 f"<small>{topic['commentCount']} 条评论 · {topic['danmakuCount']} 条弹幕</small>",
                 f"<p>{escape(topic['observation'])}</p>",
-                picture_html(topic.get("picture"), topic.get("pictureCaption", "")),
+                picture_html(topic.get("picture"), topic.get("pictureCaption", "")) if images else "",
                 _quotes(topic["representatives"]),
                 f"<p>{escape(topic['recommendation'])}</p>",
                 f"<p>回复草稿 · {escape(topic['replyDraft'])}</p>" if topic.get("replyDraft") else "",
@@ -279,8 +281,57 @@ def render(report: dict) -> str:
         )
     if examples := report["unclassifiedExamples"]:
         pieces.append(f"<article><h2>未归类原文摘选</h2>{_quotes(examples)}</article>")
-    pieces.append(f"<footer>{escape(method['interpretation'])}</footer></body></html>")
-    html = "".join(pieces)
-    if len(html.encode()) > 256 * 1024:
+    return "".join(pieces)
+
+
+def _pool(rows, budget: int, count: int, *, excerpt=False) -> str | None:
+    """Script-free browser search. Never allocate a second full escaped snapshot."""
+    total = len(rows)
+    if not total:
+        return "" if budget >= 0 else None
+    label = f"抽样摘录 {count}/{total} 条，完整原文见授权 JSON 报告" if excerpt else f"全部 {total} 条"
+    head = f"<details open><summary>原文检索 · {label}（使用浏览器查找）</summary><ol>"
+    tail = "</ol></details>"
+    budget -= len((head + tail).encode())
+    pieces = [head]
+    for index in range(count):
+        # Keep both ends of the frozen order when subsampling.
+        row = rows[index * (total - 1) // max(1, count - 1)]
+        key, text = (row.id, row.text) if isinstance(row, Unit) else (row["id"], row["text"])
+        if excerpt and len(text) > 120:
+            text = text[:120] + "…"
+        item = f"<li>{escape(key)} · {escape(text)}</li>"
+        budget -= len(item.encode())
+        if budget < 0:
+            return None
+        pieces.append(item)
+    return "".join(pieces) + tail
+
+
+def render(report: dict, rows: list[Unit] | None = None) -> str:
+    """Bound the HTML independently of the immutable report and its authorized JSON pool."""
+    if rows is None:
+        rows = report.get("originalSearchPool") or []
+    tail = f"<footer>{escape(report['method']['interpretation'])}</footer></body></html>"
+    body = _body(report, images=True)
+    available = HTML_BYTES - len(tail.encode())
+    room = available - len(body.encode())
+    if (pool := _pool(rows, room, len(rows))) is not None:
+        return body + pool + tail
+    if "<img " in body:
+        body = _body(report, images=False)
+        room = available - len(body.encode())
+        note = "<small>为控制文件大小，已省略配图。</small>"
+        if room >= len(note.encode()):
+            body += note
+            room -= len(note.encode())
+        if (pool := _pool(rows, room, len(rows))) is not None:
+            return body + pool + tail
+    if room < 0:
         raise AgentError("ARTIFACT_TOO_LARGE")
-    return html
+    count = min(1024, len(rows))
+    while count:
+        if (pool := _pool(rows, room, count, excerpt=True)) is not None:
+            return body + pool + tail
+        count //= 2
+    return body + tail

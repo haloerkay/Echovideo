@@ -68,7 +68,7 @@ class Unit(Wire):
 
     @property
     def ancestors(self) -> list[dict]:
-        return json.loads(self.replyContext) if self.replyContext else []
+        return json.loads(self.replyContext, object_pairs_hook=_unique) if self.replyContext else []
 
     @model_validator(mode="after")
     def check(self):

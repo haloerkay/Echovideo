@@ -1,5 +1,6 @@
 """Host-owned counts and citations. A model may only propose topics for sealed IDs."""
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -74,7 +75,8 @@ class Proposals(BaseModel):
 
 
 class Materials:
-    def __init__(self, rows: list[Unit]):
+    def __init__(self, rows: list[Unit], *, snapshot_hash=None):
+        self.snapshot_hash = snapshot_hash
         self.attached = {}
         self.exclusions = Counter()
         self.eligible = {}
@@ -88,11 +90,44 @@ class Materials:
             bucket = None if u.playbackMs is None else u.playbackMs // 15000
             self.groups[(u.source, normalized(u.text), u.replyContext, bucket)].append(u)
         self.members = {group[0].id: group for group in self.groups.values()}
+        self.keys = {u.id: key for key, group in self.members.items() for u in group}
+        self.parent = {}
+        self.children = defaultdict(list)
+        snapshot = {u.id: u for u in rows}
+        parents = {u.id: tuple(node["id"] for node in u.ancestors) for u in rows if u.replyContext}
+        for key, group in self.members.items():
+            child = group[0]
+            if not child.replyContext:
+                continue
+            chain = child.ancestors
+            if not chain or any(
+                parent.get("parentUnavailable") or not re.fullmatch("[1-9][0-9]{0,18}", parent["id"])
+                for parent in chain
+            ):
+                continue
+            # Parent chains may reach outside the selected collection window.
+            # Any ancestor also present in this snapshot must agree.
+            if any(
+                (row := snapshot.get("C:" + parent["id"]))
+                and (
+                    row.text != parent["text"]
+                    or parent.get("author", row.author) is not row.author
+                    or parents.get(row.id, ()) != parents[child.id][i + 1 :]
+                )
+                for i, parent in enumerate(chain)
+            ):
+                continue
+            root = self.eligible.get("C:" + chain[-1]["id"])
+            if root and not (root.replyContext or root.reply):
+                self.parent[key] = self.keys[root.id]
+                self.children[self.keys[root.id]].extend(group)
 
     def projection(self) -> tuple[int, list[dict]]:
         size, payload = 4096, []
         for group in self.members.values():
             u = group[0]
+            if u.id in self.parent:
+                continue
             # Omit IDs of individual users, profile fields, credentials, and parent metadata.
             item = {
                 "id": u.id,
@@ -108,54 +143,88 @@ class Materials:
             payload.append(item)
         return size, payload
 
-    def discussion(self, items):
+    def _replies(self, key, independent):
+        seen = set()
+        for child in ranked(self.children.get(key, [])):
+            if self.keys[child.id] in independent:
+                continue
+            text = normalized(child.text[:512])
+            if text in seen:
+                continue
+            seen.add(text)
+            yield child
+            if len(seen) == 5:
+                return
+
+    @staticmethod
+    def _reply(child):
+        return {
+            "id": child.id,
+            "parentId": "C:" + child.ancestors[0]["id"],
+            "text": child.text[:512],
+            "excerpt": len(child.text) > 512,
+            "likes": child.likeCount,
+        }
+
+    def discussion(self, items, *, independent=()):
         """Attach replies only to a verified root. Keep unmatched replies independently readable."""
         selected = {item["id"] for item in items}
-        roots = {
-            u.id: key
-            for key in selected
-            for u in self.members[key]
-            if u.source == "COMMENT" and not (u.replyContext or u.reply)
-        }
-        candidates = defaultdict(list)
-        attached_ids = set()
-        for key, group in self.members.items():
-            u = group[0]
-            if not u.replyContext:
-                continue
-            chain = u.ancestors
-            if not chain or any(parent.get("parentUnavailable") for parent in chain):
-                continue
-            root = chain[-1]
-            rid = "C:" + root["id"]
-            if rid in roots and normalized(self.eligible[rid].text) == normalized(root["text"]):
-                candidates[roots[rid]].extend(group)
-                attached_ids.add(key)
         result = []
         self.attached = {}
         extra = 0
         for item in items:
             key = item["id"]
-            if key in attached_ids:
+            if self.parent.get(key) in selected and key not in independent:
                 continue
-            seen = set()
             replies = []
-            for u in ranked(candidates[key]):
-                text = normalized(u.text)[:512]
-                if text in seen:
-                    continue
-                reply = {"id": u.id, "text": text, "likes": u.likeCount}
+            for u in self._replies(key, independent):
+                reply = self._reply(u)
                 cost = len(compact(reply)) + 48
                 if extra + cost > 8192:
                     continue
-                seen.add(text)
                 replies.append(reply)
                 self.attached.setdefault(key, []).append(u)
                 extra += cost
-                if len(replies) == 5:
-                    break
             result.append({**item, "replies": replies})
         return result
+
+    def representative(self, unit):
+        key = self.keys[unit.id]
+        context = unit.replyContext
+        # Only expose the bridge's declared parent fields. An unrecognized
+        # context can still be grouped but cannot be quoted with provenance.
+        if any(
+            parent.keys() - {"id", "text", "author", "parentUnavailable"}
+            or not re.fullmatch(r"[1-9][0-9]{0,18}", parent["id"])
+            or type(parent.get("author", False)) is not bool
+            or type(parent.get("parentUnavailable", False)) is not bool
+            for parent in unit.ancestors
+        ):
+            context = ""
+
+        # Preserve code point offsets in the original string. Normalization
+        # is only a grouping key, never the source of an excerpt.
+        def provenance(field, value, limit):
+            return {
+                "memberId": unit.id,
+                "field": field,
+                "snapshotHash": self.snapshot_hash,
+                "valueHash": hashlib.sha256(value.encode()).hexdigest(),
+                "startCodePoint": 0,
+                "endCodePoint": min(len(value), limit),
+                "originalCodePoints": len(value),
+            }
+
+        return {
+            **original(unit),
+            "text": unit.text[:300],
+            "excerpt": len(unit.text) > 300,
+            "context": context[:600],
+            "exactMessages": len(self.members[key]),
+            "textProvenance": provenance("clean_text", unit.text, 300),
+            "contextProvenance": provenance("replyContext", context, 600) if context else None,
+            "replies": [self._reply(child) for child in self.attached.get(key, [])],
+        }
 
     def quick_ids(self):
         """Stratify quick-chat evidence by engagement, frequency, position and time."""
@@ -191,8 +260,12 @@ class Materials:
         return list(selected)
 
     def rule_topics(self) -> list[Proposal]:
+        if self.parent:
+            self.discussion([{"id": key} for key in self.children])
         grouped = defaultdict(list)
         for key, group in self.members.items():
+            if key in self.parent:
+                continue
             text = normalized(group[0].text)
             for title, pattern, advice in RULES:
                 if re.search(pattern, text, re.IGNORECASE):
@@ -250,9 +323,7 @@ class Materials:
                     "commentCount": comments,
                     "danmakuCount": len(units) - comments,
                     "members": [u.id for u in units],
-                    "representatives": [
-                        {**original(u), "text": u.text[:300], "excerpt": len(u.text) > 300} for u in reps
-                    ],
+                    "representatives": [self.representative(u) for u in reps],
                     "selectedFrameMs": meta.get("selectedFrameMs", []),
                     "kind": meta.get("kind", "SUBSTANTIVE"),
                     "replyDraft": meta.get("replyDraft", ""),

@@ -8,19 +8,20 @@ from uuid import uuid4
 from .. import constraints, targets, windows
 from ..business import SHANGHAI, valid_id
 from ..contracts import AgentError, Outcome, Task
+from ..ledger import fingerprint
 from ..model import usage
 from ..query import clarify
 from ..targets import _VIDEO, explicit_ids
 from . import consent, scope
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
-from .reading import original, original_text, ranked, search_feedback
+from .reading import RANKED, RankedComments, original, original_text, search_feedback
 from .recovery import recoverable, spend, uncertain
 from .reports import audience_sample, build_report, clip_answer, playback, playback_text, render
 from .snapshot import export
 from .stages import Calls, batch, policy, review
 from .stores import JOBS, load_chunks, persist, save_chunks
-from .vectors import select
+from .vectors import direct_focus, select
 
 _REPORT = re.compile(r"报告|简报|报表")
 # Jobs accepted before source selection was frozen retain their original visual policy.
@@ -189,6 +190,7 @@ def _result(
         "jobId": job["job_id"],
         "request": request,
         "demo": job["demo"],
+        "snapshotHash": fingerprint(job["manifest"]),
         **job["manifest"]["receipt"],
         **data,
     }
@@ -212,9 +214,11 @@ def _result(
 def _ranked(job, rows, message):
     number = re.search(r"(\d+|[一二三四五六七八九十])\s*(?:条|个|名)", message)
     limit = int(_NUMERALS.get(number[1], number[1])) if number else 3
-    if not 1 <= limit <= 10:
-        raise AgentError("INVALID_ARGUMENTS")
-    selected = ranked(rows)[:limit]
+    reader = RankedComments(rows, limit)
+    selected = []
+    for offset in range(0, min(limit, len(rows)), 5):
+        selected.extend(reader.read(offset, min(5, limit - offset)))
+    job["ranked_read"] = reader.receipt()
     text = "按已知点赞数降序，未知值排在末尾。" if rows else "这个时间段没有评论。"
     for unit in selected:
         likes = f"{unit.likeCount} 赞" if unit.likeCount is not None else "赞数未知"
@@ -223,7 +227,8 @@ def _ranked(job, rows, message):
         job,
         text,
         {
-            "protocol": "feedback-ranked-comments-v1",
+            "protocol": RANKED,
+            "read_coverage": job["ranked_read"],
             "originals": [{**original(u), "text": u.text[:300]} for u in selected],
             "next_offset": len(selected),
             "complete": len(rows) == len(selected),
@@ -424,6 +429,7 @@ async def _analyze(svc, task, job, message, materials):
             Calls(svc, task, job), materials, quick=not _REPORT.search(scope.unquoted(message))
         )
     size, payload = materials.projection()
+    job["direct_bytes"] = size
     if size > DIRECT_BYTES:
         size, payload = await select(svc, task.principal, job, materials)
         if not payload:
@@ -431,18 +437,24 @@ async def _analyze(svc, task, job, message, materials):
         job["mode"] = "REPRESENTATIVE_LLM"
     else:
         job["mode"] = "DIRECT_LLM"
+        if extra := direct_focus(materials, job.get("focus")):
+            job["independent"] = [item["id"] for item in extra]
+            payload.extend(extra)
     calls = Calls(svc, task, job)
+    if analysis == "review" or materials.parent:
+        payload = materials.discussion(payload, independent=set(job.get("independent", [])))
     if analysis == "review":
-        return await review(calls, materials.discussion(payload))
+        return await review(calls, payload)
+    allowed = [item["id"] for item in payload]
     if "proposal" in job:
-        return materials.parse_topics(job["proposal"], job.get("selected"))
+        return materials.parse_topics(job["proposal"], allowed)
     if job["model_calls"] and not job.get("steps"):
         raise AgentError("MODEL_RESULT_UNKNOWN")
     return await calls.stage(
         "proposal",
         MODEL_INSTRUCTION,
         payload,
-        lambda output: materials.parse_topics(output, job.get("selected")),
+        lambda output: materials.parse_topics(output, allowed),
     )
 
 
@@ -565,7 +577,7 @@ async def _process(svc, task, job, message, *, literal=None):
         return _result(job, text + playback_text(trend), {"playback": trend}, ["analyze_danmaku"])
     if not report and _SEARCH.search(control):
         return _search(job, rows, message)
-    materials = Materials(rows)
+    materials = Materials(rows, snapshot_hash=fingerprint(job["manifest"]))
     job.setdefault("force_refresh", bool(_REFRESH.search(control)))
     if focus := _FOCUS.search(message):
         job["focus"] = focus[1].strip()
@@ -619,7 +631,7 @@ async def _process(svc, task, job, message, *, literal=None):
         "id": aid,
         "name": document["title"],
         "mediaType": "text/html",
-        "content": render(document),
+        "content": render(document, rows),
         "evidenceId": job["evidence_id"],
     }
     return _result(

@@ -13,7 +13,7 @@ _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
 async def _get_job(svc, p, rid):
-    snap = await svc.owned(p, rid)
+    row = await svc.record(p, rid)
     job = await svc.store.get(p.owner, JOBS, rid)
     if (
         not isinstance(job, dict)
@@ -23,14 +23,15 @@ async def _get_job(svc, p, rid):
     ):
         raise AgentError("RESULT_NOT_FOUND", 404)
     await svc.bridge.require(p, str(job["request"]["videoId"]))
-    return snap, job
+    return row, job
 
 
 @router.get("/runs/{run_id}/analysis")
 async def progress(request: Request, run_id: UUID):
     svc = request.app.state.service
     p = await svc.authenticate(request)
-    snap, job = await _get_job(svc, p, str(run_id))
+    row, job = await _get_job(svc, p, str(run_id))
+    snap = row["snapshot"]
     if snap["status"] in ("CANCELLED", "FAILED"):
         job.update(phase=snap["status"], error_code=snap["errorCode"] or snap["status"])
     fields = ("job_id", "phase", "completed_work", "model_calls", "charged_tokens", "deadline", "error_code")
@@ -69,15 +70,28 @@ async def report_json(request: Request, run_id: UUID, artifact_id: str):
     p = await svc.authenticate(request)
     rid = str(run_id)
     artifact = await _report(svc, p, rid, artifact_id)
-    snap, job = await _get_job(svc, p, rid)
+    row, job = await _get_job(svc, p, rid)
+    snap = row["snapshot"]
+    facts = next(
+        (
+            entry.get("feedback")
+            for entry in row["evidence"]
+            if entry["runId"] == rid and entry["id"] == job["evidence_id"]
+        ),
+        None,
+    )
     if (
         job.get("artifact_id") != artifact_id
+        or not facts
+        or facts.get("artifactId") != artifact_id
+        or facts.get("topics") != job["report"]["topics"]
+        or facts.get("scope") != job["report"]["scope"]
         or artifact.get("evidenceId") != job["evidence_id"]
         or job["evidence_id"] not in snap["answer"]["evidenceIds"]
         or job["phase"] != "READY"
     ):
         raise AgentError("RESULT_NOT_FOUND", 404)
-    rows, _ = await load_chunks(svc.store, p.owner, job)
+    rows, _ = await load_chunks(svc.store, p.owner, job, facts=facts)
     await svc.bridge.require(p, str(job["request"]["videoId"]))
     report = {**job["report"], "originalSearchPool": [original(u) for u in rows]}
     if details := report.get("videoDetails"):
