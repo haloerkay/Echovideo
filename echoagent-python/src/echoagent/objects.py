@@ -136,30 +136,36 @@ class Vault:
             except Exception:
                 raise AgentError("OBJECT_STORE_UNAVAILABLE", 503) from None
 
+    async def upload(self, data, *, verify=False):
+        """Reserve garbage collection before I/O. A later SQL commit pins the object."""
+        if not 0 < len(data) <= LIMIT:
+            raise AgentError("ARTIFACT_TOO_LARGE", 413)
+        key = uuid4().hex
+        await self.store.put(
+            "_",
+            "object_gc",
+            key,
+            {"after": (datetime.now(UTC) + timedelta(seconds=self.delay)).isoformat()},
+        )
+        try:
+            await self.io(self.backend.put, key, data)
+        except AgentError:
+            # A private notes upload can lose its acknowledgment. Reconcile the
+            # exact, immutable bytes without replaying either the PUT or the model.
+            if not verify:
+                raise
+        if verify and await self.io(self.backend.get, key) != data:
+            raise AgentError("CONTENT_RESULT_UNAVAILABLE", 503)
+        return dict(key=key, bytes=len(data), sha=hashlib.sha256(data).hexdigest())
+
     async def stage(self, owner, rid, artifacts):
         if not self.backend:
             return artifacts
         staged = []
         for item in artifacts:
             header = {k: v for k, v in item.items() if k != "content"}
-            data = _encode(item["content"])
-            if len(data) > LIMIT:
-                raise AgentError("ARTIFACT_TOO_LARGE", 413)
-            key = uuid4().hex
-            # Abandoned uploads survive cancellation as pending garbage, never as visible reports.
-            await self.store.put(
-                "_",
-                "object_gc",
-                key,
-                {"after": (datetime.now(UTC) + timedelta(seconds=self.delay)).isoformat()},
-            )
-            await self.io(self.backend.put, key, data)
-            ref = dict(
-                key=key,
-                bytes=len(data),
-                sha=hashlib.sha256(data).hexdigest(),
-                binding=fingerprint([owner, rid, header]),
-            )
+            ref = await self.upload(_encode(item["content"]))
+            ref["binding"] = fingerprint([owner, rid, header])
             staged.append({**header, "_private": ref})
         return staged
 

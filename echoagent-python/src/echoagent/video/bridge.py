@@ -19,6 +19,7 @@ import httpx
 
 from ..business import demo_video
 from ..contracts import AgentError
+from .flights import VideoAnalysisFlights
 
 
 def digest(value) -> str:
@@ -90,8 +91,9 @@ class Video:
         self.workers = asyncio.Semaphore(2)
         self.note_workers = asyncio.Semaphore(2)
         self.index_users = {}
-        self.flights = {}
-        self.flight_readers = {}
+        self.analysis_flights = VideoAnalysisFlights(svc)
+        self.flights = self.analysis_flights.active
+        self.flight_readers = self.analysis_flights.readers
         self.pending_notes = set()
 
     def enabled(self, name):

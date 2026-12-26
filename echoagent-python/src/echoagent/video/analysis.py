@@ -365,14 +365,28 @@ async def analyze(
     v.require_models()
     policy = materials.policy()
     maximum = 6 if duration <= 90000 else 8 if duration <= 240000 else 12
-    key = materials.cache_id(v, p, source, start, end, screen)
+    revision = materials.cache_id(v, p, source, start, end, screen)
+    key = revision
     if opening_frame:
         check(not screen and (start, end) == (0, 1), "INVALID_PLAYBACK_RANGE")
         key = digest(["opening-frame-v1", key])
     cache_key = p.owner, "video_cache", key
     cached = None if refresh else await svc.store.get(*cache_key)
 
+    def verify_revision():
+        check(
+            materials.cache_id(v, p, source, start, end, screen) == revision,
+            "MODEL_REVISION_UNAVAILABLE",
+            409,
+        )
+
     async def compute():
+        # The first SQL lookup may have raced a completing flight (including
+        # another process) or a force refresh. Recheck after leader election.
+        prior = None if refresh else await svc.store.get(*cache_key)
+        verify_revision()
+        if materials.valid(prior, key, source, start, end, v.model):
+            return prior["facts"]
         if opening_frame and not v.demo:
             frame = await v.frame(p, source, 0)
             media = {"source": source, **window(0, 1), "frames": [frame], "audioBase64": ""}
@@ -380,8 +394,10 @@ async def analyze(
             media = await v.sample(p, source, start, end, maximum)
             if opening_frame:
                 media["audioBase64"] = ""
+        verify_revision()
         transcript, text, facts = await understand(v, media, screen)
         changed(await v.source(p, vid) == source)
+        verify_revision()
         result = {
             **facts,
             **window(start, end),
@@ -404,7 +420,7 @@ async def analyze(
             await svc.store.put(*cache_key, entry)
         else:
             # A forced refresh may have committed while this older request was in flight.
-            await svc.store.replace(*cache_key, cached, entry)
+            await svc.store.replace(*cache_key, prior, entry)
         return result
 
     if materials.valid(cached, key, source, start, end, v.model):
@@ -412,24 +428,10 @@ async def analyze(
     elif refresh:
         result = await compute()
     else:
-        if key not in v.flights:
-            check(len(v.flights) < 128, "CAPACITY_EXCEEDED", 429)
-            task = svc.spawn(compute())
-            v.flights[key] = task
-            task.add_done_callback(lambda _: v.flights.pop(key, None))
-        shared = v.flights[key]
-        v.flight_readers[shared] = v.flight_readers.get(shared, 0) + 1
-        try:
-            result = await asyncio.shield(shared)
-        finally:
-            v.flight_readers[shared] -= 1
-            if not v.flight_readers[shared]:
-                v.flight_readers.pop(shared)
-                if isinstance(usage.get(), IndexUsage) and not shared.done():
-                    shared.cancel()
-                    await asyncio.gather(shared, return_exceptions=True)
+        result = await v.analysis_flights.run(key, compute, cancel_orphan=isinstance(usage.get(), IndexUsage))
     # Joining an existing flight must not borrow the first caller's live authorization.
     changed(await v.source(p, vid) == source)
+    verify_revision()
     if v.reuse and not screen and not opening_frame:
         materials.remember(v, p, source, key, start, end)
     return deepcopy(result)

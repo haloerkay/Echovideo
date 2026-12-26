@@ -10,6 +10,7 @@ from ..business import java_length
 from ..contracts import AgentError
 from .analysis import processing_transcript, text_field, visual
 from .bridge import changed, check, digest, encode, now, window
+from .notes_objects import NotesObjectIO
 from .synthesis import draft, synthesize
 
 RESERVATION = 100_000
@@ -127,13 +128,16 @@ async def handle(v, p, vid, jid, operation, key, version):
         return status(identity, None)
     if operation == "document":
         check(job["status"] == "READY", "NOTES_NOT_READY")
-        doc = await v.svc.store.get(p.owner, "notes_document", jid)
+        row = await v.svc.store.get(p.owner, "notes_document", jid)
+        doc = row
+        if "documentRef" in job:
+            doc = await NotesObjectIO(v.svc, p.owner, job).read(
+                "document", doc, job["documentRef"], quality=job.get("quality")
+            )
         check(
-            doc
-            and job["documentDigest"] == digest(doc)
-            and doc["coverage"]["asset"] == identity["asset"]
-            and doc["coverage"]["durationMs"] == identity["durationMs"]
-            and job["quality"]
+            isinstance(doc, dict)
+            and job.get("documentDigest") == digest(doc)
+            and job.get("quality")
             == {
                 "documentDigest": digest(doc),
                 "passed": True,
@@ -142,8 +146,14 @@ async def handle(v, p, vid, jid, operation, key, version):
             },
             "NOTES_SOURCE_CONFLICT",
         )
+        verify_document(job, doc)
         changed(await v.identity(p, vid) == identity)
-        check(await v.svc.store.get(p.owner, "notes_job", jid) == job, "NOTES_SOURCE_CONFLICT")
+        async with v.svc.store.transaction() as tx:
+            check(
+                await tx.get(p.owner, "notes_job", jid) == job
+                and await tx.get(p.owner, "notes_document", jid) == row,
+                "NOTES_SOURCE_CONFLICT",
+            )
         return doc
     if operation == "retry":
         configured(v)
@@ -192,31 +202,49 @@ def schedule(v, owner, job):
 async def retry(v, owner, job):
     failure = "NOTES_RETRY_UNAVAILABLE"
     code = job.get("error")
-    failed = [k for k, row in job["calls"].items() if row["state"] in ("UNKNOWN", "REJECTED")]
+    failed = [k for k, row in job["calls"].items() if row.get("state") != "COMMITTED"]
+    unknown = code in ("NOTES_CALL_UNKNOWN", "OPERATION_RESULT_UNKNOWN")
     check(
         job["status"] == "PARTIAL"
         and len(failed) == 1
         and job["policy"] == policy(v)
         and datetime.fromisoformat(job["deadline"]) > now()
-        and job["used"] + job["reserved"] + RESERVATION <= BUDGET
-        and code in ("NOTES_CALL_UNKNOWN", "NOTES_QUALITY_REJECTED"),
+        and type(job["used"]) is int
+        and type(job["reserved"]) is int
+        and job["reserved"] == (RESERVATION if unknown else 0)
+        and 0 <= job["used"] <= BUDGET - 2 * RESERVATION
+        and (unknown or code == "NOTES_QUALITY_REJECTED"),
         failure,
     )
     name = failed[0]
     call = job["calls"][name]
-    unknown = code == "NOTES_CALL_UNKNOWN"
-    check(call["attempts"] < (3 if unknown else 4) and (call["state"] == "UNKNOWN") == unknown, failure)
+    valid = {"summary", "review", "repair", "recheck", "arbitrate"}
+    for unit in plan(job["identity"]["durationMs"]):
+        valid.update(("audio:" + unit["id"], "visual:" + unit["id"]))
+    check(
+        type(call.get("attempts")) is int
+        and 1 <= call["attempts"] < (3 if unknown else 4)
+        and call.get("state") == ("UNKNOWN" if unknown else "REJECTED")
+        and (name in valid if unknown else name == "summary")
+        and await v.svc.store.get(owner, "notes_job", job["id"]) == job,
+        failure,
+    )
     await v.require_owner(job["context"])
     grant = await v.grant(job["identity"], context=job["context"])
+    check(isinstance(grant, dict), failure)
+    changed(grant.get("asset") == job["identity"]["asset"])
+    check(grant.get("id") and grant["id"] != call.get("grantId"), failure)
     await v.checkpoint(grant, "ADMISSION")
     await v.require_owner(job["context"])
     # Unknown calls are conservatively charged to this root. No inference about vendor billing.
     entry = {**call, "state": "UNKNOWN_CHARGED" if unknown else "REJECTED_RETRY"}
-    charged = RESERVATION if unknown else 0
+    charged = job["reserved"]
     calls = {**job["calls"], name: entry}
     # A quality retry must create a new draft and review it. A lost transport call,
     # in contrast, retains every completed synthesis checkpoint in this generation.
     if not unknown:
+        entry.pop("digest", None)
+        entry.pop("receiptRef", None)
         for step in ("review", "repair", "recheck", "arbitrate"):
             calls.pop(step, None)
     updated = {
@@ -227,10 +255,36 @@ async def retry(v, owner, job):
         "calls": calls,
         "used": job["used"] + charged,
         "reserved": job["reserved"] - charged,
+        # Preserve the audit after the next DISPATCHING entry replaces this one.
+        "retryHistory": [
+            *job.get("retryHistory", []),
+            dict(
+                name=name,
+                generation=job["generation"],
+                attempts=call["attempts"],
+                state=entry["state"],
+                charged=charged,
+            ),
+        ],
         "retryGrant": {"name": name, "grant": grant},
     }
     async with v.svc.store.transaction() as tx:
-        check(await tx.get(owner, "notes_job", job["id"]) == job, failure)
+        check(
+            await tx.get(owner, "notes_job", job["id"]) == job
+            and now()
+            < min(datetime.fromisoformat(job["deadline"]), datetime.fromisoformat(grant["expiresAt"])),
+            failure,
+        )
+        if not unknown:
+            # Only rejected draft/review objects are retired. Keep accepted
+            # audio/vision material available to the new generation.
+            for stage, old in job["calls"].items():
+                if (stage == "summary" or stage not in calls) and "receiptRef" in old:
+                    ref = old["receiptRef"]
+                    row = await tx.get(owner, "notes_receipt", ref)
+                    check(row and digest(row) == ref, "CONTENT_RESULT_UNAVAILABLE", 503)
+                    await tx.delete(owner, "notes_receipt", ref)
+                    await tx.put("_", "object_gc", row["_private"]["key"], {"after": now().isoformat()})
         await tx.put(owner, "notes_job", job["id"], updated)
         await tx.put(*ACTIVE, job["id"], {"owner": owner})
     return updated
@@ -332,8 +386,7 @@ class NotesWorker:
     async def call(self, name, prepare, invoke):
         previous = self.job["calls"].get(name, {})
         if previous.get("state") in ("COMMITTED", "RESULT_STAGED"):
-            data = await self.store.get(self.owner, "notes_receipt", previous["digest"])
-            check(data and digest(data) == previous["digest"], "CONTENT_RESULT_UNAVAILABLE", 503)
+            data = await self.receipt(name, previous)
             if previous["state"] == "RESULT_STAGED":
                 await self.v.require_owner(self.job["context"])
                 grant = await self.v.grant(self.job["identity"], context=self.job["context"])
@@ -341,6 +394,11 @@ class NotesWorker:
                     await self.v.checkpoint(grant, phase)
                 await self.commit(name, previous)
             return data
+        # Only an explicit, committed retry admission can reopen a failed call.
+        check(
+            not previous or previous.get("state") in ("UNKNOWN_CHARGED", "REJECTED_RETRY"),
+            "NOTES_RETRY_UNAVAILABLE",
+        )
         retry_grant = self.job.get("retryGrant", {})
         context = self.job["context"]
         identity = self.job["identity"]
@@ -384,10 +442,15 @@ class NotesWorker:
             result = await invoke(payload)
         ref = digest(result)
         call = {**call, "state": "RESULT_STAGED", "digest": ref}
+        receipt = await NotesObjectIO(self.v.svc, self.owner, self.job).stage(name, result)
+        if self.v.svc.vault.backend:
+            call["receiptRef"] = digest(receipt)
         staged = {**self.job, "calls": {**self.job["calls"], name: call}}
         async with self.store.transaction() as tx:
             check(await tx.get(*self.key) == self.job and now() < deadline, "NOTES_SOURCE_CONFLICT")
-            await tx.put(self.owner, "notes_receipt", ref, result)
+            await tx.put(self.owner, "notes_receipt", call.get("receiptRef", ref), receipt)
+            if "receiptRef" in call:
+                await NotesObjectIO.pin(tx, receipt)
             await tx.put(*self.key, staged)
         self.job = staged
         await self.v.checkpoint(grant, "COMMIT")
@@ -395,8 +458,16 @@ class NotesWorker:
         await self.commit(name, call)
         return result
 
+    async def receipt(self, name, entry):
+        ref = entry.get("receiptRef", entry["digest"])
+        data = await self.store.get(self.owner, "notes_receipt", ref)
+        if "receiptRef" in entry:
+            data = await NotesObjectIO(self.v.svc, self.owner, self.job).read(name, data, ref)
+        check(data and digest(data) == entry["digest"], "CONTENT_RESULT_UNAVAILABLE", 503)
+        return data
+
     async def commit(self, name, staged):
-        ref = staged["digest"]
+        ref = staged.get("receiptRef", staged["digest"])
         call = {**staged, "state": "COMMITTED"}
         updated = {
             **self.job,
@@ -455,10 +526,15 @@ class NotesWorker:
             result = {"passed": False}
         if not result["passed"]:
             calls = self.job["calls"]
-            await self.save(calls={**calls, "summary": {**calls["summary"], "state": "REJECTED"}})
-            raise AgentError("NOTES_QUALITY_REJECTED")
+            await self.save(
+                status="PARTIAL",
+                error="NOTES_QUALITY_REJECTED",
+                calls={**calls, "summary": {**calls["summary"], "state": "REJECTED"}},
+            )
+            return
         doc = result["document"]
         check(len(encode(doc)) <= 2_000_000, "NOTES_DOCUMENT_TOO_LARGE")
+        verify_document(self.job, doc, failure="INVALID_EVIDENCE")
         await self.v.require_owner(self.job["context"])
         quality = {
             "passed": True,
@@ -466,6 +542,19 @@ class NotesWorker:
             "policyDigest": self.job["policy"],
             "majorIssues": [],
         }
+        objects = NotesObjectIO(self.v.svc, self.owner, self.job)
+        stored = await objects.stage("document", doc, quality=quality)
+        published = {**self.job, "status": "READY", "documentDigest": digest(doc), "quality": quality}
+        if self.v.svc.vault.backend:
+            published["documentRef"] = digest(stored)
+            # Reconcile the actual immutable inputs, not just their SQL pointers.
+            # All storage I/O and owner checks run outside the publication lock.
+            for name, entry in self.job["calls"].items():
+                if "receiptRef" in entry:
+                    await self.receipt(name, entry)
+            uploaded = await objects.read("document", stored, published["documentRef"], quality=quality)
+            check(digest(uploaded) == published["documentDigest"], "CONTENT_RESULT_UNAVAILABLE", 503)
+            await self.v.require_owner(self.job["context"])
         async with self.store.transaction() as tx:
             check(
                 await tx.get(*self.key) == self.job
@@ -475,7 +564,7 @@ class NotesWorker:
                 "NOTES_SOURCE_CONFLICT",
             )
             for entry in self.job["calls"].values():
-                ref = entry["digest"]
+                ref = entry.get("receiptRef", entry["digest"])
                 check(
                     entry["state"] == "COMMITTED"
                     and digest(await tx.get(self.owner, "notes_receipt", ref)) == ref,
@@ -483,10 +572,10 @@ class NotesWorker:
                     503,
                 )
             await tx.delete(*ACTIVE, self.job["id"])
-            await tx.put(self.owner, "notes_document", self.job["id"], doc)
-            await tx.put(
-                *self.key, {**self.job, "status": "READY", "documentDigest": digest(doc), "quality": quality}
-            )
+            if "documentRef" in published:
+                await NotesObjectIO.pin(tx, stored)
+            await tx.put(self.owner, "notes_document", self.job["id"], stored)
+            await tx.put(*self.key, published)
 
     async def summarize(self, doc):
         if not self.v.demo:
@@ -506,6 +595,44 @@ class NotesWorker:
             "passed": checked["passed"] and checked["documentDigest"] == digest(document),
             "document": document,
         }
+
+
+def verify_document(job, doc, *, failure="NOTES_SOURCE_CONFLICT"):
+    """Verify the complete plan, material hashes, frame coverage and citation ranges."""
+    identity = job["identity"]
+    units = list(plan(identity["durationMs"]))
+    try:
+        coverage = doc["coverage"]
+        actual = coverage["units"]
+        check(
+            digest(units) == job["planDigest"]
+            and coverage == {**identity, "policyDigest": job["policy"], "units": actual}
+            and len(units) == len(actual),
+            failure,
+        )
+        for unit, saved in zip(units, actual, strict=True):
+            samples = saved["sampledAtMs"]
+            own, dep = unit["owned"], unit["dependency"]
+            check(
+                saved
+                == {
+                    **unit,
+                    "asset": identity["asset"],
+                    "audio": "TRANSCRIBED",
+                    "visual": "SAMPLED",
+                    "audioDigest": job["calls"]["audio:" + unit["id"]]["digest"],
+                    "visualDigest": job["calls"]["visual:" + unit["id"]]["digest"],
+                    "sampledAtMs": samples,
+                }
+                and 0 < len(samples) <= 4
+                and samples == sorted(set(samples))
+                and all(type(at) is int and dep["startMs"] <= at < dep["endMs"] for at in samples)
+                and any(own["startMs"] <= at < own["endMs"] for at in samples),
+                failure,
+            )
+        check(draft(doc, coverage) == doc, failure)
+    except (KeyError, TypeError, ValueError, AgentError):
+        raise AgentError(failure) from None
 
 
 def build_document(job, material):
