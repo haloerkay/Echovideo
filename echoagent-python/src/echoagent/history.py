@@ -313,7 +313,11 @@ async def authorized_meta(svc, principal, row):
             if not session or not 1 <= n <= _WINDOW or session["runs"][n : n + 1] != [snap["runId"]]:
                 raise AgentError("FORBIDDEN", 403)
             for i, rid in enumerate(session["runs"][:n], 1):
-                source = await tx.get(principal.owner, "runs", rid)
+                source = (
+                    await tx.history_source(principal.owner, rid)
+                    if tx.normalized
+                    else await tx.get(principal.owner, "runs", rid)
+                )
                 s = source["snapshot"] if source else {}
                 if (s.get("runId"), s.get("sessionId"), s.get("turnSeq")) != (rid, sid, i):
                     raise AgentError("FORBIDDEN", 403)
@@ -497,6 +501,7 @@ async def authorized_source(svc, task, rid, eid, aid):
         ):
             raise AgentError("RESULT_NOT_FOUND", 404)
     rows, _ = await load_chunks(svc.store, p.owner, job, facts=facts)
+    await svc.require_replay(p, row)
     generated = next(event["at"] for event in row["events"] if event["type"] == "ANSWER")
     return facts, rows, generated
 

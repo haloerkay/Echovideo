@@ -111,13 +111,19 @@ async def get_run(request: Request, id: UUID):
 async def cancel(request: Request, id: UUID):
     svc, p = await actor(request)
     await svc.owned(p, id)
-    return await svc.ledger.stop(p.owner, str(id), cancel=True)
+    stopped = await svc.ledger.stop(p.owner, str(id), cancel=True)
+    # Delivery may have won the race after the first read. Its answer
+    # and dependencies were not necessarily present during authorization.
+    if stopped["status"] in ("SUCCEEDED", "NEEDS_INPUT"):
+        await svc.owned(p, id)
+    return stopped
 
 
 @router.get("/runs/{id}/evidence/{evidenceId}")
 async def evidence(request: Request, id: UUID, evidenceId: str):
     svc, p = await actor(request)
     row = await svc.record(p, id)
+    await svc.require_replay(p, row)
     for fact in row["evidence"]:
         if fact["id"] == evidenceId:
             empty = dict.fromkeys(
@@ -255,6 +261,7 @@ async def _trace_record(svc, principal, rid, expected=None):
         or await svc.store.get(principal.owner, "traces", tid) != {"id": rid}
     ):
         raise AgentError("TRACE_NOT_FOUND", 404)
+    await svc.require_replay(principal, row)
     return row
 
 

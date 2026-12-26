@@ -12,6 +12,7 @@ from .business import SHANGHAI, Business
 from .checkpoints import ForegroundSaver
 from .contracts import AgentError, Task
 from .ledger import ACTIVE, Ledger, fingerprint, policy, scope_fingerprint
+from .message_visibility import Visibility, guarded
 from .model import Usage, usage
 from .objects import Vault, verify_staged
 from .registry import Registry
@@ -379,6 +380,45 @@ class Service:
             row["snapshot"]["task"] = await task_view(self.store, p, row)
         return row
 
+    async def require_replay(self, p, row):
+        """Recheck only protected runs after external authorization or slow ASGI sends.
+
+        The memory endpoint and message search use record() directly to redact
+        individual items. Never hand the raw snapshot to a client on that basis.
+        """
+        if not guarded(row):
+            return
+        snap = row["snapshot"]
+        rid = snap["runId"]
+        async with self.store.transaction() as tx:
+            await tx.guard_owner(p.owner)
+            current = (
+                await tx.history_source(p.owner, rid) if tx.normalized else await tx.get(p.owner, "runs", rid)
+            )
+            if not current or _expired(current["meta"]):
+                raise AgentError("RUN_NOT_FOUND", 404)
+            if any(
+                current["snapshot"].get(k) != snap.get(k) for k in ("sessionId", "runId", "turnSeq", "status")
+            ) or any(current.get(k) != row.get(k) for k in ("previous", "tools", "memoryEpochs")):
+                raise AgentError("STORAGE_VERSION_CONFLICT", 409)
+            # authorized_meta may append video grants for old copies. Check
+            # the proof of the actual page, not a replacement read afterwards.
+            if await Visibility(tx, p.owner).allowed(row) is None:
+                raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+            if current["meta"] != row["meta"]:
+                before, after = row["meta"].copy(), current["meta"].copy()
+                if (
+                    "read_history" in row["tools"]
+                    and before.get("historyGrantVersion") != history.GRANT_VERSION
+                    and all(
+                        grant in before.get("historyAccess", []) for grant in after.get("historyAccess", [])
+                    )
+                ):
+                    before.pop("historyAccess", None)
+                    after.pop("historyAccess", None)
+                if before != after:
+                    raise AgentError("STORAGE_VERSION_CONFLICT", 409)
+
     async def stream_page(self, p, rid, after):
         if self.store.normalized:
             async with self.store.transaction() as tx:
@@ -388,6 +428,7 @@ class Service:
         else:
             row = await self.record(p, rid)
             row = {**row, "eventTail": len(row["events"]), "events": row["events"][after:]}
+        await self.require_replay(p, row)
         expiry = row["meta"].get("javaEventsExpireAt")
         if expiry and datetime.now(UTC) >= datetime.fromisoformat(expiry):
             raise AgentError("EVENTS_EXPIRED", 410)
@@ -399,7 +440,8 @@ class Service:
         row = await self.record(p, run_id)
         snap = row["snapshot"]
         if not snap.get("task") and row["meta"].get("plainChat"):
-            return {**snap, "task": await task_view(self.store, p, row, display=True)}
+            snap = {**snap, "task": await task_view(self.store, p, row, display=True)}
+        await self.require_replay(p, row)
         return snap
 
     async def message_page(self, p, sid, before):
@@ -446,6 +488,7 @@ class Service:
     async def artifact_record(self, p, run_id):
         row = await self.record(p, run_id)
         doc = await self.store.get(p.owner, "artifacts", str(run_id))
+        await self.require_replay(p, row)
         if "javaHistory" in row:
             expected = row["javaHistory"].get("artifactHash")
             if expected != (fingerprint(doc) if doc is not None else None):
@@ -469,6 +512,7 @@ class Service:
             self.schedule(p, row["snapshot"]["runId"])
         elif not fresh:
             await history.authorized_meta(self, p, row)
+            await self.require_replay(p, row)
             self.reconnect(p, row, retry=True)
         return row["snapshot"]
 

@@ -277,7 +277,14 @@ async def _write_locked(tx, o, action, key, digest, mid, version, content, old):
     if action == "RESET":
         await chat_digest.clear(tx, o)
         # Preserve receipts and topic names. A delayed CREATE must not resurrect forgotten content.
-        for name in ("memory", "memory_jobs", "memory_retry", memory_sources.ORIGINS, "memory_control"):
+        for name in (
+            "memory",
+            "memory_jobs",
+            "memory_retry",
+            memory_sources.ORIGINS,
+            "memory_control",
+            "java_projection",
+        ):
             for k in await tx.scan(o, name):
                 if name == "memory_jobs":
                     await tx.delete("_", "memory_pending", k)

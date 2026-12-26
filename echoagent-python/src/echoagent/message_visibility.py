@@ -29,6 +29,10 @@ def _direct(row):
         grant["overview"] = overview
     if digest := meta.get("chatDigest"):
         grant["digest"] = digest.get("epochs")
+    if "javaProjections" in meta:
+        from .java_projections import proof
+
+        grant["projection"] = proof(row)
     return grant
 
 
@@ -42,8 +46,10 @@ def _legacy(row):
 
 def guarded(row):
     meta = row["meta"]
-    return _legacy(row) or any(
-        meta.get(key) for key in ("memoryRefs", "memoryOverview", "chatDigest", "historyMemory")
+    return (
+        _legacy(row)
+        or "javaProjections" in meta
+        or any(meta.get(key) for key in ("memoryRefs", "memoryOverview", "chatDigest", "historyMemory"))
     )
 
 
@@ -74,7 +80,7 @@ class Visibility:
             _require(
                 isinstance(grant, dict)
                 and grant
-                and not grant.keys() - {"epochs", "refs", "overview", "digest"}
+                and not grant.keys() - {"epochs", "refs", "overview", "digest", "projection"}
             )
             if self.conf is None:
                 self.conf = await memory.settings(self.tx, self.owner)
@@ -85,6 +91,10 @@ class Visibility:
                 _require(grant["overview"] == [conf["sequence"], *epochs])
             if "digest" in grant:
                 _require(await chat_digest.authorized(self.tx, self.owner, grant["digest"]))
+            if "projection" in grant:
+                from .java_projections import validate
+
+                await validate(self.tx, self.owner, conf, grant["projection"])
             if "refs" in grant or "epochs" in grant:
                 refs = grant.get("refs")
                 _require(grant.get("epochs") == epochs and isinstance(refs, list) and refs)
@@ -114,7 +124,11 @@ class Visibility:
             sid, rid = row["snapshot"]["sessionId"], row.get("previous")
             _require(rid)
             if rid not in self.older:
-                self.older[rid] = await self.tx.get(self.owner, "runs", rid)
+                self.older[rid] = (
+                    await self.tx.history_source(self.owner, rid)
+                    if self.tx.normalized
+                    else await self.tx.get(self.owner, "runs", rid)
+                )
             row = self.older[rid]
             snap = row["snapshot"] if row else {}
             _require((snap.get("sessionId"), snap.get("runId"), snap.get("turnSeq")) == (sid, rid, prior))

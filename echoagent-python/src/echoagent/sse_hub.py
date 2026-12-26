@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .contracts import AgentError
 from .ledger import ACTIVE
+from .message_visibility import guarded
 
 RECHECK_SECONDS = 5
 STREAM_SECONDS = 60
@@ -101,12 +102,15 @@ class RunEvents(StreamingResponse):
                 for index, evt in enumerate(row["events"]):
                     # The first frame follows an authorized read. A slow send
                     # can outlive that grant even within a single replay batch.
-                    if index and svc.bridge.base_url:
-                        async with asyncio.timeout_at(self.deadline):
+                    async with asyncio.timeout_at(self.deadline):
+                        if svc.bridge.base_url and (index or row is self.first and guarded(row)):
                             p = await svc.authenticate(self.request)
                             if p.owner != self.principal.owner:
                                 return
                             await svc.check_meta(p, row["meta"])
+                        # The headers, too, may have waited for the client.
+                        # Local revocation applies even without a website.
+                        await svc.require_replay(p, row)
                     cursor = evt["sequence"]
                     # MySQL may reorder JSON keys. Preserve the Java Event
                     # record order and keep storage-only fields off the wire.

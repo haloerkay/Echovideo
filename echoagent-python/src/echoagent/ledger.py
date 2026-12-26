@@ -632,6 +632,8 @@ class Ledger:
             await tx.delete(o, "chat_digest", sid)
             for rid in seq["runs"]:
                 row = await load(tx, o, rid)
+                for pid in row["meta"].get("javaProjections", {}):
+                    await tx.delete(o, "java_projection", pid)
                 await tx.delete("_", "active", rid)
                 await tx.delete("_", "trace_outbox", rid)
                 await tx.delete("_", "trace_dead_letter", rid)

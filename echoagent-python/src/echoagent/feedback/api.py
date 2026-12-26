@@ -102,6 +102,7 @@ async def report_json(request: Request, run_id: UUID, artifact_id: str):
         raise AgentError("RESULT_NOT_FOUND", 404)
     rows, _ = await load_chunks(svc.store, p.owner, job, facts=facts)
     await svc.bridge.require(p, str(job["request"]["videoId"]))
+    await svc.require_replay(p, row)
     report = {**job["report"], "originalSearchPool": [original(u) for u in rows]}
     if details := report.get("videoDetails"):
         # FeedbackCompressionProperties defaults for the JSON viewer. Don't

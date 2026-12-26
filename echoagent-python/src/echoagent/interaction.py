@@ -432,6 +432,7 @@ async def _owned(svc, p, run_id):
             if (draft.get("runId"), draft.get("tenantId"), draft.get("userId")) != (run_id, p.tenant, p.user):
                 raise AgentError("FORBIDDEN", 403)
             await svc.bridge.require(p, str(draft["videoId"]))
+            await svc.require_replay(p, row)
             return {**draft, "archiveOnly": True}
         return None
     draft = await svc.store.get(p.owner, _DRAFTS, run_id)
@@ -445,6 +446,7 @@ async def _owned(svc, p, run_id):
         except (AgentError, KeyError, TypeError, ValueError, AttributeError):
             raise AgentError("DRAFT_CONFLICT", 409) from None
         await svc.bridge.require(p, draft["videoId"])
+        await svc.require_replay(p, row)
     return draft
 
 

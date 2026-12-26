@@ -21,6 +21,7 @@ from . import chat_digest, memory, telemetry
 from .config import Settings
 from .contracts import AgentError
 from .ledger import ACTIVE, fingerprint, stamp
+from .message_visibility import Visibility, guarded
 from .storage_relational import check_run, runs
 from .store import docs
 
@@ -136,10 +137,9 @@ def _summary(rid, marker):
         raise AgentError("STORAGE_CORRUPT", 409) from None
 
 
-async def _check_context(tx, owner, meta):
+async def _legacy_access(tx, owner, meta):
+    """Older nested access records are separate from the run's flattened memory grants."""
     if grants := meta.get("historyMemory"):
-        from .message_visibility import Visibility
-
         await Visibility(tx, owner).validate(grants)
     if refs := meta.get("memoryRefs"):
         await memory.validate_refs(tx, owner, refs)
@@ -151,7 +151,7 @@ async def _check_context(tx, owner, meta):
         if conf["mode"] != "ON" or overview != [conf["sequence"], conf["consentEpoch"], conf["eraseEpoch"]]:
             raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
     for grant in meta.get("historyAccess", []):
-        await _check_context(tx, owner, grant)
+        await _legacy_access(tx, owner, grant)
 
 
 class TraceOps:
@@ -213,7 +213,13 @@ class TraceOps:
                 raise AgentError("TRACE_NOT_FOUND", 404)
             if telemetry.replay_version(row) != version:
                 raise AgentError("STORAGE_VERSION_CONFLICT", 409)
-            await _check_context(tx, owner, row["meta"])
+            if guarded(row):
+                if await Visibility(tx, owner).allowed(row) is None or (
+                    row["meta"].get("memoryOverview") and (await memory.settings(tx, owner))["mode"] != "ON"
+                ):
+                    raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
+            for grant in row["meta"].get("historyAccess", []):
+                await _legacy_access(tx, owner, grant)
             audit = await tx.get(owner, telemetry.REPLAY, rid)
             marker = await tx.get(*telemetry.DEAD, rid)
             if marker is None:

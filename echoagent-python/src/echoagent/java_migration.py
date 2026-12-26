@@ -214,6 +214,7 @@ class LedgerImport:
         self.db, self.tx, self.stats, self.owners, self.root = db, tx, stats, owners, root
         self.site, self.writing = site, writing
         self.accounts = {}
+        self.projection_seals = {}
         self.counts = Counter(
             dict.fromkeys(
                 "accounts sessions runs events done messages evidence artifacts reports drafts memories tombstones topics settings feedback_jobs".split(),
@@ -304,7 +305,7 @@ class LedgerImport:
         log = await children("run_event", "event_seq")
         texts = await children("message", "message_seq")
         row = h.archive_run(r, previous, texts, log, receipts, grants)
-        await java_memory.bind_usage(self, r, row, grants)
+        await java_memory.bind_usage(self, r, row, grants, session, p.owner)
         archive = row["javaHistory"]
         archive["session"] = h.project(session, "version generation history_version session_epoch status")
         # A run is an indivisible read unit. Never extend retention of an

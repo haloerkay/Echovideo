@@ -3,6 +3,7 @@
 import json
 
 from . import java_history as h
+from . import java_projections
 from .contracts import AgentError
 from .java_history import require
 
@@ -25,7 +26,7 @@ def _references(raw):
     return refs
 
 
-async def bind_usage(ledger, run, row, grants):
+async def bind_usage(ledger, run, row, grants, session, owner):
     if not ledger.stats["tables"]["agent_memory_run"]:
         return
     keys = dict(t=run["tenant_id"], o=run["owner_user_id"], r=run["run_id"])
@@ -39,11 +40,16 @@ async def bind_usage(ledger, run, row, grants):
     require(len(records) == 1)
     record = records[0]
     require(record["session_id"] == run["session_id"] and record["mode"] in {"ON", "OFF", "READ_ONLY"})
-    # ProjectionChecks requires validating compacted memories against their
-    # projection members. Do not discard this dependency or import pending work.
-    if record["pending_json"] is not None:
-        state = h.decoded(record["pending_json"])
-        require(state.get("compaction_refs", []) == [], "JAVA_MIGRATION_UNSUPPORTED_MEMORY_SCOPE")
+    state = h.decoded(record["pending_json"]) if record["pending_json"] is not None else {}
+    projections = state.get("compaction_refs", [])
+    initial = state.get("initial_compaction_refs", [])
+    require(
+        isinstance(projections, list)
+        and isinstance(initial, list)
+        and len(initial) <= java_projections.MAX_DIRECT
+        and all(isinstance(i, str) and i in projections for i in initial)
+        and len(set(initial)) == len(initial)
+    )
     seq = record["memory_seq"]
     epochs = [record["consent_epoch"], record["erase_epoch"]]
     require(all(type(n) is int and 0 <= n < 2**63 for n in [seq, *epochs]))
@@ -51,7 +57,7 @@ async def bind_usage(ledger, run, row, grants):
     require(record["consumed"] == int(bool(refs)))
     row.update(memorySequence=seq, memoryEpochs=epochs)
     ledger.counts["memory_boundaries"] += 1
-    if not refs:
+    if not refs and not projections:
         return
 
     accounts = await ledger.rows(
@@ -61,6 +67,11 @@ async def bind_usage(ledger, run, row, grants):
     )
     require(len(accounts) == 1 and record["mode"] != "OFF")
     require(all(record[k] <= accounts[0][k] for k in ("memory_seq", "consent_epoch", "erase_epoch")))
+    if projections:
+        current_epochs = [accounts[0]["consent_epoch"], accounts[0]["erase_epoch"]]
+        await java_projections.bind(ledger, run, row, grants, session, owner, projections, current_epochs)
+    if not refs:
+        return
     selected = []
     seen = set()
     for ref in refs:
