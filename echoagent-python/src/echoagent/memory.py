@@ -248,69 +248,74 @@ async def write(request, action, key, mid=None, version=0, content=None):
     if content:
         await authorize(svc, p, content["scope"])
     async with svc.store.transaction() as tx:
-        if prior := await tx.get(o, "memory_keys", key):
-            if prior["digest"] != digest:
-                raise AgentError("IDEMPOTENCY_CONFLICT", 409)
-            return prior["receipt"]
-        if content and content["scope"]["type"] == "TOPIC":
-            if not await tx.get(o, "topics", content["scope"]["key"]):
-                raise AgentError("MEMORY_NOT_FOUND", 404)
-        if mid:
-            if not old:
-                raise AgentError("MEMORY_NOT_FOUND", 404)
-            if old["version"] != version or old != await tx.get(o, "memory", mid):
-                raise AgentError("MEMORY_VERSION_CONFLICT", 409)
-        conf = await settings(tx, o)
-        conf["sequence"] += 1
-        if action in {"UPDATE", "DELETE", "RESET"}:
-            await memory_sources.invalidate(tx, o, mid)
-        if action == "RESET":
-            await chat_digest.clear(tx, o)
-            # Preserve receipts and topic names. A delayed CREATE must not resurrect forgotten content.
-            for name in ("memory", "memory_jobs", "memory_retry", memory_sources.ORIGINS, "memory_control"):
-                for k in await tx.scan(o, name):
-                    if name == "memory_jobs":
-                        await tx.delete("_", "memory_pending", k)
-                    await tx.delete(o, name, k)
-            conf["eraseEpoch"] += 1
-            mid = str(UUID(int=0))
-        elif action == "DELETE":
-            await chat_digest.clear(tx, o)
-            await tx.delete(o, "memory", mid)
+        return await _write_locked(tx, o, action, key, digest, mid, version, content, old)
+
+
+async def _write_locked(tx, o, action, key, digest, mid, version, content, old):
+    """Shared by the authorized HTTP writer and confirmed, self-scoped review decisions."""
+    if prior := await tx.get(o, "memory_keys", key):
+        if prior["digest"] != digest:
+            raise AgentError("IDEMPOTENCY_CONFLICT", 409)
+        return prior["receipt"]
+    if content and content["scope"]["type"] == "TOPIC":
+        if not await tx.get(o, "topics", content["scope"]["key"]):
+            raise AgentError("MEMORY_NOT_FOUND", 404)
+    if mid:
+        if not old:
+            raise AgentError("MEMORY_NOT_FOUND", 404)
+        if old["version"] != version or old != await tx.get(o, "memory", mid):
+            raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+    conf = await settings(tx, o)
+    conf["sequence"] += 1
+    if action in {"UPDATE", "DELETE", "RESET"}:
+        await memory_sources.invalidate(tx, o, mid)
+    if action == "RESET":
+        await chat_digest.clear(tx, o)
+        # Preserve receipts and topic names. A delayed CREATE must not resurrect forgotten content.
+        for name in ("memory", "memory_jobs", "memory_retry", memory_sources.ORIGINS, "memory_control"):
+            for k in await tx.scan(o, name):
+                if name == "memory_jobs":
+                    await tx.delete("_", "memory_pending", k)
+                await tx.delete(o, name, k)
+        conf["eraseEpoch"] += 1
+        mid = str(UUID(int=0))
+    elif action == "DELETE":
+        await chat_digest.clear(tx, o)
+        await tx.delete(o, "memory", mid)
+        await tx.delete(o, memory_sources.ORIGINS, mid)
+        conf["eraseEpoch"] += 1
+    else:
+        if not mid and version != 0:
+            raise AgentError("INVALID_REQUEST")
+        if conf["mode"] != "ON":
+            raise AgentError("MEMORY_DISABLED")
+        if content["expiresAt"] and datetime.fromisoformat(content["expiresAt"]) <= datetime.now(UTC):
+            raise AgentError("INVALID_REQUEST")
+        version += 1
+        mid = mid or str(uuid4())
+        if action == "UPDATE":
             await tx.delete(o, memory_sources.ORIGINS, mid)
-            conf["eraseEpoch"] += 1
-        else:
-            if not mid and version != 0:
-                raise AgentError("INVALID_REQUEST")
-            if conf["mode"] != "ON":
-                raise AgentError("MEMORY_DISABLED")
-            if content["expiresAt"] and datetime.fromisoformat(content["expiresAt"]) <= datetime.now(UTC):
-                raise AgentError("INVALID_REQUEST")
-            version += 1
-            mid = mid or str(uuid4())
-            if action == "UPDATE":
-                await tx.delete(o, memory_sources.ORIGINS, mid)
-                for value in (old["content"], content):
-                    if value["scope"] == learning.SELF:
-                        field = learning.field(value["kind"], value["text"])
-                        await tx.put(o, "memory_control", field, {"sequence": conf["sequence"]})
-            await tx.put(
-                o,
-                "memory",
-                mid,
-                dict(
-                    id=mid,
-                    version=version,
-                    sequence=conf["sequence"],
-                    content=content,
-                    createdAt=stamp(),
-                ),
-            )
-        label = {"CREATE": "CREATED", "UPDATE": "UPDATED", "DELETE": "DELETED", "RESET": "RESET"}[action]
-        receipt = dict(id=mid, version=version, sequence=conf["sequence"], action=label)
-        await tx.put(o, "prefs", "memory", conf)
-        await tx.put(o, "memory_keys", key, {"receipt": receipt, "digest": digest})
-        return receipt
+            for value in (old["content"], content):
+                if value["scope"] == learning.SELF:
+                    field = learning.field(value["kind"], value["text"])
+                    await tx.put(o, "memory_control", field, {"sequence": conf["sequence"]})
+        await tx.put(
+            o,
+            "memory",
+            mid,
+            dict(
+                id=mid,
+                version=version,
+                sequence=conf["sequence"],
+                content=content,
+                createdAt=stamp(),
+            ),
+        )
+    label = {"CREATE": "CREATED", "UPDATE": "UPDATED", "DELETE": "DELETED", "RESET": "RESET"}[action]
+    receipt = dict(id=mid, version=version, sequence=conf["sequence"], action=label)
+    await tx.put(o, "prefs", "memory", conf)
+    await tx.put(o, "memory_keys", key, {"receipt": receipt, "digest": digest})
+    return receipt
 
 
 @router.post("/memories")

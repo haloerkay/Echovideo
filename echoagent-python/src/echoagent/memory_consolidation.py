@@ -1,5 +1,6 @@
-"""Explicit owner review of local suggestions. Even confirmation never changes a memory."""
+"""Owner review and a separate, opt-in versioned application. Review alone never edits data."""
 
+import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
 
@@ -13,6 +14,7 @@ MAX_ITEMS = 128
 STALE_AFTER = timedelta(days=180)
 PENDING = "PENDING_REVIEW"
 DECISIONS = {"CONFIRM": "CONFIRMED", "REJECT": "REJECTED"}
+_MEMORY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 async def invalidate(tx, owner, mid=None):
@@ -139,3 +141,69 @@ async def review(svc, principal, review_id, decision):
         item["status"] = state
         await tx.put(owner, REVIEWS, review_id, item)
         return item
+
+
+async def apply_confirmed(svc, principal, review_id, expected_versions, *, discard=None):
+    """Keep the preferred entry verbatim and retire one explicitly reviewed derived entry.
+
+    Only equivalent pairs have a default target. For a stale entry or a conflict
+    the owner must also identify which entry to discard. Hand-written records
+    can only be changed through the ordinary individual memory controls.
+    """
+    from .memory import _write_locked, settings
+
+    owner = await _actor(svc, principal)
+    if (
+        not isinstance(review_id, str)
+        or not re.fullmatch("[0-9a-f]{64}", review_id)
+        or not isinstance(expected_versions, dict)
+        or not 1 <= len(expected_versions) <= 2
+        or any(
+            not isinstance(mid, str)
+            or not _MEMORY_ID.fullmatch(mid)
+            or type(v) is not int
+            or not 0 < v < 2**63
+            for mid, v in expected_versions.items()
+        )
+        or (discard is not None and (not isinstance(discard, str) or discard not in expected_versions))
+    ):
+        raise AgentError("INVALID_REQUEST")
+    versions = dict(expected_versions)
+    # The slash is deliberately outside the public Idempotency-Key alphabet.
+    key = "review/" + review_id
+    digest = fingerprint([review_id, sorted(versions.items()), discard])
+    async with svc.store.transaction() as tx:
+        await tx.guard_owner(owner)
+        if (await settings(tx, owner))["mode"] != "ON":
+            raise AgentError("MEMORY_DISABLED")
+        if prior := await tx.get(owner, "memory_keys", key):
+            if prior["digest"] != digest:
+                raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+            return prior["receipt"]
+        # Recompute after locking, including consent, origins and same-version
+        # reaffirmations. Never authorize a write from a saved suggestion alone.
+        current = (await _active(tx, owner)).get(review_id)
+        if not current:
+            if not await tx.get_many(owner, "memory", versions):
+                raise AgentError("MEMORY_NOT_FOUND", 404)
+            raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        refs = current["items"]
+        if current["status"] != "CONFIRMED" or versions != {r["id"]: r["version"] for r in refs}:
+            raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        target = refs[-1]
+        mid = target["id"]
+        if target["origin"] == "MANUAL":
+            raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        if discard != mid and (discard is not None or current["action"] not in {"DUPLICATE", "MERGE"}):
+            raise AgentError("INVALID_REQUEST")
+        old = await tx.get(owner, "memory", mid)
+        if discard is None:
+            # A shorter retention policy would silently lose the preference later.
+            kept = await tx.get(owner, "memory", refs[0]["id"])
+            until = kept["content"]["expiresAt"]
+            prior_until = old["content"]["expiresAt"]
+            if until and (
+                not prior_until or datetime.fromisoformat(until) < datetime.fromisoformat(prior_until)
+            ):
+                raise AgentError("INVALID_REQUEST")
+        return await _write_locked(tx, owner, "DELETE", key, digest, mid, versions[mid], None, old)
