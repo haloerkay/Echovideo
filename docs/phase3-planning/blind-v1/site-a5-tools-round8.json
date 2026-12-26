@@ -1,0 +1,477 @@
+{
+  "mode": "site-business",
+  "synthetic": true,
+  "mysql": "8.0.45",
+  "redis": "8.12.2",
+  "sql": {
+    "comments": 2,
+    "danmakuPlaybackMs": [
+      1000,
+      2000,
+      5500,
+      6000
+    ],
+    "clipMs": [
+      2000,
+      6000
+    ],
+    "timezone": "Asia/Shanghai"
+  },
+  "pythonModel": "MockStrongModel",
+  "vision": "fixture-jpeg-colour",
+  "day": "2026-12-25",
+  "javaProfiles": [
+    "demo",
+    "business",
+    "deepseek"
+  ],
+  "jar_sha256": "f069b76a6e4b79f7c7a3ebdb708e183919796faeba43f9e631517cb542922252",
+  "policy": "echovideo-python-v9-autonomous-v3",
+  "javaRuleOnly": true,
+  "javaLoopbackCalls": [
+    "read_skill",
+    "analyze_video_content",
+    "vision",
+    "prepare_comment_draft",
+    "read_skill",
+    "analyze_video_content",
+    "prepare_danmaku_draft",
+    "read_skill",
+    "read_skill",
+    "analyze_video_content",
+    "analyze_feedback",
+    "classify",
+    "read_result",
+    "prepare_danmaku_draft"
+  ],
+  "java": {
+    "passed": 0,
+    "total": 3,
+    "turns": [
+      {
+        "case": "commentPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [
+          [
+            2000,
+            6000
+          ]
+        ],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": false
+        },
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "COMMENT",
+          "items": 2,
+          "positionsMs": [
+            null,
+            null
+          ],
+          "topicLinks": 0,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 200,
+          "evidence0": 200,
+          "preview": 200
+        },
+        "passed": false
+      },
+      {
+        "case": "bulletPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": false
+        },
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "DANMAKU",
+          "items": 3,
+          "positionsMs": [
+            2000,
+            2001,
+            2002
+          ],
+          "topicLinks": 0,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 200,
+          "evidence0": 200,
+          "preview": 200
+        },
+        "passed": false
+      },
+      {
+        "case": "danmakuPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT"
+        ],
+        "expectedRows": 2,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT"
+            ],
+            "rows": 2,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "receipt": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": false
+        },
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "DANMAKU",
+          "items": 3,
+          "positionsMs": [
+            2000,
+            2001,
+            2002
+          ],
+          "topicLinks": 3,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "evidence1": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "evidence1": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 200,
+          "evidence0": 200,
+          "evidence1": 200,
+          "preview": 200
+        },
+        "passed": false
+      }
+    ],
+    "publicationCalls": 0,
+    "rejectedCalls": 0,
+    "sqlUnchanged": true
+  },
+  "python": {
+    "passed": 3,
+    "total": 3,
+    "turns": [
+      {
+        "case": "commentPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [
+          [
+            2000,
+            6000
+          ]
+        ],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": true
+        },
+        "planning": "autonomous",
+        "intent": "draft",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "analyze_video_content",
+          "prepare_comment_draft"
+        ],
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "COMMENT",
+          "items": 2,
+          "positionsMs": [
+            null,
+            null
+          ],
+          "topicLinks": 0,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 409,
+          "evidence0": 409,
+          "preview": 409
+        },
+        "passed": true
+      },
+      {
+        "case": "bulletPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [],
+        "expectedRows": 0,
+        "snapshots": [],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": true
+        },
+        "planning": "autonomous",
+        "intent": "draft",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "analyze_video_content",
+          "prepare_danmaku_draft"
+        ],
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "DANMAKU",
+          "items": 3,
+          "positionsMs": [
+            2000,
+            2001,
+            2002
+          ],
+          "topicLinks": 0,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 409,
+          "evidence0": 409,
+          "preview": 409
+        },
+        "passed": true
+      },
+      {
+        "case": "danmakuPreview",
+        "status": "SUCCEEDED",
+        "error": null,
+        "expectedSources": [
+          "COMMENT"
+        ],
+        "expectedRows": 2,
+        "snapshots": [
+          {
+            "http": 200,
+            "sources": [
+              "COMMENT"
+            ],
+            "rows": 2,
+            "scope": true,
+            "originals": true,
+            "receipt": true
+          }
+        ],
+        "mediaMs": [],
+        "artifacts": 0,
+        "checks": {
+          "delivery": true,
+          "snapshot": true,
+          "planning": true,
+          "receipt": true,
+          "quotes": true,
+          "preview": true,
+          "otherAccount": true,
+          "withdrawn": true,
+          "objectChanged": true
+        },
+        "planning": "autonomous",
+        "intent": "draft",
+        "calls": [
+          "plan_v1",
+          "read_skill",
+          "analyze_video_content",
+          "analyze_feedback",
+          "prepare_danmaku_draft"
+        ],
+        "previewHttp": 200,
+        "preview": {
+          "state": "DRAFT",
+          "kind": "DANMAKU",
+          "items": 3,
+          "positionsMs": [
+            2000,
+            2001,
+            2002
+          ],
+          "topicLinks": 3,
+          "checks": {
+            "draft": true,
+            "kind": true,
+            "count": true,
+            "positions": true,
+            "clip": true,
+            "topics": true
+          }
+        },
+        "otherAccount": {
+          "run": 404,
+          "evidence0": 404,
+          "evidence1": 404,
+          "preview": 404
+        },
+        "withdrawn": {
+          "run": 403,
+          "evidence0": 403,
+          "evidence1": 403,
+          "preview": 403
+        },
+        "objectChanged": {
+          "run": 409,
+          "evidence0": 409,
+          "evidence1": 409,
+          "preview": 409
+        },
+        "passed": true
+      }
+    ],
+    "openingFrame": {
+      "status": "SUCCEEDED",
+      "state": "DRAFT",
+      "count": 1,
+      "calls": [
+        "plan_v1",
+        "read_skill",
+        "analyze_video_content",
+        "prepare_comment_draft"
+      ],
+      "frameMs": [
+        0
+      ],
+      "mediaReads": 0,
+      "snapshotExports": 0
+    },
+    "visionCalls": 2,
+    "publicationCalls": 0,
+    "rejectedCalls": 0,
+    "sqlUnchanged": true
+  }
+}

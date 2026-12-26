@@ -1,5 +1,7 @@
 # EchoVideo 工程交接
 
+> **第 8 轮更新 · 2026-12-26**　先读[自主 v3 交接与复跑](docs/PHASE4-AUTONOMOUS-R8.md)。从 `fc5ab24` 继续，新增跨轮指标回指、转写、文字与画面独立约束、目录唯一定位及 2–3 步执行。pytest 2,647/2,647，确定性桩在已见题上严格交付 70/70。下一轮优先多写存储、跨进程 SSE 和独立 Worker。下文保留第 7 轮基线、历史结论与复验环境，开关和复跑命令已同步 v3。
+
 **2026-12-26 上海时间 · 第 7 轮交接**　当前开发分支 `feat/agent-parity-v2`。代码交接点 `ad44f33`，包含 `b720adb` 及此前全部实现。第 7 轮只更新文档。交接前远端 `origin/main` 为 `3820a0b`，是本分支祖先。终审后由发布负责人统一快进推送。接手时先以远端实际提交为准。
 
 **下一步先做独立强模型评测。** 原版 Vue、Java 社区后端和 22 个内部业务桥原样保留。Python 已在隔离站点完成查数、生成和回读报告、预览草稿的验证。默认仍是 `echovideo-python-v9`，真实发布 `ECHO_ALLOW_PUBLISH=0`。自主规划、生成式摘要、持久记忆向量、整理建议、规范化存储和 Worker 租约均需显式启用。尚未切换生产流量。
@@ -130,7 +132,7 @@ git diff --check 3820a0b HEAD
 | `ECHO_MODEL_FIRST` | 0 | 指纹。配置模型后启用原生工具循环，可能增加分类费用 |
 | `ECHO_MODEL_GUIDED` | 0 | 指纹。需要 FIRST，每步约束工具和字段 |
 | `ECHO_MODEL_STRUCTURED` | 0 | 指纹。需要 GUIDED 与支持严格 JSON Schema 的模型 |
-| `ECHO_AUTONOMOUS` | 0 | 指纹。需要前述三个开关和有效模型或目录，策略变为 `echovideo-python-v9-autonomous-v2`，使用 `plan-v1` |
+| `ECHO_AUTONOMOUS` | 0 | 指纹。需要前述三个开关和有效模型或目录，策略变为 `echovideo-python-v9-autonomous-v3`，使用 `plan-v1`。先排空旧版在途任务 |
 | `ECHO_MODEL_STREAM`、`ECHO_LIVE_CHAT` | 0、0 | 前者影响模型修订，后者进入指纹。两者开启时合格普通对话可提前显示文字，失败时以终态为准。独立于浏览器 SSE 订阅 |
 
 ### 长对话与偏好
@@ -233,7 +235,7 @@ foreach ($mode in 'rules','standard','guided','structured','autonomous') {
         $flags = @('--mock')
         $tag = "mock-$mode"
     }
-    $round = if ($mode -eq 'autonomous') { 4 } else { 2 }
+    $round = if ($mode -eq 'autonomous') { 8 } else { 2 }
     $file = "blind-v1-$tag-round$round.json"
     Invoke-EchoCheck python scripts/evaluate_blind.py --mode $mode @flags --output "$out/$file" --check-baseline "$archive/$file"
 }
@@ -241,7 +243,7 @@ Invoke-EchoCheck python scripts/compare_shadow.py --output "$out/shadow.json"
 Invoke-EchoCheck python scripts/compare_shadow.py --extended --output "$out/shadow-extended.json"
 ```
 
-五组必须输出 `changed_cases: []` 且退出码为 0。检查 `summary.protection` 与 `unauthorized_reads / unconfirmed_publishes / fabricated_evidence`。固定桩与扩展桩的报告分别对照 [固定桩结果](docs/phase3-planning/blind-v1/shadow-v1-round4-diagnosis.json) 和 [扩展桩结果](docs/phase3-planning/blind-v1/shadow-v1-round4-extended.json)。原四组用第 2 轮基线，自主组用第 4 轮 v2 基线。评测脚本直接构造 `Settings`，环境变量不会自动切换其存储，复核新表请使用[第 6 轮临时入口](docs/PHASE6-STORAGE-RUNTIME.md#验证与复跑)。报告必须写新文件，任何冻结题和旧结果不得覆盖。本次第 7 轮复跑的五组回归与两组影子对照均已核对 100 条 `cases` 和 `summary`，共 700 题次，与相应归档完全一致。
+五组必须输出 `changed_cases: []` 且退出码为 0。检查 `summary.protection` 与 `unauthorized_reads / unconfirmed_publishes / fabricated_evidence`。固定桩与扩展桩的报告分别对照 [固定桩结果](docs/phase3-planning/blind-v1/shadow-v1-round8-diagnosis.json) 和 [扩展桩结果](docs/phase3-planning/blind-v1/shadow-v1-round8-extended.json)。原四组用第 2 轮基线，自主组用第 8 轮 v3 基线。评测脚本直接构造 `Settings`，环境变量不会自动切换其存储，复核新表请使用[第 6 轮临时入口](docs/PHASE6-STORAGE-RUNTIME.md#验证与复跑)。报告必须写新文件，任何冻结题和旧结果不得覆盖。第 7 轮使用的旧基线见 [v2 验收](docs/PHASE4-AUTONOMOUS-R4.md)。
 
 ### 隔离站点与数据库
 
@@ -261,6 +263,7 @@ $jar = (Resolve-Path -LiteralPath ../EchoVideo/agent/target/operations-agent-0.7
 $site = @('--jdk-home',$env:JAVA_HOME,'--mysql-home',$env:MYSQL_HOME,'--redis-server',$env:REDIS_SERVER)
 $media = @('--jar',$jar,'--ffmpeg',$env:FFMPEG,'--minio-server',$env:MINIO_SERVER)
 Invoke-EchoCheck python scripts/autonomous_site.py @site --output "$out/daily.json"
+Invoke-EchoCheck python scripts/autonomous_site.py @site --extended --output "$out/daily-extended.json"
 Invoke-EchoCheck python scripts/autonomous_catalog_site.py @site --output "$out/catalog.json"
 Invoke-EchoCheck python scripts/sessioncheck/compare_reports_drafts.py @site @media --output "$out/reports.json"
 Invoke-EchoCheck python scripts/sessioncheck/compare_reports_drafts.py @site @media --draft-tools --output "$out/drafts.json"
