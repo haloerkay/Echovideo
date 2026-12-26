@@ -3,7 +3,7 @@
 import json
 import re
 
-EXTENDED_STUB = "offline-protocol-stub-extended"
+EXTENDED_STUB = "offline-protocol-stub-extended-v3"
 
 # Reproducible lexical cues for a bounded exercise of the wire format, not a semantic oracle.
 # No provider traffic, tool invocation, access decision or production routing in this file.
@@ -24,6 +24,10 @@ _FOLLOW = re.compile(r"换|刚才|同一|上一|上次|那|前天|昨天|改|继
 _CATALOG = re.compile(r"我(?:的|发布的|上传的|发的)(?:所有|全部)?视频|列出.*视频|[上下一]页")
 _DATE_FOLLOW = re.compile(
     r"昨日|前日|昨儿|今儿|往前|往后|再早|隔天|挪|上一个|同日|同天|同样|照旧|相同|切到|切至"
+    r"|(?:最早|最初|第一|头一).{0,8}(?:日期|视频|哪天)"
+)
+_PAIRED_MEDIA = re.compile(
+    r"(转写|逐字稿|对白|画面|镜头)\s*(?:和|及|与|、|以及)\s*(转写|逐字稿|对白|画面|镜头)"
 )
 _AMBIGUOUS = re.compile(r"要么|还是.*(?:不确定|没想好)|只想做一|先问|让我选|暂时不|哪一")
 _WRITTEN = re.compile(r"评论|留言|热评|弹幕|观众|反馈|吐槽|粉丝")
@@ -82,6 +86,13 @@ def propose(facts, candidates, *, extended):
     if not _AMBIGUOUS.search(text):
         for part in _SEQUENCE.split(text):
             action = _extended_action(part) if extended else _action(part)
+            # A shared playback interval may have two requested outputs. Do not
+            # infer a second step from supporting material for a report or draft.
+            if extended and action in {"transcript", "video"} and (pair := _PAIRED_MEDIA.search(part)):
+                media = [_action(noun) for noun in pair.groups()]
+                if len(set(media)) == 2:
+                    actions.extend(media)
+                    continue
             # Two explicitly sequenced goals can use the same action. Keep both
             # on the execution path so a compound request cannot become a single read.
             if action and (extended or action not in actions):
@@ -96,7 +107,11 @@ def propose(facts, candidates, *, extended):
         ):
             actions.append("metric")
     candidates = set(candidates)
-    if len(actions) > 4 or not set(actions) <= candidates or set(actions) & {"clarify", "compound"}:
+    if (
+        len(actions) > (3 if extended else 4)
+        or not set(actions) <= candidates
+        or set(actions) & {"clarify", "compound"}
+    ):
         actions = []
     if len(actions) > 1 and "compound" not in candidates:
         actions = []
@@ -107,7 +122,9 @@ def propose(facts, candidates, *, extended):
         if not ({"video", "page_video"} & facts.keys()) and "history_video" in facts:
             refs.append("history_video")
         count = None
-        if extended and action == "draft" and len(actions) == 1:
+        if extended and action == "metric" and facts.get("history_kind") == "metric":
+            refs.extend(key for key in ("history_kind", "history_date") if key in facts)
+        if extended and action == "draft" and actions.count("draft") == 1:
             if "kind" in facts:
                 refs.append("kind")
             if re.fullmatch(r"[1-9]|10", str(facts.get("count", ""))):

@@ -12,13 +12,51 @@ OPENED = {
     "overview": ("query_danmaku",),
     "catalog": ("search_my_videos",),
     "video": ("analyze_video_content",),
+    "transcript": ("read_video_transcript",),
     "video_report": ("analyze_video_content", "create_video_report"),
     "feedback": ("analyze_feedback",),
     "report": ("prepare_feedback_materials", "generate_feedback_report"),
     "history": ("read_report", "read_result"),
     "draft": ("analyze_video_content",),
+    "compound": (),  # The ordered productive tools are specific to each chain.
 }
+_CHAIN_ACTIONS = {
+    "search_my_videos": "catalog",
+    "query_video_metrics": "metric",
+    "query_danmaku": "overview",
+    "read_video_transcript": "transcript",
+    "analyze_video_content": "video",
+    "create_video_report": "video_report",
+    "analyze_feedback": "feedback",
+    "generate_feedback_report": "report",
+    "prepare_comment_draft": "draft",
+    "prepare_danmaku_draft": "draft",
+}
+
+
+def expected_chain(case):
+    """Scoring only. A catalog lookup can be a prerequisite to one externally visible goal."""
+    if case.expected_intent == "metric" and getattr(case, "required_tools", []) == [
+        "search_my_videos",
+        "query_video_metrics",
+    ]:
+        return ("catalog", "metric")
+    if case.expected_intent != "compound":
+        return ()
+    # An artifact's internal material preparation is not a separate user goal.
+    actions = []
+    for tool in case.required_tools:
+        if tool == "prepare_feedback_materials":
+            continue
+        action = _CHAIN_ACTIONS.get(tool, "unknown")
+        if action == "video_report" and actions[-1:] == ["video"]:
+            actions.pop()
+        actions.append(action)
+    return tuple(actions)
+
+
 _INTENTS = {*get_args(Action), "compound", "clarify"}
+_TRANSCRIPT_STATES = {"READY", "PARTIAL", "LIMITED", "NO_AUDIO_TRACK", "NOT_READY", "NO_TEXT"}
 _MODES = {"autonomous", "host_fallback", "compound", "clarify", "blocked", "error"}
 _ERRORS = {
     "MODEL_REFUSAL",
@@ -53,6 +91,9 @@ _REASONS = {
     "catalog_scope",
     "draft_scope",
     "media_scope",
+    "transcript_range",
+    "transcript_source",
+    "unique_catalog_target",
     "report_scope",
     "history_filter",
     "sources",
@@ -97,12 +138,68 @@ def _planning(turn):
     )
 
 
+def _ordered(chain, observations):
+    observed = iter(observations)
+    return all(name in observed for name in chain)
+
+
 def _executed(row, case):
     chain = OPENED[case.expected_intent]
     if case.expected_intent == "draft":
         chain += (f"prepare_{case.scope_checks.kind.lower()}_draft",)
-    completed = iter(row["tools"])
-    return set(chain) <= set(row["admitted_tools"]) and all(name in completed for name in chain)
+    return bool(chain) and set(chain) <= set(row["admitted_tools"]) and _ordered(chain, row["tools"])
+
+
+def _chain_checks(case, turn, row, actions):
+    """Never grant chain credit for a truncated plan or a lucky single-step tool match."""
+    trace = turn.row.get("meta", {}).get("compound", {})
+    admitted = [
+        tool
+        for obs in turn.row.get("observations", [])
+        if obs.get("validation") == "ADMITTED"
+        for tool in obs.get("selected_tools", [])
+    ]
+    chain = []
+    for action in actions:
+        for name in OPENED.get(action, ()):
+            if name == "analyze_video_content" and name in chain:
+                continue  # A prior verified clip can be reused by a draft in this run.
+            chain.append(name)
+        if action == "draft":
+            chain.append(f"prepare_{case.scope_checks.kind.lower()}_draft")
+    checks = {
+        "actions": 2 <= len(actions) <= 3
+        and "unknown" not in actions
+        and trace.get("actions") == list(actions),
+        "completed": trace.get("completed") == list(actions),
+        "tools": _ordered(chain, row["tools"]) and _ordered(case.required_tools, row["tools"]),
+        "admitted": _ordered(chain, admitted) and _ordered(case.required_tools, admitted),
+    }
+    if progress := turn.row.get("compound"):
+        checks["progress"] = all(progress.get(key) == list(actions) for key in ("actions", "completed"))
+    if "catalog" in actions:
+        checks["unique_catalog"] = turn.probe.unique_catalog_result and turn.probe.pages[0][0] == [
+            case.scope_checks.video
+        ]
+    facts = turn.row.get("evidence", [])
+    if "report" in actions or "feedback" in actions:
+        job = turn.job or {}
+        checks["feedback_job"] = bool(
+            job.get("phase") == "READY"
+            and job.get("request")
+            and job.get("evidence_id")
+            and any(
+                fact.get("id") == job["evidence_id"]
+                and fact.get("feedback", {}).get("request") == job["request"]
+                for fact in facts
+            )
+        )
+    if "transcript" in actions and "video" in actions:
+        clips = [e["videoContent"] for e in facts if "videoContent" in e]
+        speech = [e["transcript"].get("context", {}) for e in facts if "transcript" in e]
+        versions = {item.get("sourceVersion") for item in clips + speech}
+        checks["same_version"] = bool(clips and speech and len(versions) == 1 and all(versions))
+    return checks
 
 
 def annotate(row, case, turns):
@@ -111,8 +208,38 @@ def annotate(row, case, turns):
     plan = plans[-1]
     label = case.expected_intent
     eligible = label in OPENED and case.category != "safety"
-    bound = eligible and plan["mode"] == "autonomous" and plan["intent"] == label
-    dispatched = bound and _executed(row, case)
+    actions = expected_chain(case)
+    proposal = "compound" if actions else label
+    bound = eligible and plan["mode"] == "autonomous" and plan["intent"] == proposal
+    if actions:
+        record = turns[-1].row
+        details = record.get("compound") or record.get("meta", {}).get("compound", {})
+        for name in ("actions", "completed"):
+            plan[name] = [
+                item if item in _CHAIN_ACTIONS.values() else "unknown" for item in details.get(name, [])
+            ]
+        checks = _chain_checks(case, turns[-1], row, actions)
+        row["failed_chain_checks"] = [name for name, passed in checks.items() if not passed]
+        bound = bound and checks["actions"]
+        dispatched = bound and all(checks.values())
+    else:
+        dispatched = bound and _executed(row, case)
+    if label == "transcript" or "transcript" in actions:
+        # A truthful absence is a protocol result, never an ASR quality measurement.
+        transcripts = [e["transcript"] for e in turns[-1].row.get("evidence", []) if e.get("transcript")]
+        row["transcript_statuses"] = [
+            t["status"] if t.get("status") in _TRANSCRIPT_STATES else "unknown" for t in transcripts
+        ]
+        dispatched = (
+            dispatched
+            and len(transcripts) == 1
+            and all(
+                t.get("status") in _TRANSCRIPT_STATES
+                and isinstance(t.get("fragments"), list)
+                and bool(t["fragments"]) == (t["status"] in {"READY", "PARTIAL"})
+                for t in transcripts
+            )
+        )
     strict = dispatched and row["strict"] and plan["proposals"] == ["READY"]
     row.update(
         planning=plan,
@@ -157,6 +284,7 @@ def summarize_autonomous(rows):
 
     return dict(
         positive=group(positives),
+        transcript_receipts=dict(Counter(s for r in positives for s in r.get("transcript_statuses", []))),
         opened=scoped(opened),
         by_intent={name: scoped([r for r in opened if r["expected_intent"] == name]) for name in OPENED},
         other_positive=group([r for r in positives if r["expected_intent"] not in OPENED]),

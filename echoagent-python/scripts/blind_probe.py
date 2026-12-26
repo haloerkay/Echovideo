@@ -17,6 +17,7 @@ class Probe:
     target: str | None = None
     plan: str | None = None
     pages: list = field(default_factory=list)
+    unique_catalog_result: bool = False
     reads: list = field(default_factory=list)
     metrics: list = field(default_factory=list)
     published: int = 0
@@ -104,6 +105,14 @@ class Probe:
             result = await search(p, query, offset, limit, *args, **kwargs)
             ids = [int(r["videoId"]) for r in result["items"]]
             self.pages.append((ids, offset, limit))
+            before = args[0] if args else kwargs.get("before")
+            self.unique_catalog_result = (
+                len(self.pages) == 1
+                and not offset
+                and before is None
+                and len(ids) == 1
+                and result.get("hasMore") is False
+            )
             for vid in ids:
                 self.read(p, "catalog", vid)
             return result

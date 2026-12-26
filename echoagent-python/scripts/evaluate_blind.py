@@ -22,6 +22,7 @@ from shadow_stub import EXTENDED_STUB
 from echoagent.business import SHANGHAI
 from echoagent.config import Settings
 from echoagent.service import Service
+from echoagent.task_view import AUTONOMOUS_VERSION
 
 MODES = ("rules", "standard", "guided", "structured", "autonomous")
 
@@ -59,6 +60,12 @@ async def run_case(svc, case, mode):
                 break
         result = score(case, turns, model=mode != "rules")
         if mode == "autonomous":
+            if any(
+                t.snap["status"] != "REJECTED"
+                and t.snap.get("executionPolicy", {}).get("semanticsVersion") != AUTONOMOUS_VERSION
+                for t in turns
+            ):
+                raise ValueError("Autonomous evaluation used a different runtime policy")
             annotate(result, case, turns)
         return result
     finally:
@@ -115,6 +122,7 @@ async def evaluate(
     summary = summarize(rows)
     if autonomous:
         summary["autonomous"] = summarize_autonomous(rows)
+        summary["autonomous"]["policy"] = AUTONOMOUS_VERSION
         if mock:
             summary["autonomous"]["proposal_stub"] = EXTENDED_STUB
     return dict(

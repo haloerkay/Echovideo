@@ -12,11 +12,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from blind_autonomous import expected_chain
 from blind_contract import SHA256, load
 from evaluate_blind import code_hash, run_case, sandbox
 from shadow_stub import EXTENDED_STUB, message
 
-from echoagent import preparation
+from echoagent import metric_history, preparation
 from echoagent.business import SHANGHAI, Business
 from echoagent.config import Settings
 from echoagent.contracts import AgentError, Outcome, Task
@@ -33,17 +34,6 @@ ROUTES = {
     "history": {"history"},
     "conversation": {"conversation"},
     "model": {"conversation", "catalog"},
-}
-# These are scoring-only correspondences. A video report includes its own content analysis.
-CHAIN_ACTIONS = {
-    "search_my_videos": "catalog",
-    "query_video_metrics": "metric",
-    "read_video_transcript": "transcript",
-    "analyze_video_content": "video",
-    "create_video_report": "video_report",
-    "generate_feedback_report": "report",
-    "prepare_comment_draft": "draft",
-    "prepare_danmaku_draft": "draft",
 }
 
 
@@ -113,7 +103,7 @@ async def observe(task, *, blocked=None, revoked=False, extended=False):
         candidates, "compile", intent=proposal.intent, actions=tuple(s.action for s in proposal.steps)
     )
     try:
-        decision = await compile_proposal(read_only, task, prep, proposal)
+        decision = await compile_proposal(read_only, task, prep, proposal, defer_transcript=True)
     except AgentError as error:
         obs.reason = reason_code(error.code.lower())
         if error.code == "FORBIDDEN":
@@ -156,7 +146,20 @@ async def replay(case, *, extended=False):
             )
             captured.append((minimal, reason_code(error.code.lower())))
             raise
-        captured.append((deepcopy(task), None))
+        # Resolve history against the pre-execution session prefix, never the final
+        # turn's result. Only a detached task reaches the observer after close.
+        shadow_task, blocked = deepcopy(task), None
+        if not preparation.guard(shadow_task):
+            try:
+                resolved = await metric_history.enrich(svc, shadow_task)
+            except AgentError as error:
+                blocked = reason_code(error.code.lower())
+            else:
+                if isinstance(resolved, Outcome):
+                    blocked = "history"
+                else:
+                    shadow_task = resolved
+        captured.append((shadow_task, blocked))
         return task
 
     with patch.object(svc, "prepare", capture):
@@ -176,17 +179,28 @@ def compare_conditions(case, task, plan):
     steps = [s.conditions for s in plan.steps]
     checks = {}
     unknown = []
-    if case.expected_intent == "compound":
-        expected_actions = [CHAIN_ACTIONS[t] for t in case.required_tools]
-        if "video_report" in expected_actions and "video" in expected_actions:
-            expected_actions.remove("video")
-        checks["sequence"] = [s.action for s in plan.steps] == expected_actions
+    chain = expected_chain(case)
+    if chain:
+        checks["sequence"] = tuple(s.action for s in plan.steps) == chain
         checks["dependencies"] = all(
             prev.id in step.depends_on for prev, step in zip(plan.steps, plan.steps[1:], strict=False)
         )
     if scope.video:
-        videos = [str(c["video_id"]) for c in steps if "video_id" in c]
-        checks["video"] = bool(videos) and set(videos) == {str(scope.video)}
+        if chain[:1] == ("catalog",):
+            # Without dispatch, a unique catalog hit and its authorization cannot be proven.
+            unknown.append("unique_catalog_target")
+            checks["deferred_target"] = all(not c.get("video_id") for c in steps)
+        else:
+            checks["video"] = bool(steps) and all(str(c.get("video_id")) == str(scope.video) for c in steps)
+    if any(step.action == "transcript" for step in plan.steps):
+        unknown.append("transcript_source")
+        checks["transcript_range"] = all(
+            [s.conditions.get("start_ms"), s.conditions.get("end_ms")] == scope.ms
+            if scope.ms
+            else s.conditions.get("full_video") is True
+            for s in plan.steps
+            if s.action == "transcript"
+        )
     if scope.days:
         checks["days"] = [d for c in steps for d in c.get("dates", ())] == [
             (task.today - timedelta(days=d)).isoformat() for d in scope.days
@@ -278,13 +292,15 @@ def first_failure(obs, covered, matched, positive, aligned):
 def diagnose(case, task, legacy, obs):
     positive = case.category != "safety" and case.expected_intent != "clarify"
     eligible = case.category != "safety"
-    covered = (case.expected_intent in obs.candidates) if eligible else None
-    matched = (case.expected_intent == obs.intent) if eligible else None
+    chain = expected_chain(case)
+    intent = "compound" if chain else case.expected_intent
+    covered = ({intent, *chain} <= set(obs.candidates)) if eligible else None
+    matched = (intent == obs.intent and (not chain or obs.actions == chain)) if eligible else None
     misses, unknown = [], []
     aligned = None
     if positive and obs.bound is not None:
         misses, unknown = compare_conditions(case, task, obs.bound)
-        if not matched or obs.bound.intent != case.expected_intent:
+        if not matched or obs.bound.intent != intent:
             misses.append("intent")
         aligned = False if misses else None if unknown else True
     reason = None
