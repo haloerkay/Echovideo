@@ -3,7 +3,17 @@
 from dataclasses import replace
 from datetime import datetime
 
-from . import draft_plan, history, interaction, plan_proposal, preparation, query, targets, windows
+from . import (
+    draft_plan,
+    history,
+    history_detail,
+    interaction,
+    plan_proposal,
+    preparation,
+    query,
+    targets,
+    windows,
+)
 from .contracts import AgentError, Outcome
 from .creation_scope import POSITION
 from .feedback import workflow as audience
@@ -60,7 +70,7 @@ async def _report(svc, task, scope, vid):
     original = task.previous
     receipt = original["evidence"][0]
     eid, rid, aid = receipt["id"], original["runId"], receipt["feedback"]["artifactId"]
-    facts, _, _ = await history.authorized_source(svc, task, rid, eid, aid)
+    facts, rows, generated = await history.authorized_source(svc, task, rid, eid, aid)
     # A historical window need not be within the last 30 days. Never re-export it.
     if facts != receipt["feedback"] or facts["request"] != {
         "videoId": int(vid),
@@ -69,15 +79,25 @@ async def _report(svc, task, scope, vid):
         "sources": list(scope["sources"]),
     }:
         raise AgentError("INVALID_EVIDENCE")
+    detail = None
+    if selection := scope.get("detail"):
+        if not (
+            svc.settings.adaptive_preparation and svc.settings.autonomous
+        ) or selection != history_detail.parse(task.message):
+            raise AgentError("INVALID_PLAN_PROPOSAL")
+        detail = history_detail.freeze(selection, facts, rows, generated, rid, eid, aid)
+        if detail is None:
+            return plan_proposal._ask("history_filter")
     return Plan(
         "report",
         "resource-discovery",
-        {"read_report", "read_result"},
+        {"read_report", detail.tool if detail else "read_result"},
         {"run_id": rid, "artifact_id": aid},
         vid,
         (original.get("videoEvidence") or {}).get("sourceVersion"),
         autonomous=True,
         source_evidence=eid,
+        detail=detail,
     )
 
 
@@ -190,6 +210,12 @@ async def bind(svc, task, prepared, proposal):
     if action == "history":
         if prepared != preparation.prepare(task):
             raise AgentError("STALE_PREPARATION")
+        if (
+            getattr(svc.settings, "adaptive_preparation", False)
+            and history_detail.requested(task.message)
+            and not history_detail.parse(task.message)
+        ):
+            return plan_proposal._ask("history_filter")
         original = await _original(svc, task)
         if original is not task:
             # Rebind only the same, already parsed proposal. No additional model call.

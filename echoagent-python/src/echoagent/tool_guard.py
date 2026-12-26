@@ -91,6 +91,10 @@ def _check_reference(session, name, args):
         ensure(not {"topic_id", "original_id", "section"} & args.keys())
         return
     ensure(args["result_id"] == session.report)
+    if detail := getattr(session.plan, "detail", None):
+        detail.verify(session.facts[session.report], summary=True)
+        ensure(name == detail.tool and args == dict(result_id=session.report, **dict(detail.arguments)))
+        return
     message = session.task.message
     if name == "search_feedback":
         ensure(args["query"].casefold() in message.casefold())

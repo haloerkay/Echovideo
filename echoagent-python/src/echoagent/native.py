@@ -13,6 +13,7 @@ from . import (
     feedback,
     guided,
     history,
+    history_detail,
     interaction,
     native_dialog,
     query,
@@ -497,6 +498,8 @@ class Session:
             page = await history.read_report(svc, t, **args)
             if self.plan.autonomous and page.get("source_evidence_id") != self.plan.source_evidence:
                 raise AgentError("INVALID_EVIDENCE")
+            if self.plan.detail:
+                self.plan.detail.verify(page, summary=True)
             self.report = reference()
             self.facts[self.report] = page
             return {"evidence_id": self.report, **page}
@@ -618,13 +621,22 @@ class Session:
             end = min(len(data), start + params.get("limit", 2048))
             return {"text": data[start:end], "next_offset": end, "complete": end == len(data)}
         source = (self.svc, self.task, facts["source_run_id"], facts["source_evidence_id"])
+        detail = self.plan.detail
+        if detail:
+            detail.verify(facts, summary=True)
         if name == "read_result":
             page = await history.read_result(*source, artifact_id=facts["artifact_id"], **params)
-            if self.plan.autonomous and page != facts:
+            if detail:
+                detail.verify(page)
+            elif self.plan.autonomous and page != facts:
                 raise AgentError("INVALID_EVIDENCE")
             return page
         _, rows, _ = await history.authorized_source(*source, facts["artifact_id"])
         result = search_feedback(rows, **params, include_context=False)
+        if detail:
+            page = history_detail.search_page(result, facts, params["query"])
+            detail.verify(page)
+            return page
         return {
             **project(result),
             "historical": True,
@@ -675,13 +687,20 @@ class Session:
             )
         if kind == "report" and self.report:
             page = self.pages[-1]
+            if self.plan.detail:
+                self.plan.detail.verify(self.facts[self.report], summary=True)
+                self.plan.detail.verify(page)
             if "search_feedback" in self.plan.tools and "direct_text_matches" not in page:
                 raise AgentError("EVIDENCE_REQUIRED")
-            if history._ORDINAL.search(self.task.message) and not any(
-                n == "read_result" for n, _ in self.completed
+            if (
+                not self.plan.detail
+                and history._ORDINAL.search(self.task.message)
+                and not any(n == "read_result" for n, _ in self.completed)
             ):
                 raise AgentError("EVIDENCE_REQUIRED")
-            if "direct_text_matches" in page:
+            if self.plan.detail:
+                value = history_detail.render(page)
+            elif "direct_text_matches" in page:
                 value = f"历史快照正文命中 {page['direct_text_matches']} 条。"
                 for row in page["matches"]:
                     value += f"\n{row['id']} · {row['text']}"

@@ -9,6 +9,7 @@ from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
 from .feedback import workflow as audience
 from .feedback.scope import parse, unquoted
+from .history_detail import Proof
 from .video import chat
 from .video.playback import Playback
 
@@ -24,6 +25,7 @@ class Plan:
     autonomous: bool = False
     source_evidence: str | None = None
     transcript_origin: dict | None = None
+    detail: Proof | None = None
 
     @property
     def skills(self):

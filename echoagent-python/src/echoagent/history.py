@@ -535,6 +535,36 @@ async def read_result(
     ):
         raise AgentError("INVALID_ARGUMENTS")
     facts, rows, generated = await authorized_source(svc, task, run_id, result_id, artifact_id)
+    return project_result(
+        facts,
+        rows,
+        generated,
+        run_id,
+        result_id,
+        artifact_id,
+        section=section,
+        offset=offset,
+        limit=limit,
+        topic_id=topic_id,
+        original_id=original_id,
+    )
+
+
+def project_result(
+    facts,
+    rows,
+    generated,
+    run_id,
+    result_id,
+    artifact_id,
+    *,
+    section="summary",
+    offset=0,
+    limit=10,
+    topic_id=None,
+    original_id=None,
+):
+    """Pure projection from an already authorized, frozen snapshot."""
     request = facts["request"]
     topics = facts.get("topics", [])
     topic = next((item for item in topics if item["id"] == topic_id), None)
@@ -611,10 +641,14 @@ async def read_report(svc, task, run_id, artifact_id, section="summary", offset=
     )
 
 
-def _render(page):
+def _title(page):
     vid = page["request"]["videoId"]
     prefix = "【模拟数据】" if page["demo"] else ""
-    title = f"{prefix}视频 {vid} 的历史快照，数据截止 {page['data_cutoff_date']}（上海时间）。"
+    return f"{prefix}视频 {vid} 的历史快照，数据截止 {page['data_cutoff_date']}（上海时间）。"
+
+
+def _render(page):
+    title = _title(page)
     data = page["content"]
     if page["section"] == "summary":
         counts = data["counts"]

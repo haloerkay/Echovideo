@@ -15,6 +15,7 @@ from . import (
     creation_scope,
     draft_plan,
     history,
+    history_detail,
     preparation,
     query,
     read_bindings,
@@ -330,7 +331,7 @@ def _collection(task, vid, conditions):
     )
 
 
-def _historical(task, vid, conditions):
+def _historical(task, vid, conditions, detail=None):
     """Only a verified previous report can be a candidate. Its document remains unopened."""
     text = task.message
     if not _HISTORY.search(text) or "报告" not in text or query.previous_video(task) != vid:
@@ -367,11 +368,18 @@ def _historical(task, vid, conditions):
         or filters.visual is not None
         or not filters.matches({"request": request})
         or history._VIDEO_REPORT.search(text)
-        or history._TOPIC.search(text)
-        or history._ORIGINAL.search(text)
-        or re.search("搜索|关键词|查找|原文|原话|主题|观察|提到|提及|第.{1,5}份", text)
+        or detail is None
+        and (
+            history._TOPIC.search(text)
+            or history._ORIGINAL.search(text)
+            or re.search("搜索|关键词|查找|原文|原话|主题|观察|提到|提及|第.{1,5}份", text)
+        )
     ):
         return _ask("history_filter")
+    if detail is not None:
+        if not detail.arguments(fact):
+            return _ask("history_filter")
+        conditions["detail"] = detail
     conditions.update(
         origin="previous_feedback",
         sources=tuple(request["sources"]),
@@ -381,7 +389,7 @@ def _historical(task, vid, conditions):
     return "resource-discovery"
 
 
-def _bind_action(step, task, vid, conditions, *, demo, original, defer_transcript=False):
+def _bind_action(step, task, vid, conditions, *, demo, original, defer_transcript=False, detail=None):
     action, text = step.action, task.message
     if action in {"feedback", "report", "history", "draft"} and creation_scope.UNBOUND_DURATION.search(text):
         return _ask("time")
@@ -438,7 +446,7 @@ def _bind_action(step, task, vid, conditions, *, demo, original, defer_transcrip
         task = replace(task, message=text)
     conditions["video_id"] = int(vid)
     if action == "history":
-        return _historical(task, vid, conditions)
+        return _historical(task, vid, conditions, detail)
     if action in {"feedback", "report"}:
         if report_requested != (action == "report") or _HISTORY.search(text):
             return _ask("report_scope")
@@ -531,6 +539,18 @@ async def compile_proposal(
         from .compound import compile_steps
 
         return await compile_steps(svc, task, proposal, vid, facts, defer_transcript)
+    detail = None
+    settings = getattr(svc, "settings", None)
+    if (
+        proposal.intent == "history"
+        and len(proposal.steps) == 1
+        and getattr(settings, "adaptive_preparation", False)
+        and getattr(settings, "autonomous", False)
+        and history_detail.requested(task.message)
+    ):
+        detail = history_detail.parse(task.message)
+        if detail is None:
+            return _ask("history_filter")
     source = "message" if target.explicit else "page" if page else "history"
     if (
         not vid
@@ -564,6 +584,7 @@ async def compile_proposal(
                 demo=getattr(svc.bridge, "base_url", None) is None,
                 original=task.message,
                 defer_transcript=defer_transcript,
+                detail=detail,
             )
         except AgentError as exc:
             if exc.code in {"INVALID_ANALYSIS_RANGE", "INVALID_REQUEST"}:

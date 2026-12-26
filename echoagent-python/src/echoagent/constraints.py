@@ -95,6 +95,11 @@ def planned(plan, task, out: Outcome, *, demo: bool):
         require((page.get("source_run_id"), page.get("artifact_id")) == (cond["run_id"], cond["artifact_id"]))
         if plan.autonomous:
             require(page.get("source_evidence_id") == plan.source_evidence)
+            if plan.detail:
+                from .history_detail import render
+
+                plan.detail.verify(page)
+                require(out.text == render(page))
     elif kind == "transcript":
         require(len(out.evidence) == 1)
         context = out.evidence[0].get("transcript", {}).get("context", {})

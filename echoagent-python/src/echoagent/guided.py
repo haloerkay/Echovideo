@@ -13,6 +13,8 @@ GUIDED = {"video", "draft", "metric", "overview", "feedback", "history", "transc
 
 def exact_lookup(plan, message):
     """Require a single unambiguous selector in a resolved, authorized historical report."""
+    if detail := getattr(plan, "detail", None):
+        return detail.tool, dict(detail.arguments)
     if plan.kind != "report" or history._ORIGINAL.search(message) or history._TOPIC.search(message):
         return None
     positions = history._ORDINAL.findall(message)
