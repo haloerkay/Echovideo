@@ -205,6 +205,8 @@ async def finish(tx, owner, row, status, reason, code=None):
     else:
         event(row, "ERROR", {"code": code})
     event(row, "DONE", {"run_id": rid, "status": status, "stop_reason": reason})
+    if row.pop("workerRoute", None):
+        await tx.delete(owner, "worker_routes", rid)
     await tx.put(owner, "runs", rid, row)
     await tx.delete("_", "active", rid)
     if row.get("exportTrace"):
@@ -214,11 +216,14 @@ async def finish(tx, owner, row, status, reason, code=None):
 class Ledger:
     def __init__(self, store, settings):
         self.store, self.settings = store, settings
+        self.grants = None
 
     async def admit(self, p, body, key, choice=None):
         o = p.owner
         digest = fingerprint(body)
-        async with self.store.transaction() as tx:
+
+        async def admit_local(tx, body, choice):
+            await tx.guard_owner(o)
             if key and (old := await tx.get(o, "keys", key)):
                 if old["hash"] != digest:
                     raise AgentError("IDEMPOTENCY_CONFLICT", 409)
@@ -304,6 +309,9 @@ class Ledger:
                 deadline=deadline,
             )
             row["messages"] = [message(row, "USER", body["message"])]
+            if self.grants:
+                row["workerRoute"] = True
+                await self.grants.issue(tx, p, "run", rid, deadline)
             event(row, "PROGRESS", {"stage": "queued", "run_id": rid})
             if choice:
                 event(row, "MODEL_SELECTED", choice)
@@ -318,6 +326,10 @@ class Ledger:
             await tx.put(o, "traces", snap["traceId"], {"id": rid})
             await tx.put("_", "active", rid, {"owner": o, "deadline": row["deadline"]})
             return row, True
+
+        # Only admission is replayable. No provider, bridge, or scheduling
+        # side effects may be added to this callback.
+        return await self.store.run_local(lambda tx: admit_local(tx, dict(body), choice))
 
     async def update_active(self, owner, rid, change):
         async with self.store.transaction() as tx:
@@ -419,6 +431,8 @@ class Ledger:
             if phase == "waiting_auth":
                 # A delayed authorization response must not release a later pause.
                 row["authGeneration"] = row.get("authGeneration", 0) + 1
+                if self.settings.worker_leases:
+                    await tx.put("_", "active", rid, dict(owner=owner, deadline=row["deadline"], paused=True))
                 record_usage(row)
             if after == "WAITING_OPERATION":
                 s["operation"] = dict(id=rid, kind="feedback-analysis", deadline=row["deadline"])

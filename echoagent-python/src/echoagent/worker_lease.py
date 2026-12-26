@@ -1,4 +1,4 @@
-"""Opt-in job leases under the existing Store writer lock.
+"""Opt-in job leases with a transaction-local write fence.
 
 Complete remote work outside the transaction. In a short store.transaction(),
 await leases.assert_fence(tx, lease) immediately before writing via that same
@@ -7,8 +7,12 @@ tx. A later claim cannot interleave between the check and commit.
 
 import asyncio
 import time
+from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from uuid import uuid4
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from .contracts import AgentError
 from .ledger import fingerprint
@@ -59,12 +63,16 @@ class WorkerLeases:
         self.enabled = enabled
         self.clock = clock
         self._last_time = 0
+        self.holder = uuid4().hex
+        self.held = ContextVar("worker_claims", default=())
 
     def _require_enabled(self):
         if not self.enabled:
             raise AgentError("WORKER_LEASES_DISABLED", 409)
 
-    def _now(self):
+    async def _now(self, tx):
+        if self.store.pooled:
+            return await tx.now_us()
         # Persist Unix seconds across restarts. A local backwards adjustment
         # must not revive a lease already observed to have expired.
         self._last_time = max(self._last_time, _micros(self.clock()))
@@ -76,7 +84,7 @@ class WorkerLeases:
         key = _key(owner, kind, job_id, holder_id)
         async with self.store.transaction() as tx:
             row = await tx.get(owner, LEASES, key)
-            now = self._now()
+            now = await self._now(tx)
             expiry = _deadline(now, ttl_s)
             token = 1
             if row is not None:
@@ -106,17 +114,14 @@ class WorkerLeases:
         self._require_enabled()
         if (
             not isinstance(tx, Tx)
-            or tx is not self.store.current_tx
-            or tx.task is not asyncio.current_task()
-            or tx.conn is not self.store.conn
-            or not self.store.lock.locked()
+            or not self.store.owns(tx)
             or not isinstance(lease, Lease)
             or type(lease.fence_token) is not int
         ):
             raise AgentError("STALE_WORKER_LEASE", 409)
         key = _key(lease.owner, lease.kind, lease.job_id, lease.holder_id)
         row = await tx.get(lease.owner, LEASES, key)
-        now = self._now()
+        now = await self._now(tx)
         if (
             not isinstance(row, dict)
             or type(row.get("fence_token")) is not int
@@ -147,3 +152,45 @@ class WorkerLeases:
             key, _, _ = await self._current(tx, lease)
             # Keep the high-water mark across release, restart and holder reuse.
             await tx.put(lease.owner, LEASES, key, {"fence_token": lease.fence_token})
+
+    async def lock_owner(self, tx):
+        for owner in sorted({lease.owner for lease in self.held.get()}):
+            await tx.guard_owner(owner)
+
+    async def fence_writes(self, tx):
+        # Child tasks inherit every enclosing claim. In particular a waiting
+        # feedback stage must still own both the job and its parent run.
+        for lease in self.held.get():
+            await self.assert_fence(tx, lease)
+
+    async def _pulse(self, lease, ttl, worker):
+        try:
+            while True:
+                await asyncio.sleep(ttl / 3)
+                await self.renew(lease, ttl)
+        except Exception:
+            # A transport failure also leaves ownership uncertain. Stop issuing
+            # work. The commit hook independently rejects a stale result.
+            worker.cancel()
+
+    @asynccontextmanager
+    async def hold(self, owner, kind, job_id, *, ttl=6, heartbeat=True):
+        if not self.enabled:
+            yield True
+            return
+        lease = await self.claim(owner, kind, job_id, self.holder, ttl)
+        if lease is None:
+            yield False
+            return
+        pulse = asyncio.create_task(self._pulse(lease, ttl, asyncio.current_task())) if heartbeat else None
+        token = self.held.set((*self.held.get(), lease))
+        try:
+            yield lease
+        finally:
+            self.held.reset(token)
+            if pulse:
+                pulse.cancel()
+                await asyncio.gather(pulse, return_exceptions=True)
+            # Release is best effort. An expired or replaced lease is never deleted.
+            with suppress(AgentError, SQLAlchemyError, OSError):
+                await self.release(lease)

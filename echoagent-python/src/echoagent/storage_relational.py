@@ -173,6 +173,8 @@ class RelationalTx(Tx):
         query = select(runs).where(runs.c.owner == owner)
         if ids is not None:
             query = query.where(runs.c.run_id.in_(ids))
+        if self.pooled:
+            query = query.order_by(runs.c.run_id).with_for_update()
         data = {r.run_id: r for r in await self.execute(query)}
         if not data:
             return {}

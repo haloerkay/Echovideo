@@ -200,19 +200,22 @@ async def process(v, job, old):
     grant, identity = state["grant"], state["identity"]
     start, end = state["start"], state["end"]
 
-    # Heartbeats run alongside invoke(). Merge only after acquiring the writer lock,
-    # otherwise a waiting heartbeat could clear a newly persisted dispatch marker.
+    # A pooled heartbeat can begin a transaction while invoke() is committing.
+    # Serialize this job's copy/compare/commit and the in-memory state swap.
+    state_lock = asyncio.Lock()
+
     async def save(**fields):
         nonlocal state
-        async with store.transaction() as tx:
-            updated = {**state, **fields}
-            check(
-                await tx.get(*WORK, job) == state and now() < datetime.fromisoformat(state["leaseUntil"]),
-                "STORAGE_FENCED",
-                409,
-            )
-            await tx.put(*WORK, job, updated)
-        state = updated
+        async with state_lock:
+            async with store.transaction() as tx:
+                updated = {**state, **fields}
+                check(
+                    await tx.get(*WORK, job) == state and now() < datetime.fromisoformat(state["leaseUntil"]),
+                    "STORAGE_FENCED",
+                    409,
+                )
+                await tx.put(*WORK, job, updated)
+            state = updated
 
     async def invoke():
         media = await v.processing_media(grant, identity["durationMs"], start, end, True)
