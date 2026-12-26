@@ -1,6 +1,6 @@
 # EchoVideo 工程交接
 
-**2026-12-26 上海时间 · 第 16 轮开发交接**　开发分支 `feat/agent-parity-v2`，从 `2357566` 继续。先读[记忆依赖、历史回放和离线切换](docs/PHASE7-RECOVERY-R16.md)，再查[上一轮历史资产](docs/PHASE7-HISTORY-R15.md)。第 15–16 轮按用户要求只做工程开发和功能回归，暂停外部模型接入和评测。下表保留第 14 轮验收数字。
+**2026-12-26 上海时间 · 第 17 轮开发交接**　开发分支 `feat/agent-parity-v2`，从 `40a6abd` 继续。先读[第 17 轮自适应准备、视频接管与候选库同步](docs/PHASE7-ADAPTIVE-R17.md)，前置背景见[第 16 轮恢复机制](docs/PHASE7-RECOVERY-R16.md)和[第 15 轮历史资产](docs/PHASE7-HISTORY-R15.md)。第 15–17 轮按用户要求只做工程开发和功能回归，暂停外部模型接入和评测。下表保留第 14 轮验收数字。
 
 **当前结论**　Vue、Java 社区业务后端和 22 个内部业务桥保持原版。Python 已在隔离环境跑通同机四进程业务联调、停写导入 Java 历史和按账号灰度回切。默认仍为 `echovideo-python-v9`、单写、进程内 SSE、`ECHO_ALLOW_PUBLISH=0`。未切生产流量，未启用外部模型。下一步要分别验证真实模型与媒体质量、生产数据容量和上线回退条件。
 
@@ -21,7 +21,7 @@
 ## 接手步骤
 
 1. **确认目标和基线。** 用户要求用 FastAPI、LangGraph 等 Python 技术完整承接 [Java Agent](EchoVideo/agent/) 的能力、工程机制与用户体验，保留 [Vue](EchoVideo/front/)、[Java 网站](EchoVideo/src/) 和既有授权链。对照对象以本仓库 [NOTICE](NOTICE) 所录上游与同一提交的两套实现为准。`3820a0b..b576943` 对 `EchoVideo/` 的差异为空。历史分支名中的轮数与本次迁移迭代编号无关。
-2. **从事实出发。** 当前先跑[工程专项测试](docs/PHASE7-RECOVERY-R16.md#工程复跑)，下方五组评测命令留作参考。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
+2. **从事实出发。** 当前先跑[工程专项测试](docs/PHASE7-ADAPTIVE-R17.md#工程复跑)，下方五组评测命令留作参考。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
 3. **只在授权环境操作。** 生产账号、令牌、真实素材与在线写入均不属于离线验收。模型只提出意图、步骤和工具参数。身份、作者或可读权限、页面冲突、播放区间、版本、账单预算、证据、幂等与确认由宿主裁决。未确认的目标不能产生副作用。
 4. **接手前取证。** 从仓库根目录执行以下只读检查。若远端已有新提交，先核对差异，勿强推或重置现有工作树。
 
@@ -67,6 +67,7 @@ git diff --check cf136c8 HEAD
 | 14 · 交接 | `c85e101` 保留交接原件，`03402e8` 同步文档 | 全量 3,404，Vue 助手 206 | [第 14 轮交接原文](https://github.com/haloerkay/Echovideo/blob/03402e818fa1f48be41216f565358a09be4a873e/HANDOFF.md) |
 | 15 · 历史资产 | `7c3865a` 按依赖复核消息与报告链接，`12e11b0` 导入笔记、记忆引用、报告和草稿依据 | 新增 176 项常规测试及 1 项条件集成，仅跑相关工程回归 | [历史资产导入与回读](docs/PHASE7-HISTORY-R15.md) |
 | 16 · 历史回放与恢复 | `f4d51fe` 混合音画笔记，`a9837fb` 分库核对，`987ed2b` 摘要依赖与撤权，`e17302f` 后台记忆整理 | 新增 206 项常规测试，另验 3 项真实环境集成 | [依赖、回放与两次停写](docs/PHASE7-RECOVERY-R16.md) |
+| 17 · 自适应准备与接管 | `f318aec` 追问和联合识别，`766e351` 视频合并与索引恢复，`0792361` 候选库同步，`54e24f0` 受控上下文与 Trace，`1ce6d1c` 报告详情 | 292 项新增测试通过，含 Java JAR 与隔离 MySQL 集成 | [自适应准备、视频接管与离线增量同步](docs/PHASE7-ADAPTIVE-R17.md) |
 
 ## 还原度与验收依据
 
@@ -78,11 +79,11 @@ git diff --check cf136c8 HEAD
 | --- | --- | --- |
 | M0 契约 | [49 项矩阵](echoagent-python/tests/test_http_contract_parity_v11.py)与[冻结目录](echoagent-python/src/echoagent/baseline.json)覆盖方法、路径、DTO、错误响应、关键响应头与 SSE 线格式。22 桥、21 工具、8 技能未变 | 保留 Python 扩展字段、精简任务视图和默认脱敏。仍需外部客户端兼容与完整链路追踪验证 |
 | M1 查数与追问 | [日指标扩展 26/26](docs/phase3-planning/blind-v1/site-daily-extended-round8.json)覆盖补答、早期日期和视频回指、目录唯一定位后查数。[概览与目录 27/27](docs/phase3-planning/blind-v1/site-catalog-round8.json)覆盖空页、换片与撤权。另有[浏览器 17/17](docs/phase3-site-planning.json)和[权限读取 36/36](docs/phase3-access-live.json) | 未见的含糊表达、非连续历史与多候选消歧需强模型和真实用户复核 |
-| M2 运行时与智能 | 自主 v3 可按依赖执行同视频 2–3 步，每步重绑、独立单技能，共用截止时间与费用上限。保护题各 20/20，部分失败不交付整单成功 | 默认仍选一项。长程重规划、多视频与任意步骤组合未开放，Java 自适应分流及联合识别待同模型对照 |
-| M3 视频与反馈 | [A4/A5 对照](docs/phase3-planning/blind-v1/site-a4-a5-round8.json)已验双来源、双范围、引用、原件与续权。520 条样本验证预算降级，1,500 条验证授权 JSON 回填。真实 FFmpeg 采样，进程内并发合并和读屏隔离 | 授权实片的镜头、对白、引用位置仍需人工标注。在线 Milvus 检索、重排质量、版本隔离与生产吞吐待验 |
+| M2 运行时与智能 | 自主 v3 可按依赖执行同视频 2–3 步，每步重绑、独立单技能，共用截止时间与费用上限。历史保护题各 20/20，部分失败不交付整单成功。新增[自适应追问、联合识别与双日读取调整](docs/PHASE7-ADAPTIVE-R17.md#运行时与历史报告) | 默认仍选一项。长程重规划、多视频与任意步骤组合未开放，Java 自适应分流及联合识别待同模型对照 |
+| M3 视频与反馈 | [A4/A5 对照](docs/phase3-planning/blind-v1/site-a4-a5-round8.json)已验双来源、双范围、引用、原件与续权。520 条样本验证预算降级，1,500 条验证授权 JSON 回填。真实 FFmpeg 采样，读屏隔离与[跨进程片段合并和索引恢复](docs/PHASE7-ADAPTIVE-R17.md#视频分析与索引恢复) | 授权实片的镜头、对白、引用位置仍需人工标注。在线 Milvus 检索、重排质量、版本隔离与生产吞吐待验 |
 | M4 转写、笔记、记忆、Trace | 65 轮对话、持久向量、跨页整理和显式应用、摘要依赖复核、静音段免转写、独立 Worker 领取、私有笔记 MinIO 篡改拒绝与重启回读已验。Trace 支持上下文计量和死信运维 | 已有转写读取与生成字幕分开评估。待测真实笔记质量、长对话更正率、偏好误带率、生产归档、保留期与审计。未开放原始负载审阅 |
 | M5 草稿与发布 | [A5 预览](docs/phase3-planning/blind-v1/site-a5-tools-round8.json)核对条数、落点、真实话题，发布桥调用为零。[隔离写桥](docs/PHASE3-PUBLISH.md)另验显式确认、丢回包、重试、幂等冲突 | 真实发布独立评审，需跨服务断连核账、撤权竞态、审计和止损。不得据预览结果开启线上写入 |
-| M6 替换与上线 | [池化多写](docs/PHASE6-CONCURRENCY-R9.md)、真实业务桥四进程、[原版历史导入](docs/phase3-planning/blind-v1/java-migration-round13.json)和[同站账号回切](docs/phase3-planning/blind-v1/rollout-live-round13.json)均在隔离环境验通。已验证两次停写间 3 → 4 个运行的差异及迟写拒绝 | 待核对生产业务租户映射、对象全量清单和备份恢复、目标规模导入计时、热点与长稳、增量补齐及真实灰度审批。未验证跨机凭据委托 |
+| M6 替换与上线 | [池化多写](docs/PHASE6-CONCURRENCY-R9.md)、真实业务桥四进程、[原版历史导入](docs/phase3-planning/blind-v1/java-migration-round13.json)和[同站账号回切](docs/phase3-planning/blind-v1/rollout-live-round13.json)均在隔离环境验通。[离线增量同步](docs/PHASE7-ADAPTIVE-R17.md#离线增量同步)已验证运行追加、记忆删除、墓碑保留、回执丢失恢复和迟写拒绝 | 待核对生产业务租户映射、对象全量清单和备份恢复、目标规模导入计时、热点与长稳、在线变更捕获及真实灰度审批。未验证跨机凭据委托 |
 
 ### 如何解读分数
 
@@ -157,14 +158,15 @@ git diff --check cf136c8 HEAD
 | [plan_proposal.py](echoagent-python/src/echoagent/plan_proposal.py) · [model.py](echoagent-python/src/echoagent/model.py) · [structured.py](echoagent-python/src/echoagent/structured.py) | `Model.propose` 产出 `plan-v1`。严格拒绝重复键、未知动作、未定义引用、循环依赖、伪造身份或回执和夹带工具调用。`compile_proposal` 从原消息、权威页面与核验历史重绑定为 `bound-v1`，无法核验时澄清 |
 | [autonomous.py](echoagent-python/src/echoagent/autonomous.py) · [planning.py](echoagent-python/src/echoagent/planning.py) | 区分自主、明确回退、澄清、拒绝和多目标选择。补答沿原授权链。协议错误、拒绝和超时分别处理，禁止偷偷再发一轮计费请求 |
 | [metric_history.py](echoagent-python/src/echoagent/metric_history.py) | 补答只绑定同账号同会话紧邻的待补答运行，按完成时间核验 24 小时。早期回指最多复核 50 个连续指标前轮，检查前驱、原文、回执及当前权限。歧义或断链澄清，撤权拒绝 |
+| [adaptive_metric.py](echoagent-python/src/echoagent/adaptive_metric.py) · [joint_recognition.py](echoagent-python/src/echoagent/joint_recognition.py) | 相邻轮次可核验单日回执的复用与改日查数。联合识别只接受主目标、情绪和计划的结构化输出。仅缺一个分支时有条件补正一次，重新鉴权，共用时限与预算 |
 | [compound.py](echoagent-python/src/echoagent/compound.py) · [compound_delivery.py](echoagent-python/src/echoagent/compound_delivery.py) | 同视频 2–3 个不同动作，逐步依赖前驱。目录只允许首步，从首页唯一命中且无后页才可重验作者权限。至多一个报告、一次反馈等待，等待后仅指标或概览。草稿仅末步预览，指标不能替代反馈证据。逐步复验回执、计量与产物 |
 | [read_bindings.py](echoagent-python/src/echoagent/read_bindings.py) · [native_plan.py](echoagent-python/src/echoagent/native_plan.py) | 已结束上海自然日与双日顺序、合法追问、换片重新鉴权、概览滚动窗口、本人目录筛选及分页。含糊时间不得改成默认窗口 |
 | [creation_scope.py](echoagent-python/src/echoagent/creation_scope.py) · [creation_plan.py](echoagent-python/src/echoagent/creation_plan.py) | 核实 `sourceVersion`、权威时长、`[start_ms, end_ms)` 与单片段画面 120 秒限制。未指定位置的视频级评论仅用 0 ms 首帧。明确条数 1–10，弹幕落点不含右端点。引用反馈必须绑定真实话题，止于 `DRAFT` |
 | [转写](echoagent-python/src/echoagent/video/transcripts.py) · [反馈来源](echoagent-python/src/echoagent/feedback/scope.py) | 读已有转写，显式区间最多 300 秒，当前播放点需版本且最多回看 60 秒。仅评论或仅弹幕可显式加画面，禁止画面或仅文字与要求看画面并存时先澄清 |
 | [workflow.py](echoagent-python/src/echoagent/workflow.py) · [native.py](echoagent-python/src/echoagent/native.py) · [catalog.py](echoagent-python/src/echoagent/catalog.py) · [guided.py](echoagent-python/src/echoagent/guided.py) | LangGraph 工作流、单目标 Session、单技能与最小工具目录。模型看不到发布和确认工具。工具批次先预检，再由 [tool_guard](echoagent-python/src/echoagent/tool_guard.py) 准入，[delivery](echoagent-python/src/echoagent/delivery.py) 交付前验回执 |
-| [反馈作业](echoagent-python/src/echoagent/native_feedback.py) · [反馈管线](echoagent-python/src/echoagent/feedback/README.md) · [视频管线](echoagent-python/src/echoagent/video/README.md) | 留言采集按上海时间，缺省滚动 7 天且显示起止。播放范围只限制画面。续权复查身份、`authGeneration`、快照及版本。回读绑定原运行、证据和产物，自主历史当前只读报告摘要 |
+| [反馈作业](echoagent-python/src/echoagent/native_feedback.py) · [反馈管线](echoagent-python/src/echoagent/feedback/README.md) · [视频管线](echoagent-python/src/echoagent/video/README.md) | 留言采集按上海时间，缺省滚动 7 天且显示起止。播放范围只限制画面。续权复查身份、`authGeneration`、快照及版本。回读绑定原运行、证据和产物，自主 v3 读取摘要，同时启用自适应准备后可按[主题、原文 ID 或字面词](echoagent-python/src/echoagent/history_detail.py)继续查详情 |
 | [热评](echoagent-python/src/echoagent/feedback/reading.py) · [材料](echoagent-python/src/echoagent/feedback/materials.py) · [报告](echoagent-python/src/echoagent/feedback/reports.py) · [授权回读](echoagent-python/src/echoagent/feedback/api.py) | 先核对连续偏移和已读 ID，再看直读估算、代表项出处和分片摘要。HTML 抽样不能决定 JSON 能回填的范围 |
-| [video/flights.py](echoagent-python/src/echoagent/video/flights.py) · [video/notes_objects.py](echoagent-python/src/echoagent/video/notes_objects.py) · [笔记重试](echoagent-python/src/echoagent/video/notes.py) | 同键合并限进程内，按租户、账号、版本、区间、模型、策略和读屏隔离。单个读者取消不取消共享任务，强刷绕过。私有对象逐件核对长度、摘要、代次与覆盖，重试沿用预算账本 |
+| [video/flights.py](echoagent-python/src/echoagent/video/flights.py) · [video/notes_objects.py](echoagent-python/src/echoagent/video/notes_objects.py) · [笔记重试](echoagent-python/src/echoagent/video/notes.py) | 单写时同键合并限进程内，池化与 Worker 租约同时启用时支持跨进程合并，按租户、账号、版本、区间、模型、策略和读屏隔离。单个读者取消不取消共享任务，强刷绕过。私有对象逐件核对长度、摘要、代次与覆盖，重试沿用预算账本 |
 | [generative_digest.py](echoagent-python/src/echoagent/generative_digest.py) · [chat_digest.py](echoagent-python/src/echoagent/chat_digest.py) | 普通对话最多回看 64 轮，历史预算 6,000 UTF-8 字节。事实、决定、未决问题逐条核对 `source_turn`、角色、主题与原句。同主题新值优先。800 ms 超时或非法输出降级本地节选，删除、撤权和 epoch 变化不可绕过 |
 | [memory_vectors.py](echoagent-python/src/echoagent/memory_vectors.py) · [memory_semantic.py](echoagent-python/src/echoagent/memory_semantic.py) | 按账号、条目、版本、模型、维度隔离。先执行拒用、问候、敏感内容与词法命中门控。仅持久化偏好向量，查询向量不保存。更新、删除、重置和移除来源同事务清理 |
 | [memory_consolidation.py](echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](echoagent-python/src/echoagent/memory_queue.py) | 本人有效 USER 记忆按 128 条分页比较。[后台整理](echoagent-python/src/echoagent/memory_maintenance.py)按账号序号与到期时间发起。确认只记录决定，另行调用 `apply_confirmed` 才可经重新鉴权、全量版本比对与原删除事务淘汰低优先级派生条目。保留手工条目，冲突 409，未新增公开接口 |
@@ -187,7 +189,7 @@ git diff --check cf136c8 HEAD
 
 - **指纹**表示改变运行 `executionPolicy.contentHash`。**模型修订**随所选模型进入指纹。**独立**表示未直接进入该指纹，仍受资源、索引或业务策略约束。空模型默认指纹为 `5ce76468cf61017e64d3b77923c2a3f1faf310bd6b88716c8d9c8eac97fc4510`。默认运行上限 120 秒，单次模型 30 秒，前台最多 16 次调用、8 轮、64,000 token。进程内并发 4，待处理上限 200。
 - **切换前**停止接收新请求，排空运行中、已排队及等待续权任务，备份数据库和对象绑定。改变默认策略、模型修订或启停实验均先在隔离库验证。旧 `autonomous-v1/v2` 不可按 v3 恢复，策略不符报 `EXECUTION_POLICY_CHANGED`，禁止改写检查点、丢弃原幂等键或自动重发已计费提案。
-- **回退时**恢复原配置与原模型修订。仅关闭 `ECHO_AUTONOMOUS` 会保留结构化分步。要恢复默认规则路径，还需关闭 `STRUCTURED → GUIDED → FIRST` 对应的三个模型开关。持久数据回切另按迁移章节执行。凭据用受控环境或私有文件注入，不写入仓库、命令行参数、截图及报告。
+- **回退时**排空在途运行，依次关闭 `ECHO_JOINT_RECOGNITION` 和 `ECHO_ADAPTIVE_PREPARATION`，恢复原配置与原模型修订。仅关闭 `ECHO_AUTONOMOUS` 会保留结构化分步。要恢复默认规则路径，还需关闭 `STRUCTURED → GUIDED → FIRST` 对应的三个模型开关。持久数据回切另按迁移章节执行。凭据用受控环境或私有文件注入，不写入仓库、命令行参数、截图及报告。
 
 ### 服务与模型
 
@@ -203,6 +205,8 @@ git diff --check cf136c8 HEAD
 | `ECHO_MODEL_GUIDED` | 0 | 指纹。需要 FIRST，每步约束工具和字段 |
 | `ECHO_MODEL_STRUCTURED` | 0 | 指纹。需要 GUIDED 与支持严格 JSON Schema 的模型 |
 | `ECHO_AUTONOMOUS` | 0 | 指纹。需要前述三个开关和有效模型或目录，策略变为 `echovideo-python-v9-autonomous-v3`，使用 `plan-v1`。先排空旧版在途任务 |
+| `ECHO_ADAPTIVE_PREPARATION` | 0 | 指纹。单独开启为 `echovideo-python-v9-adaptive-v1`，支持精确 FAQ、追问和换话题。与自主执行叠加时可查历史报告详情 |
+| `ECHO_JOINT_RECOGNITION` | 0 | 指纹。需同时启用自适应准备、自主执行及其前置项。策略为 `echovideo-python-v9-autonomous-v4`，使用 `joint-v1`。真实模型遵循度尚未验证 |
 | `ECHO_MODEL_STREAM`、`ECHO_LIVE_CHAT` | 0、0 | 前者影响模型修订，后者进入指纹。两者开启时合格普通对话可提前显示文字，失败时以终态为准。独立于浏览器 SSE 订阅 |
 
 ### 长对话与偏好
@@ -422,7 +426,7 @@ Invoke-EchoCheck python -m echoagent.storage_migration rollback-check
 **先辨明数据源。** 本节仅供授权维护窗口使用，勿把测试进程的配置带入运维终端。上节 `storage_migration` 处理 Python 自身的 v1，以下 `java_migration` 读取原 Java Agent MySQL 历史。两者共享环境变量，不能混用源库。使用独立进程安全注入 URL 和令牌，先停全部相关写者并保留备份。
 
 1. 冻结原 Java 受理，排空作业与 Outbox，核销未知派发。`ECHO_MIGRATION_SOURCE` 为仅 SELECT 的 `mysql+asyncmy` 源，`ECHO_MIGRATION_TARGET` 为独立空的 MySQL 或文件 SQLite，`ECHO_JAVA_OBJECT_DIR` 指向不可变对象导出目录。演示库留空 `ECHO_BRIDGE_URL`，业务库使用完整原站前缀且不带尾斜杠。导入与验证期间原站持续停写。
-2. `inspect` 检查实际表集合、Flyway 成功记录、行数与未排空状态，`migrate` 才验证详细投影。默认保持账号不变。需显式映射时给 `migrate` 和 `verify` 传同一份 `--owners` 文件，按[导入条件](docs/PHASE7-TRACE-MIGRATION-R13.md#导入条件与回退)准备一一对应的源及目标租户、账号。拒绝演示和业务混用、会话级记忆、无法核验的来源、缺失或损坏的原件。多来源记忆见 [R15 导入范围](docs/PHASE7-HISTORY-R15.md)。已删除记忆不恢复正文。旧版已封存的目标库不能原地增补，需从同一停写快照导入新的空目标并重新核对。首次导入后若 Java 继续受理，按[两次停写核对](docs/PHASE7-RECOVERY-R16.md#两次停写之间的变化核对)在恢复受理前保存基线。
+2. `inspect` 检查实际表集合、Flyway 成功记录、行数与未排空状态，`migrate` 才验证详细投影。默认保持账号不变。需显式映射时给 `migrate` 和 `verify` 传同一份 `--owners` 文件，按[导入条件](docs/PHASE7-TRACE-MIGRATION-R13.md#导入条件与回退)准备一一对应的源及目标租户、账号。拒绝演示和业务混用、会话级记忆、无法核验的来源、缺失或损坏的原件。多来源记忆见 [R15 导入范围](docs/PHASE7-HISTORY-R15.md)。已删除记忆不恢复正文。旧版已封存的目标库不能原地增补，需从同一停写快照导入新的空目标并重新核对。首次导入后若 Java 继续受理，按[两次停写核对](docs/PHASE7-RECOVERY-R16.md#两次停写之间的变化核对)在恢复受理前保存基线。首库始终只读。仅对隔离的第三个候选库使用[离线增量同步](docs/PHASE7-ADAPTIVE-R17.md#离线增量同步)。在后续停写窗口用上次复核摘要执行 `sync`，提交回执丢失时保持停写，先用 `recover` 做只读核对。
 3. 目标数据在一个事务内提交。命令强制使用规范化模式，不自动启动服务。先 `verify`，再开写。重复 `migrate` 只比较已完成的导入，不会覆盖。回读服务另设 `ECHO_STORAGE_NORMALIZED=1`，指向新库并保留站点与记忆设置。Java 工具没有 `rollback-check`，不反向同步。出现新写入后必须先冻结、逐项核账和处理增量，不能盲目切回。
 
 ```powershell

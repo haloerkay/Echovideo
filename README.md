@@ -133,7 +133,8 @@ flowchart TB
 
 - [真实 Java 站点联调](docs/PHASE7-CONTRACT-SITE-R11.md)用 2 个 API 和 2 个 Worker 验证同机双向 TLS 凭据交接、续权和故障接管。
 - [同站灰度演练](docs/PHASE7-TRACE-MIGRATION-R13.md)完成 Java → Python → Java 回切。7 个运行共 84 帧，每个运行仅一个 `DONE`，发布桥调用为 0。
-- [历史资产回读](docs/PHASE7-HISTORY-R15.md)和[第 16 轮恢复机制](docs/PHASE7-RECOVERY-R16.md)补齐撤权后的历史回放限制、跨会话记忆整理、混合音画笔记及两次停写之间的数据核对。后两轮仅做工程回归。
+- [历史资产回读](docs/PHASE7-HISTORY-R15.md)和[第 16 轮恢复机制](docs/PHASE7-RECOVERY-R16.md)补齐撤权后的历史回放限制、跨会话记忆整理、混合音画笔记及两次停写之间的数据核对。这两轮仅做工程回归。
+- [第 17 轮自适应准备与恢复](docs/PHASE7-ADAPTIVE-R17.md)增加了单日追问、历史报告原文检索、跨进程视频分析合并和停写期间的候选库增量同步。自适应准备与联合识别默认关闭，未接入外部模型或运行评测。
 
 演练切换时短暂停用网关，历史迁移另在停写的隔离库中验证。生产切换前仍需核对业务账号映射、备份和目标规模下的导入耗时。详见[工程交接](HANDOFF.md)。
 
