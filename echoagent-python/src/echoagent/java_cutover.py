@@ -1,8 +1,9 @@
 """Verify two stopped, side-by-side imports. Never update the serving copy or route traffic.
 
-Record baseline before resuming Java writes. At the final write freeze, stage
-into a second, empty database. Review every page of the business-key delta,
-then check with the approved digest while all three stores are still frozen.
+Record baseline before resuming Java writes and stage into a second, empty
+database. At each further freeze, sync only that sealed candidate with the
+previous review receipt. Recover a lost receipt under the same freeze. Review
+every page of the business-key delta, then check with the approved digest.
 """
 
 import argparse
@@ -34,11 +35,16 @@ EXPECTED = {t.name for t in TABLES}
 BASE_CHANGED = "JAVA_CUTOVER_BASELINE_CHANGED"
 NOT_APPROVED = "JAVA_CUTOVER_REVIEW_REQUIRED"
 NOT_EMPTY = "JAVA_MIGRATION_TARGET_NOT_EMPTY"
+CANDIDATE_CHANGED = "JAVA_CUTOVER_CANDIDATE_CHANGED"
 
 
-def _check(action, baseline, approve, offset, limit):
-    require(action in ("baseline", "stage", "check"), SCHEMA)
-    for required, value in ((action != "baseline", baseline), (action == "check", approve)):
+def _check(action, baseline, approve, offset, limit, previous=None):
+    require(action in ("baseline", "stage", "check", "sync", "recover"), SCHEMA)
+    for required, value in (
+        (action != "baseline", baseline),
+        (action == "check", approve),
+        (action == "sync", previous),
+    ):
         require(
             isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) if required else value is None,
             SCHEMA,
@@ -69,7 +75,8 @@ async def _source(url):
 
 
 @asynccontextmanager
-async def _target(url, *, create=False):
+async def _target(url, *, create=False, writable=False):
+    writable = create or writable
     parsed = make_url(url)
     if parsed.drivername == "sqlite+aiosqlite":
         require(not parsed.query and not parsed.database.startswith("file:"), SCHEMA)
@@ -84,22 +91,30 @@ async def _target(url, *, create=False):
             require(not views and (tables == EXPECTED or (create and not tables)), SCHEMA)
         await store.start(existing=bool(tables))
         if store.mysql:
-            access = "READ WRITE" if create else "READ ONLY"
+            access = "READ WRITE" if writable else "READ ONLY"
             await store.conn.execute(
                 text(f"SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ, {access}")
             )
-        elif not create:
+        elif not writable:
             await store.conn.execute(text("PRAGMA query_only=ON"))
         await store.conn.commit()
         async with store.transaction() as tx:
             # sqlite3 legacy mode does not start a transaction on SELECT.
             # Keep all keyset pages in a single snapshot for each database.
             if not store.mysql:
-                await tx.execute(text("BEGIN IMMEDIATE" if create else "BEGIN"))
+                await tx.execute(text("BEGIN IMMEDIATE" if writable else "BEGIN"))
+            elif writable and not create:
+                # Fence even an out-of-band writer during the compare/apply
+                # window, before the first consistent read of the candidate.
+                for table in TABLES:
+                    keys = list(table.primary_key.columns)
+                    async with tx.conn.stream(select(*keys).order_by(*keys).with_for_update()) as rows:
+                        async for _ in rows.partitions(BATCH):
+                            pass
             require(await published(tx), MISMATCH)
             identity = await _identity(tx.conn)
             yield tx, identity
-            require(create or not tx.dirty, MISMATCH)
+            require(writable or not tx.dirty, MISMATCH)
     finally:
         await store.close()
 
@@ -158,9 +173,12 @@ def _category(table, key):
     return {runs: "runs", events: "events", messages: "messages", queue: "queue"}[table]
 
 
-async def _diff(current, candidate, offset, limit):
-    """Merge two ordered streams. Only the response is paged, never the approval."""
+async def _diff(current, candidate, offset, limit, *, validate=False):
+    """List even incomplete snapshots for diagnostics. Only a validated receipt can be approved."""
+    from .java_delta import CONFLICT, check_document, check_history
+
     counts = dict(added=0, modified=0, removed=0)
+    ownership_changes = {"added": set(), "removed": set()}
     page = []
     total = 0
     for table in TABLES:
@@ -181,16 +199,30 @@ async def _diff(current, candidate, offset, limit):
                     a[1].pop("updated_at")
                     b[1].pop("updated_at")
                 same = fingerprint(a[1]) == fingerprint(b[1])
+                if validate and not same:
+                    require(table is not events and table is not messages, CONFLICT)
+                    if table is runs:
+                        check_history(a[1]["body"], b[1]["body"])
+                    elif table is docs:
+                        check_document(key[1], a[1]["body"], b[1]["body"])
                 a, b = await anext(left, None), await anext(right, None)
                 if same or (table is docs and key == migration.MARKER):
                     continue
                 kind = "modified"
+            if validate and table is runs and kind in ownership_changes:
+                ownership_changes[kind].add(key[1])
+            if validate and table is docs and kind == "removed":
+                require(key[1] != "prefs", CONFLICT)
+                if key[1] == "memory_tombstones":
+                    # Full restaging may report a physical purge but never a resurrection.
+                    require(not await candidate.get(key[0], "memory", key[2]), CONFLICT)
             if offset <= total < offset + limit:
                 page.append(
                     dict(change=kind, resource=_category(table, key), key_hash=fingerprint([table.name, key]))
                 )
             counts[kind] += 1
             total += 1
+    require(ownership_changes["added"].isdisjoint(ownership_changes["removed"]), CONFLICT)
     require(offset == 0 or offset < total, "JAVA_CUTOVER_BAD_OFFSET")
     return dict(
         counts=counts, total=total, items=page, next_offset=offset + limit if offset + limit < total else None
@@ -210,6 +242,12 @@ async def _verify_or_stage(db, stats, tx, options, create):
     await migration.LedgerImport(db, tx, stats, writing=writing, **options).process()
 
 
+async def _receipt(base, target, baseline, target_id, offset, limit, *, validate=True):
+    delta = await _diff(base, target, offset, limit, validate=validate)
+    digest = await _baseline(target, [VERSION, baseline, target_id, delta["counts"]])
+    return digest, delta
+
+
 async def run(
     action,
     source,
@@ -218,6 +256,7 @@ async def run(
     *,
     baseline=None,
     approve=None,
+    previous=None,
     owners=None,
     object_dir=None,
     site="isolated-demo",
@@ -225,7 +264,7 @@ async def run(
     limit=50,
 ):
     """Offline service entry. Returns opaque approval evidence, never data rows."""
-    _check(action, baseline, approve, offset, limit)
+    _check(action, baseline, approve, offset, limit, previous)
     require(bool(current) and (candidate is None if action == "baseline" else bool(candidate)), SCHEMA)
     migration.check_urls(source, current)
     if candidate:
@@ -240,24 +279,42 @@ async def run(
             return dict(version=VERSION, baseline=await _baseline(base, context))
         require(await base.get(*migration.MARKER), BASE_CHANGED)
         require(baseline == await _baseline(base, context), BASE_CHANGED)
-        async with _target(candidate, create=action == "stage") as (target, target_id):
+        async with _target(candidate, create=action == "stage", writable=action == "sync") as (
+            target,
+            target_id,
+        ):
             require(target_id not in {source_id, base_id}, SCHEMA)
+            extra = {}
+            if action == "sync":
+                from .java_delta import DeltaImport
+
+                require(await target.get(*migration.MARKER), CANDIDATE_CHANGED)
+                actual, _ = await _receipt(base, target, baseline, target_id, 0, 1, validate=False)
+                require(previous == actual, CANDIDATE_CHANGED)
+                extra["writes"] = await DeltaImport(db, target, stats, writing=True, **settings).apply()
+            # Re-project from the same read-only source snapshot. Any mismatch
+            # here, including an object changed during sync, rolls back the delta.
             await _verify_or_stage(db, stats, target, settings, action == "stage")
-            delta = await _diff(base, target, offset, limit)
-            receipt = await _baseline(target, [VERSION, baseline, target_id, delta["counts"]])
+            receipt, delta = await _receipt(base, target, baseline, target_id, offset, limit)
             if action == "check":
                 require(approve == receipt, NOT_APPROVED)
             return dict(
-                version=VERSION, baseline=baseline, review=receipt, verified=action == "check", **delta
+                version=VERSION,
+                baseline=baseline,
+                review=receipt,
+                verified=action == "check",
+                **delta,
+                **extra,
             )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("baseline", "stage", "check"))
+    parser.add_argument("action", choices=("baseline", "stage", "sync", "recover", "check"))
     parser.add_argument("--owners", help="Same owner mapping as java_migration")
     parser.add_argument("--baseline", help="Baseline digest recorded under the first write freeze")
     parser.add_argument("--approve", help="Reviewed stage digest, required for check")
+    parser.add_argument("--previous", help="Exact previous candidate review digest, required for sync")
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--limit", type=int, default=50)
     args = parser.parse_args()
@@ -270,6 +327,7 @@ def main():
                 None if args.action == "baseline" else os.environ["ECHO_MIGRATION_TARGET"],
                 baseline=args.baseline,
                 approve=args.approve,
+                previous=args.previous,
                 offset=args.offset,
                 limit=args.limit,
                 owners=migration.mapping(args.owners) if args.owners else None,

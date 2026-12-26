@@ -254,11 +254,17 @@ class LedgerImport:
                 yield entry
             last = dict(t=entry["tenant_id"], s=entry["session_id"])
 
+    async def write_document(self, owner, ns, key, data):
+        require(await self.tx.get(owner, ns, key) is None, h.MISMATCH)
+        await self.tx.put(owner, ns, key, data)
+
+    async def write_run(self, owner, row):
+        await self.tx.add_run(owner, row, fingerprint(row["request"]))
+
     async def put(self, owner, ns, key, value):
         data = h.public(value)
         if self.writing:
-            require(await self.tx.get(owner, ns, key) is None, h.MISMATCH)
-            await self.tx.put(owner, ns, key, data)
+            await self.write_document(owner, ns, key, data)
         stored = await self.tx.get(owner, ns, key)
         require(fingerprint(stored) == fingerprint(data), h.MISMATCH)
         self.contents.update(fingerprint([owner, ns, key, stored]).encode())
@@ -332,7 +338,7 @@ class LedgerImport:
             artifacts=len(assets),
         )
         if self.writing:
-            await self.tx.add_run(p.owner, row, fingerprint(row["request"]))
+            await self.write_run(p.owner, row)
         actual = await self.tx.get(p.owner, "runs", rid)
         require(actual and actual.version == 1 and fingerprint(actual) == fingerprint(row), h.MISMATCH)
         self.texts.update(fingerprint([p.owner, rid, actual["messages"]]).encode())
