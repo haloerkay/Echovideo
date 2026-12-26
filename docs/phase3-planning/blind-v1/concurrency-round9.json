@@ -1,0 +1,156 @@
+{
+  "command": "python scripts/multiprocess_check.py --mysql-home <MYSQL_HOME> --redis-server <REDIS_SERVER> --output <NEW_JSON>",
+  "cluster": {
+    "api": 2,
+    "workers": 2,
+    "mode": "demo",
+    "model": false,
+    "subscribers": 4,
+    "live": {
+      "events": 13,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "worker": "worker2",
+      "feedback_lease": true,
+      "artifact_ready": 1,
+      "release_to_next_ms": 90.386,
+      "redis_hints": 8,
+      "replayed": 12
+    },
+    "idempotency": {
+      "posts": 2,
+      "unique_runs": 1,
+      "conflicting_body": 409
+    },
+    "cancel": {
+      "events": 5,
+      "done": 1,
+      "status": "CANCELLED",
+      "sql_match": true,
+      "before": "WAITING_OPERATION",
+      "artifacts": 0
+    },
+    "revocation": {
+      "events": 5,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "auth_status": 401,
+      "events_after_revoke": 0
+    },
+    "redis_down": {
+      "events": 13,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "worker": "worker2",
+      "feedback_lease": true,
+      "artifact_ready": 1,
+      "release_to_next_ms": 5004.354,
+      "redis_hints": 0,
+      "replayed": 12
+    },
+    "redis_restarted": {
+      "events": 13,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "worker": "worker2",
+      "feedback_lease": true,
+      "artifact_ready": 1,
+      "release_to_next_ms": 59.393,
+      "redis_hints": 9,
+      "replayed": 12
+    },
+    "takeover": {
+      "events": 13,
+      "done": 1,
+      "status": "SUCCEEDED",
+      "sql_match": true,
+      "killed": "worker1",
+      "replacement": "worker2",
+      "fence_tokens": [
+        1,
+        2
+      ],
+      "takeover_ms": 6093.277,
+      "stale_status": 409,
+      "stale_error": "STALE_WORKER_LEASE",
+      "stale_commit": false,
+      "artifact_ready": 1
+    },
+    "mysql": "8.0.45",
+    "redis": "8.12.2",
+    "api_worker_processes_reaped": 4,
+    "redis_processes_reaped": 2
+  },
+  "cluster_seconds": 58.793,
+  "scale": {
+    "sqlite": {
+      "runs": 500,
+      "sessions": 1,
+      "messages": 1000,
+      "events": 3000,
+      "done": 500,
+      "keys": 500,
+      "cli_ms": {
+        "migrate": 21976.403,
+        "verify": 14875.393,
+        "rollback-check": 14668.859
+      },
+      "verified": true,
+      "rollback_safe_before_writes": true,
+      "content_hash": "0f19cc05332cf5fa8d2dd43b82a3bcb3f86f703ebc28f5e17995dad4637f5e40",
+      "message_digest": "92184df0ca49749ef04baf1d3cf185fc0553211ff2094026eeccce36b0260f89",
+      "pooled": false,
+      "page_ms": {
+        "samples": 100,
+        "p50": 27.811,
+        "p95": 30.707,
+        "p99": 31.403
+      },
+      "admit_ms": {
+        "parallel": 8,
+        "samples": 128,
+        "p50": 139.771,
+        "p95": 259.68,
+        "p99": 267.863
+      }
+    },
+    "mysql": {
+      "runs": 500,
+      "sessions": 1,
+      "messages": 1000,
+      "events": 3000,
+      "done": 500,
+      "keys": 500,
+      "cli_ms": {
+        "migrate": 15984.87,
+        "verify": 8603.907,
+        "rollback-check": 8806.634
+      },
+      "verified": true,
+      "rollback_safe_before_writes": true,
+      "content_hash": "d041d017bccf0e7bfbac78e0f295f98e3b8ea89c999c3ee2f6beca64744da872",
+      "message_digest": "ed630acb2ac83e6b242bfd5e5e047fc99d54ec6d4e9ad80bfb2840a8d50ed4df",
+      "pooled": true,
+      "page_ms": {
+        "samples": 100,
+        "p50": 23.181,
+        "p95": 25.721,
+        "p99": 29.24
+      },
+      "admit_ms": {
+        "parallel": 8,
+        "samples": 128,
+        "p50": 94.308,
+        "p95": 158.728,
+        "p99": 204.643
+      }
+    }
+  },
+  "scale_seconds": 173.525,
+  "temporary_directory_removed": true,
+  "elapsed_seconds": 232.805
+}
