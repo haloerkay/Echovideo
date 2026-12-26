@@ -1,0 +1,136 @@
+{
+  "cutover": {
+    "source": "java",
+    "target": "python",
+    "epoch": 2,
+    "mutations": 3,
+    "pending": 0,
+    "verified": true,
+    "runs": 1,
+    "frames": 15,
+    "unique_done": 1
+  },
+  "during": {
+    "a": "java",
+    "b": "python",
+    "a_epoch": 1,
+    "b_epoch": 2,
+    "colliding_key_owner_scoped": true,
+    "concurrent_same_key_runs": 1,
+    "idempotency_conflict": 409,
+    "same_session_turns": 2,
+    "foreign_account_status": 404,
+    "opposite_service_status": 404,
+    "old_java_readable": true,
+    "legacy_key": 409,
+    "legacy_mutations": 409
+  },
+  "renewal": {
+    "phase": "WAITING_AUTH",
+    "expired": 401,
+    "resumed": true,
+    "auth_generation": 1,
+    "same_pending_digest": true,
+    "snapshot_exports": 1,
+    "originals": 5,
+    "cursor": 1,
+    "replayed": 15,
+    "done": 1
+  },
+  "drain": {
+    "freeze_new": 409,
+    "freeze_live_sse": 409,
+    "frozen_terminal_read": true,
+    "active_at_freeze": 1,
+    "pending_after": 0,
+    "drain_ms": 141.0,
+    "active_rejected": true,
+    "stale_rejected": true,
+    "unverified_rejected": true,
+    "uncertain_rejected": true,
+    "snapshot_exports": 1,
+    "originals": 9
+  },
+  "rollback": {
+    "source": "python",
+    "target": "java",
+    "epoch": 3,
+    "mutations": 10,
+    "pending": 0,
+    "verified": true,
+    "runs": 4,
+    "frames": 39,
+    "unique_done": 4
+  },
+  "after": {
+    "a": "java",
+    "b": "java",
+    "b_epoch": 3,
+    "old_python_readable": 4,
+    "previous_writer_key": 409,
+    "previous_writer_mutations": 409,
+    "original_java_key_replayed": true,
+    "new_java_run": true,
+    "pending": 0
+  },
+  "sql": {
+    "a_java": {
+      "runs": 1,
+      "frames": 15,
+      "unique_done": 1
+    },
+    "b_java": {
+      "runs": 2,
+      "frames": 30,
+      "unique_done": 2
+    },
+    "a_python": {
+      "runs": 0,
+      "frames": 0,
+      "unique_done": 0
+    },
+    "b_python": {
+      "runs": 4,
+      "frames": 39,
+      "unique_done": 4
+    }
+  },
+  "accounting": {
+    "java_scripted_calls": 18,
+    "python_calls": 0,
+    "repeated_charges": 0,
+    "unique_receipts_match_sql": true,
+    "external_calls": 0
+  },
+  "bridge": {
+    "java_metric_calls": 3,
+    "python_metric_calls": 2,
+    "snapshots": 2,
+    "publications": 0,
+    "unexpected": 0,
+    "metric_values_match_sql": true,
+    "report_originals_match_sql": true
+  },
+  "environment": {
+    "site": "Spring MVC",
+    "sessions": "Redis",
+    "redis": "8.12.2",
+    "mysql": "8.0.45",
+    "java_profiles": [
+      "demo",
+      "business",
+      "persistent"
+    ],
+    "python": "normalized-mysql",
+    "router": "uvicorn-sqlite",
+    "synthetic_accounts": 2,
+    "external_models": false,
+    "allow_publish": false,
+    "jar_sha256": "f069b76a6e4b79f7c7a3ebdb708e183919796faeba43f9e631517cb542922252"
+  },
+  "cleanup": {
+    "services_stopped": true,
+    "temporary_data_removed": true,
+    "website_sessions_after_logout": 0
+  }
+}
