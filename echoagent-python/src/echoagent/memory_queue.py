@@ -72,7 +72,7 @@ async def enqueue(tx, owner, row):
     )
 
 
-async def _consume(tx, rid, item, enabled):
+async def _consume(tx, rid, item, enabled, consolidate):
     from .memory import extract
 
     owner = item["owner"]
@@ -86,13 +86,15 @@ async def _consume(tx, rid, item, enabled):
             session = await tx.get(owner, "sessions", snap["sessionId"])
             index = snap["turnSeq"] - 1
             if session and index >= 0 and session["runs"][index : index + 1] == [rid]:
-                if await extract(tx, owner, rid, job["epoch"], job["eraseEpoch"], job):
+                if await extract(
+                    tx, owner, rid, job["epoch"], job["eraseEpoch"], job, consolidate=consolidate
+                ):
                     return
     job.update(status="CANCELLED", errorCode="MEMORY_CONTEXT_CHANGED")
     await tx.put(owner, "memory_jobs", rid, job)
 
 
-async def drain(store, enabled=True, *, leases=None):
+async def drain(store, enabled=True, *, leases=None, consolidate=False):
     # Content mutation, receipt and removal are one local fenced transaction.
     pending = await store.due("_", PENDING, limit=MAX_BATCH, rotate=True)
     # Within a batch let the newest correction establish the ordering barrier first.
@@ -111,15 +113,20 @@ async def drain(store, enabled=True, *, leases=None):
             async with store.transaction() as tx:
                 if await tx.get("_", PENDING, rid) != pending[rid]:
                     continue
-                await _consume(tx, rid, pending[rid], enabled)
+                await _consume(tx, rid, pending[rid], enabled, consolidate)
                 await tx.delete("_", PENDING, rid)
     return taken
 
 
-async def worker(store, *, leases=None):
+async def worker(store, *, leases=None, consolidate=False):
     while True:
         try:
-            if await drain(store, leases=leases) == MAX_BATCH:
+            taken = await drain(store, leases=leases, consolidate=consolidate)
+            if consolidate:
+                from .memory_maintenance import maintain
+
+                await maintain(store, leases)
+            if taken == MAX_BATCH:
                 continue
         except Exception as error:
             log.error("Automatic memory processing failed [%s]", type(error).__name__)

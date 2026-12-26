@@ -4,6 +4,8 @@ import re
 import unicodedata
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
+
 from . import memory_learning as learning
 from .contracts import AgentError
 from .ledger import fingerprint
@@ -18,6 +20,10 @@ _MEMORY_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 
 async def invalidate(tx, owner, mid=None):
+    if mid is None:
+        from .memory_maintenance import clear
+
+        await clear(tx, owner)
     for key, record in (await tx.scan(owner, REVIEWS)).items():
         if mid is None or any(ref["id"] == mid for ref in record["items"]):
             await tx.delete(owner, REVIEWS, key)
@@ -33,37 +39,102 @@ async def _actor(svc, principal):
     return current.owner
 
 
-async def _candidates(tx, owner):
-    from .memory import settings, visible
+async def _live_origins(tx, owner, origins):
+    """Validate session membership in a batch, without materializing SQL session histories."""
+    if not origins:
+        return set()
+    if tx.normalized:
+        from .storage_relational import runs
+
+        return set(
+            (
+                await tx.execute(
+                    select(runs.c.session_id, runs.c.run_id).where(
+                        runs.c.owner == owner, runs.c.run_id.in_({o["run"] for o in origins.values()})
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+    sessions = await tx.get_many(owner, "sessions", {o["session"] for o in origins.values()})
+    return {
+        (o["session"], o["run"])
+        for o in origins.values()
+        if o["run"] in sessions.get(o["session"], {}).get("runs", ())
+    }
+
+
+async def _pages(tx, owner):
+    """Page the owner/name primary key; retain no cross-page memory bodies."""
+    from .memory import visible
     from .memory_sources import ORIGINS
     from .memory_support import supported
+    from .store import docs
 
+    after = ""
+    while True:
+        batch = (
+            await tx.execute(
+                select(docs.c.name, docs.c.body)
+                .where(
+                    docs.c.owner == owner,
+                    docs.c.namespace == "memory",
+                    docs.c.name > after,
+                    docs.c.body["content", "scope", "type"].as_string() == "USER",
+                )
+                .order_by(docs.c.name)
+                .limit(MAX_ITEMS)
+            )
+        ).all()
+        if not batch:
+            return
+        entries = []
+        for mid, item in batch:
+            if mid != item["id"]:
+                raise AgentError("STORAGE_CORRUPT", 503)
+            content = item["content"]
+            if visible(item) and content["scope"] == learning.SELF and not sensitive(content["text"]):
+                entries.append(item)
+        valid = await supported(tx, owner, entries)
+        origins = await tx.get_many(owner, ORIGINS, [item["id"] for item in valid]) if valid else {}
+        live = await _live_origins(tx, owner, origins)
+        for item in valid:
+            origin = origins.get(item["id"])
+            if origin and (
+                origin["version"] != item["version"] or (origin["session"], origin["run"]) not in live
+            ):
+                continue
+            yield item, origin
+        if len(batch) < MAX_ITEMS:
+            return
+        after = batch[-1].name
+
+
+async def _candidates(tx, owner):
+    from .memory import settings
+
+    await tx.guard_owner(owner)
     conf = await settings(tx, owner)
     if conf["mode"] != "ON":
         raise AgentError("MEMORY_DISABLED")
-    entries = sorted(
-        (
-            item
-            for item in (await tx.scan(owner, "memory")).values()
-            if visible(item)
-            and item["content"]["scope"] == learning.SELF
-            and not sensitive(item["content"]["text"])
-        ),
-        key=lambda item: (-item["sequence"], item["id"]),
-    )
     selected, bindings = [], {}
-    for item in await supported(tx, owner, entries[:MAX_ITEMS]):
-        origin = await tx.get(owner, ORIGINS, item["id"])
-        if origin:
-            session = await tx.get(owner, "sessions", origin["session"])
-            if origin["version"] != item["version"] or not session or origin["run"] not in session["runs"]:
-                continue
+    async for item, origin in _pages(tx, owner):
         priority = 0 if not origin else 1 if origin["explicit"] else 2
         ref = dict(id=item["id"], version=item["version"], origin=("MANUAL", "EXPLICIT", "AUTO")[priority])
         # An explicit reaffirmation can replace a source session without incrementing the public version.
         bindings[item["id"]] = fingerprint([item, origin])
-        selected.append((priority, ref, item["content"], origin))
-    # Stable sort keeps the newest among equally authoritative sources.
+        content = item["content"]
+        kind, text = content["kind"], content["text"]
+        normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+        identity = learning.identity(kind, text)
+        exact = fingerprint([kind, normalized])
+        equivalent = fingerprint([kind, identity]) if identity else None
+        field = (kind, identity[0]) if identity else None
+        observed = origin["observed"] if priority == 2 else None
+        order = (priority, -item["sequence"], item["id"])
+        selected.append((order, ref, exact, equivalent, field, observed, content["expiresAt"]))
+    # Rank across pages so that an old manual anchor still wins.
     selected.sort(key=lambda item: item[0])
     proposals = {}
 
@@ -74,21 +145,20 @@ async def _candidates(tx, owner):
 
     texts, identities, fields = {}, {}, {}
     now = datetime.now(UTC)
-    for _, ref, content, origin in selected:
-        kind, text = content["kind"], content["text"]
-        normalized = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-        identity = learning.identity(kind, text)
-        if other := texts.get((kind, normalized)):
+    for _, ref, exact, equivalent, field, observed, expiry in selected:
+        if expiry and datetime.fromisoformat(expiry) <= now:
+            continue
+        if other := texts.get(exact):
             propose("DUPLICATE", other, ref)
-        elif identity and (other := identities.get((kind, identity))):
+        elif equivalent and (other := identities.get(equivalent)):
             propose("MERGE", other, ref)
-        elif identity and (other := fields.get((kind, identity[0]))):
+        elif field and (other := fields.get(field)):
             propose("CONFLICT", other, ref)
-        texts.setdefault((kind, normalized), ref)
-        if identity:
-            identities.setdefault((kind, identity), ref)
-            fields.setdefault((kind, identity[0]), ref)
-        if ref["origin"] == "AUTO" and now - datetime.fromisoformat(origin["observed"]) >= STALE_AFTER:
+        texts.setdefault(exact, ref)
+        if equivalent:
+            identities.setdefault(equivalent, ref)
+            fields.setdefault(field, ref)
+        if observed and now - datetime.fromisoformat(observed) >= STALE_AFTER:
             propose("STALE", ref)
     return proposals
 

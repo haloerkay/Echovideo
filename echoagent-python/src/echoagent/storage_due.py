@@ -30,6 +30,7 @@ SCOPES = {
     "active": "_",
     "trace_outbox": "_",
     "memory_pending": "_",
+    "memory_review_pending": "_",
     "object_gc": "_",
     "video_index_pending": "_",
     "notes_active": "video-workers",
@@ -74,6 +75,7 @@ def _scheduled(ns, payload):
         "active": "deadline",
         "object_gc": "after",
         "memory_pending": "created",
+        "memory_review_pending": "after",
         "transcription_active": "leaseUntil",
     }.get(ns)
     return micros(payload.get(field))

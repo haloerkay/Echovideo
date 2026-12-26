@@ -140,7 +140,11 @@ class Service:
         if self.settings.process_role == "api":
             return
         if self.settings.background_memory:
-            self.memory_worker = self.spawn(memory_queue.worker(self.store, leases=self.leases))
+            self.memory_worker = self.spawn(
+                memory_queue.worker(
+                    self.store, leases=self.leases, consolidate=self.settings.memory_consolidation
+                )
+            )
         else:
             while (
                 await memory_queue.drain(self.store, enabled=False, leases=self.leases)

@@ -251,10 +251,21 @@ async def write(request, action, key, mid=None, version=0, content=None):
     if content:
         await authorize(svc, p, content["scope"])
     async with svc.store.transaction() as tx:
-        return await _write_locked(tx, o, action, key, digest, mid, version, content, old)
+        return await _write_locked(
+            tx,
+            o,
+            action,
+            key,
+            digest,
+            mid,
+            version,
+            content,
+            old,
+            consolidate=svc.settings.memory_consolidation and svc.settings.background_memory,
+        )
 
 
-async def _write_locked(tx, o, action, key, digest, mid, version, content, old):
+async def _write_locked(tx, o, action, key, digest, mid, version, content, old, *, consolidate=False):
     """Shared by the authorized HTTP writer and confirmed, self-scoped review decisions."""
     if prior := await tx.get(o, "memory_keys", key):
         if prior["digest"] != digest:
@@ -326,6 +337,10 @@ async def _write_locked(tx, o, action, key, digest, mid, version, content, old):
     label = {"CREATE": "CREATED", "UPDATE": "UPDATED", "DELETE": "DELETED", "RESET": "RESET"}[action]
     receipt = dict(id=mid, version=version, sequence=conf["sequence"], action=label)
     await tx.put(o, "prefs", "memory", conf)
+    if consolidate and content:
+        from .memory_maintenance import schedule
+
+        await schedule(tx, o, conf)
     await tx.put(o, "memory_keys", key, {"receipt": receipt, "digest": digest})
     return receipt
 
@@ -436,7 +451,15 @@ async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
             return job_view(seen["result"], snapshot)
         if job["status"] != "FAILED" or job != await tx.get(p.owner, "memory_jobs", str(runId)):
             raise AgentError("INVALID_OPERATION_STATE")
-        result = await extract(tx, p.owner, str(runId), job["epoch"], job["eraseEpoch"], job)
+        result = await extract(
+            tx,
+            p.owner,
+            str(runId),
+            job["epoch"],
+            job["eraseEpoch"],
+            job,
+            consolidate=svc.settings.memory_consolidation and svc.settings.background_memory,
+        )
         if not result:
             raise AgentError("INVALID_OPERATION_STATE")
         await tx.put(p.owner, "memory_retry", key, {"hash": key_hash, "result": result})
@@ -602,7 +625,7 @@ async def _direct(svc, task):
         return Outcome(text.strip(), route="DIRECT", meta=meta)
 
 
-async def extract(tx, owner, rid, epoch, erase, prior=None):
+async def extract(tx, owner, rid, epoch, erase, prior=None, *, consolidate=False):
     """Commit local user-sourced facts and their job in the caller's transaction."""
     row = await tx.get(owner, "runs", rid)
     if not row or row["snapshot"]["status"] != "SUCCEEDED":
@@ -646,7 +669,12 @@ async def extract(tx, owner, rid, epoch, erase, prior=None):
     except ValueError:
         job.update(status="FAILED", errorCode="INVALID_REQUEST")
     else:
+        before = conf["sequence"]
         counts = await memory_sources.commit(tx, owner, row, conf, contents, explicit)
+        if consolidate and conf["sequence"] > before:
+            from .memory_maintenance import schedule
+
+            await schedule(tx, owner, conf)
         job.pop("errorCode", None)
         job.update(status="SUCCEEDED", decision_counts=counts)
     await tx.put(owner, "memory_jobs", rid, job)

@@ -607,7 +607,13 @@ class Ledger:
             if consent := out.meta.get("extract"):
                 from .memory import extract
 
-                if not await extract(tx, p.owner, rid, *consent):
+                if not await extract(
+                    tx,
+                    p.owner,
+                    rid,
+                    *consent,
+                    consolidate=self.settings.memory_consolidation and self.settings.background_memory,
+                ):
                     raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
             elif (
                 row.get("allowAutoMemory") and out.meta.get("plainChat") and not row["request"].get("context")
