@@ -334,7 +334,15 @@ def verify_redis(client, redis, url, password, other, saved, report):
         for endpoint in endpoints:
             response = client.get(endpoint, headers=headers)
             assert response.status_code == status, (endpoint, response.status_code)
-            assert response.json() == {"code": code, "message": code}
+            expected = {
+                "UNAUTHORIZED": (
+                    "Bearer authentication required"
+                    if "/reports/" in endpoint
+                    else "Bearer authentication is required"
+                ),
+                "BUSINESS_UNAVAILABLE": "Business service unavailable",
+            }
+            assert response.json() == {"code": code, "message": expected[code]}
 
     # A second login must supersede an active key, independently of logout.
     prior = {"Authorization": client.headers["Authorization"]}

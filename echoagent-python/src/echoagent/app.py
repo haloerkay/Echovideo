@@ -1,20 +1,30 @@
 """Public Java-compatible HTTP surface for all-in-one and API processes."""
 
+import hashlib
 import re
 from contextlib import asynccontextmanager
-from uuid import UUID
+from typing import Annotated
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, FastAPI, Header, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException
 
 from . import business, feedback, interaction, memory, telemetry, video
 from .config import Settings
 from .contracts import AgentError
+from .http_errors import public_error
 from .service import Service
 from .sse_hub import RunEvents
+
+
+class ErrorResponse(BaseModel):
+    code: str
+    message: str
 
 
 class Page(BaseModel):
@@ -26,7 +36,8 @@ class Page(BaseModel):
 
     @model_validator(mode="after")
     def check(self):
-        if not business.valid_id(self.videoId) or business.java_length(self.videoTitle or "") > 160:
+        self.videoTitle = self.videoTitle or ""
+        if not business.valid_id(self.videoId) or business.java_length(self.videoTitle) > 160:
             raise ValueError
         return self
 
@@ -41,7 +52,7 @@ class CreateRun(BaseModel):
 
     @model_validator(mode="after")
     def normalize(self):
-        if business.java_length(self.message) > 2000:
+        if business.java_length(self.message) > 2000 or business.java_length(self.modelId or "") > 64:
             raise ValueError
         text = self.message.strip()
         legacy = re.search(r"\n\n\[页面上下文：当前视频([1-9][0-9]{0,18})。\]$", text)
@@ -65,7 +76,18 @@ async def actor(request):
     return svc, await svc.authenticate(request)
 
 
-@router.post("/runs", status_code=202)
+@router.post(
+    "/runs",
+    status_code=202,
+    responses={
+        202: {
+            "headers": {
+                "Location": {"schema": {"type": "string", "format": "uri-reference"}},
+                "X-Trace-ID": {"schema": {"type": "string", "pattern": "^[0-9a-f]{32}$"}},
+            },
+        }
+    },
+)
 async def create(
     request: Request,
     body: CreateRun,
@@ -114,14 +136,44 @@ async def evidence(request: Request, id: UUID, evidenceId: str):
     raise AgentError("RESULT_NOT_FOUND", 404)
 
 
-@router.get("/runs/{id}/events")
-async def events(request: Request, id: UUID, after: int = Header(0, alias="Last-Event-ID")):
+def _decimal(value, default):
+    # Spring applies the default to missing and empty fields. Do not let
+    # Pydantic coerce fractions or digit separators into a replay cursor.
+    if value == "":
+        return default
+    if isinstance(value, str) and not re.fullmatch(r"[+-]?[0-9]+", value.strip(" \t")):
+        raise ValueError
+    return value
+
+
+EventCursor = Annotated[
+    int,
+    BeforeValidator(lambda v: _decimal(v, 0)),
+    Header(alias="Last-Event-ID", ge=-(2**63), le=2**63 - 1),
+]
+# Retain the historical Python page semantics for out-of-range integers.
+MessageCursor = Annotated[int, BeforeValidator(lambda v: _decimal(v, 2**63 - 1))]
+
+
+@router.get(
+    "/runs/{id}/events",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+            "headers": {"X-Accel-Buffering": {"schema": {"type": "string", "const": "no"}}},
+        }
+    },
+)
+async def events(request: Request, id: UUID, after: EventCursor = 0):
+    if len(request.headers.getlist("Last-Event-ID")) > 1:
+        raise AgentError("INVALID_REQUEST")
     svc, p = await actor(request)
     return RunEvents(request, svc, p, str(id), after)
 
 
 @router.get("/sessions/{id}/messages")
-async def messages(request: Request, id: UUID, before: int = 2**63 - 1):
+async def messages(request: Request, id: UUID, before: MessageCursor = 2**63 - 1):
     svc, p = await actor(request)
     if svc.store.normalized:
         return await svc.message_page(p, str(id), before)
@@ -153,13 +205,36 @@ async def artifacts(request: Request, id: UUID):
     svc, p = await actor(request)
     await svc.owned(p, id)
     items = (await svc.store.get(p.owner, "artifacts", str(id)) or {}).get("items", [])
-    return [{k: v for k, v in item.items() if k not in {"content", "_private"}} for item in items]
+    result = []
+    for item in items:
+        # Private objects are JSON-wrapped on disk. Their storage digest
+        # describes different bytes from the authorized HTTP download.
+        if "_private" in item:
+            item = await svc.artifact(p, str(id), item["id"])
+        body = _download(item).body
+        result.append(
+            {
+                **{k: item[k] for k in ("id", "name", "mediaType", "evidenceId") if k in item},
+                "artifactId": item["id"],
+                "sizeBytes": len(body),
+                "sha256": hashlib.sha256(body).hexdigest(),
+            }
+        )
+    return result
 
 
-@router.get("/runs/{id}/artifacts/{artifact}")
+@router.get(
+    "/runs/{id}/artifacts/{artifact}",
+    response_class=Response,
+    responses={200: {"content": {"application/json": {}, "text/plain": {"schema": {"type": "string"}}}}},
+)
 async def artifact(request: Request, id: UUID, artifact: str):
     svc, p = await actor(request)
-    entry = await svc.artifact(p, str(id), artifact)
+    return _download(await svc.artifact(p, str(id), artifact))
+
+
+def _download(entry):
+    # Only the /reports path serves HTML, with a restrictive CSP.
     content = entry["content"]
     if not isinstance(content, str):
         return JSONResponse(content)
@@ -235,27 +310,49 @@ def build_app(settings=None, transport=None):
         finally:
             await svc.close()
 
-    api = FastAPI(title="EchoVideo Agent", version="0.9.0", lifespan=lifespan)
+    # A 4XX schema suppresses FastAPI's implicit 422 in the generated client contract.
+    api = FastAPI(
+        title="EchoVideo Agent",
+        version="0.9.0",
+        lifespan=lifespan,
+        responses={
+            400: {"model": ErrorResponse, "description": "Invalid request or operation"},
+            "4XX": {"model": ErrorResponse, "description": "Client error"},
+        },
+    )
     for routes in (router, business.router, feedback.router, video.router, interaction.router, memory.router):
         api.include_router(routes, prefix="/api/agent")
 
     @api.middleware("http")
     async def headers(request, call_next):
+        # HarnessHttpTraceFilter covers errors and reads as well as POST.
+        # A request correlation ID never grants access to a run trace.
+        agent_route = request.url.path.startswith("/api/agent/")
+        if agent_route:
+            request.state.trace_id = uuid4().hex
         response = await call_next(request)
+        if agent_route:
+            response.headers.setdefault("X-Trace-ID", request.state.trace_id)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @api.exception_handler(AgentError)
     async def domain(request, exc):
-        message = exc.code
-        if exc.code == "FORBIDDEN" and request.url.path.endswith("/access"):
-            message = "Only the video author may open the assistant"
-        return JSONResponse({"code": exc.code, "message": message}, status_code=exc.status)
+        route = request.scope.get("route")
+        status, body = public_error(exc, getattr(route, "path", ""))
+        return JSONResponse(body, status_code=status)
 
     @api.exception_handler(RequestValidationError)
     async def validation(request, exc):
         return await domain(request, AgentError("INVALID_REQUEST"))
+
+    @api.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        # Malformed request bytes can fail before a Pydantic validator runs.
+        if exc.status_code in (400, 422):
+            return await validation(request, exc)
+        return await http_exception_handler(request, exc)
 
     @api.exception_handler(SQLAlchemyError)
     async def storage(request, exc):

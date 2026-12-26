@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from ..contracts import AgentError
@@ -51,7 +51,11 @@ async def _report(svc, p, rid, aid):
     return record
 
 
-@router.get("/runs/{run_id}/reports/{artifact_id}")
+@router.get(
+    "/runs/{run_id}/reports/{artifact_id}",
+    response_class=Response,
+    responses={200: {"content": {"text/html": {"schema": {"type": "string"}}}}},
+)
 async def html_report(request: Request, run_id: UUID, artifact_id: str):
     svc = request.app.state.service
     p = await svc.authenticate(request)
@@ -75,6 +79,14 @@ async def report_json(request: Request, run_id: UUID, artifact_id: str):
         raise AgentError("RESULT_NOT_FOUND", 404)
     rows, _ = await load_chunks(svc.store, p.owner, job)
     await svc.bridge.require(p, str(job["request"]["videoId"]))
-    return JSONResponse(
-        {**job["report"], "originalSearchPool": [original(u) for u in rows]}, headers=_HEADERS
-    )
+    report = {**job["report"], "originalSearchPool": [original(u) for u in rows]}
+    if details := report.get("videoDetails"):
+        # FeedbackCompressionProperties defaults for the JSON viewer. Don't
+        # modify the frozen job or infer dialogue from a visual summary.
+        report["videoDetails"] = {
+            **details,
+            "peakFrames": details.get("peakFrames", []),
+            "transcriptAvailable": details.get("transcriptAvailable") is True,
+            "momentMatchMaxGapMs": 15_000,
+        }
+    return JSONResponse(report, headers=_HEADERS)

@@ -240,6 +240,12 @@ def verify_media(work, url, sql, objects, owner, other, finish):
     calls, key = [], secrets.token_hex(32)
     read_http = {}
 
+    errors = {
+        "UNAUTHORIZED": "Bearer authentication is required",
+        "FORBIDDEN": "Video is outside the authenticated scope",
+        "VIDEO_VERSION_CHANGED": "Player media version is unavailable or changed; refresh the video",
+    }
+
     def verify_reads(client, stage, endpoints, status, headers=None, code=None):
         labels = ("snapshot", "sse", "artifacts", "evidence", "html", "messages")
         read_http[stage] = {}
@@ -248,7 +254,12 @@ def verify_media(work, url, sql, objects, owner, other, finish):
             read_http[stage][label] = response.status_code
             assert response.status_code == status, (stage, label, response.status_code)
             if code:
-                assert response.json() == {"code": code, "message": code}
+                message = (
+                    "Bearer authentication required"
+                    if code == "UNAUTHORIZED" and "/reports/" in path
+                    else errors[code]
+                )
+                assert response.json() == {"code": code, "message": message}
 
     def bridge(path, *, status=200, headers=None, **params):
         response = httpx.get(
@@ -385,7 +396,10 @@ def verify_media(work, url, sql, objects, owner, other, finish):
 
             def denied(stage, status, code):
                 replay = submit(client, "media-original")
-                assert replay.status_code == status and replay.json() == {"code": code, "message": code}
+                assert replay.status_code == status and replay.json() == {
+                    "code": code,
+                    "message": errors[code],
+                }
                 verify_reads(client, stage, paths, status, code=code)
 
             sql("UPDATE video SET is_delete=1 WHERE video_id=1004;")

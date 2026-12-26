@@ -226,7 +226,13 @@ class Ledger:
             await tx.guard_owner(o)
             if key and (old := await tx.get(o, "keys", key)):
                 if old["hash"] != digest:
-                    raise AgentError("IDEMPOTENCY_CONFLICT", 409)
+                    # Pre-R11 explicit null titles were omitted by exclude_none.
+                    # Match that precise older body without changing stored hashes.
+                    page = dict(body.get("context") or {})
+                    if page.pop("videoTitle", None) != "" or old["hash"] != fingerprint(
+                        {**body, "context": page}
+                    ):
+                        raise AgentError("IDEMPOTENCY_CONFLICT", 409)
                 return await load(tx, o, old["id"]), False
             if callable(choice):
                 choice = choice()

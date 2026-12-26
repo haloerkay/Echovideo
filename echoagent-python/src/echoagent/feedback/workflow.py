@@ -362,6 +362,9 @@ async def _observe(svc, task, job, start=None, end=None):
                 "sampledAtMs",
             )
         }
+        # Retain the availability flag from the actual clip receipt. The
+        # report and its replay history do not need a copy of the transcript.
+        job["video"]["transcriptAvailable"] = bool((facts.get("transcript") or "").strip())
     except AgentError as exc:
         if exc.code not in ("VIDEO_MODEL_TIMEOUT", "VIDEO_MODEL_UNAVAILABLE") and not (
             job.get("require_visual") and exc.code == "VIDEO_CONTENT_UNAVAILABLE"

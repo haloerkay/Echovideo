@@ -363,7 +363,7 @@ async def used(request: Request, runId: UUID):
         job = await tx.get(p.owner, "memory_jobs", str(runId))
     response = {"items": items}
     if job:
-        response["jobs"] = [job_view(job)]
+        response["jobs"] = [job_view(job, row["snapshot"])]
     if refs and "snapshotSequence" in refs[0]:
         response["snapshotSequence"] = refs[0]["snapshotSequence"]
     elif "memorySequence" in row:
@@ -371,29 +371,38 @@ async def used(request: Request, runId: UUID):
     return response
 
 
-def job_view(job):
-    # Keep the v2 fields for Python clients and expose the names used by Vue.
+def job_view(job, snapshot):
+    # EXTRACT runs locally. Preserve v2 aliases but never expose the internal
+    # queue row wholesale. Older jobs don't have a creation timestamp.
+    aliases = ("id", "runId", "epoch", "eraseEpoch", "status", "errorCode")
     return {
-        **job,
+        **{key: job[key] for key in aliases if key in job},
         "job_id": job["id"],
         "run_id": job["runId"],
         "job_type": "EXTRACT",
         "state": "DEAD" if job["status"] == "FAILED" else job["status"],
+        "attempts": job["attempts"],
+        "model_calls": 0,
+        "model_version": None,
+        "error_code": job.get("errorCode"),
+        "trace_id": snapshot["traceId"],
+        "created_at": job.get("created_at"),
+        "decision_counts": job.get("decision_counts", {}),
     }
 
 
 @router.get("/runs/{runId}/memory-jobs")
 async def jobs(request: Request, runId: UUID):
     svc, p = await actor(request)
-    await svc.owned(p, runId)
+    snapshot = await svc.owned(p, runId)
     job = await svc.store.get(p.owner, "memory_jobs", str(runId))
-    return [job_view(job)] if job else []
+    return [job_view(job, snapshot)] if job else []
 
 
 @router.post("/runs/{runId}/memory-jobs/{jobId}/retry")
 async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
     svc, p = await actor(request)
-    await svc.owned(p, runId)
+    snapshot = await svc.owned(p, runId)
     job = await svc.store.get(p.owner, "memory_jobs", str(runId))
     if not job or job["id"] != str(jobId):
         if svc.bridge.base_url is None:
@@ -404,14 +413,14 @@ async def retry(request: Request, runId: UUID, jobId: UUID, key: str = Key):
         if seen := await tx.get(p.owner, "memory_retry", key):
             if seen["hash"] != key_hash:
                 raise AgentError("IDEMPOTENCY_CONFLICT", 409)
-            return job_view(seen["result"])
+            return job_view(seen["result"], snapshot)
         if job["status"] != "FAILED" or job != await tx.get(p.owner, "memory_jobs", str(runId)):
             raise AgentError("INVALID_OPERATION_STATE")
         result = await extract(tx, p.owner, str(runId), job["epoch"], job["eraseEpoch"], job)
         if not result:
             raise AgentError("INVALID_OPERATION_STATE")
         await tx.put(p.owner, "memory_retry", key, {"hash": key_hash, "result": result})
-        return job_view(result)
+        return job_view(result, snapshot)
 
 
 # Only complete, unquoted requests can take the private DIRECT path.
@@ -602,7 +611,9 @@ async def extract(tx, owner, rid, epoch, erase, prior=None):
         edited = await tx.get(owner, "memory_control", learning.field(*fact))
         if edited and edited["sequence"] > row["memorySequence"]:
             return
-    job = prior or dict(id=str(uuid4()), runId=rid, epoch=epoch, eraseEpoch=erase, attempts=0)
+    job = prior or dict(
+        id=str(uuid4()), runId=rid, epoch=epoch, eraseEpoch=erase, attempts=0, created_at=stamp()
+    )
     job["attempts"] += 1
     try:
         if any(sensitive(text) for _, text in facts):

@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from uuid import uuid4
 
 from . import memory_learning
-from .ledger import fingerprint
+from .ledger import fingerprint, stamp
 
 PENDING = "memory_pending"
 MAX_BATCH = 16
@@ -57,7 +57,15 @@ async def enqueue(tx, owner, row):
     snap = row["snapshot"]
     rid = snap["runId"]
     epoch, erase = row["memoryEpochs"]
-    job = dict(id=str(uuid4()), runId=rid, epoch=epoch, eraseEpoch=erase, attempts=0, status="PENDING")
+    job = dict(
+        id=str(uuid4()),
+        runId=rid,
+        epoch=epoch,
+        eraseEpoch=erase,
+        attempts=0,
+        status="PENDING",
+        created_at=stamp(),
+    )
     await tx.put(owner, "memory_jobs", rid, job)
     await tx.put(
         "_", PENDING, rid, dict(owner=owner, job=job["id"], source=source, created=snap["createdAt"])

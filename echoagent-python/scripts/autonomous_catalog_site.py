@@ -407,7 +407,13 @@ def evaluate(client, observer, logins, sql, today, bullets):
     checks = Counter()
 
     def denied(response, scope, expected, code):
-        message = "Only the video author may open the assistant" if scope == "foreign_access" else code
+        message = {
+            "foreign_access": "Only the video author may open the assistant",
+            "revoked_snapshot": "Video is outside the authenticated scope",
+            "foreign_snapshot": "Run not found",
+            "foreign_evidence": "Run not found",
+            "foreign_session": "Session not found",
+        }[scope]
         assert response.status_code == expected and response.json() == {"code": code, "message": message}
         checks[f"{scope}_{expected}"] += 1
 

@@ -100,9 +100,20 @@ class RunEvents(StreamingResponse):
         row, cursor = self.first, self.after
         try:
             while True:
-                for evt in row["events"][cursor:]:
+                for index, evt in enumerate(row["events"][cursor:]):
+                    # The first frame follows an authorized read. A slow send
+                    # can outlive that grant even within a single replay batch.
+                    if index and svc.bridge.base_url:
+                        async with asyncio.timeout_at(self.deadline):
+                            p = await svc.authenticate(self.request)
+                            if p.owner != self.principal.owner:
+                                return
+                            await svc.check_meta(p, row["meta"])
                     cursor = evt["sequence"]
-                    data = json.dumps(evt, ensure_ascii=False, separators=(",", ":"))
+                    # MySQL may reorder JSON keys. Preserve the Java Event
+                    # record order and keep storage-only fields off the wire.
+                    event = {k: evt[k] for k in ("sequence", "type", "data", "at") if k in evt}
+                    data = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
                     yield f"id:{cursor}\nevent:{evt['type']}\ndata:{data}\n\n"
                 if row["snapshot"]["status"] not in ACTIVE:
                     return
