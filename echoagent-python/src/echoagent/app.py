@@ -1,4 +1,4 @@
-"""Public Java-compatible HTTP surface. Start one Uvicorn worker per database."""
+"""Public Java-compatible HTTP surface for all-in-one and API processes."""
 
 import re
 from contextlib import asynccontextmanager
@@ -224,7 +224,10 @@ async def details(request: Request, runId: UUID, spanId: str, direction: str, by
 def build_app(settings=None, transport=None):
     @asynccontextmanager
     async def lifespan(app):
-        svc = Service(settings or Settings.env(), transport)
+        config = settings or Settings.env()
+        if config.process_role == "worker":
+            raise ValueError("Use python -m echoagent.worker_runner for ECHO_PROCESS_ROLE=worker")
+        svc = Service(config, transport)
         app.state.service = svc
         try:
             await svc.start()
@@ -262,7 +265,9 @@ def build_app(settings=None, transport=None):
     async def health(request: Request):
         svc = request.app.state.service
         await svc.store.get("_", "health", "probe")
-        if svc.watch.done():
+        if (svc.watch is None and svc.settings.process_role != "api") or (
+            svc.watch is not None and svc.watch.done()
+        ):
             raise AgentError("STORAGE_UNAVAILABLE", 503)
         return dict(status="ok", mode="business" if svc.bridge.base_url else "demo", model=bool(svc.model))
 

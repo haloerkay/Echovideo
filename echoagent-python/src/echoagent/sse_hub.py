@@ -18,12 +18,24 @@ FINISH_GRACE_SECONDS = 1
 class SSEHub:
     """One coalescing signal per connection, keyed by the authenticated owner and run."""
 
+    remote = False
+
     def __init__(self):
         self._listeners = {}
 
+    async def start(self):
+        """The local broker needs no network connection."""
+
+    async def close(self):
+        """Network brokers stop their own reader/writer tasks here."""
+
+    @staticmethod
+    def _key(owner, rid):
+        return owner, rid
+
     @contextmanager
     def subscribe(self, owner, rid):
-        key = owner, rid
+        key = self._key(owner, rid)
         wake = asyncio.Event()
         listeners = self._listeners.setdefault(key, set())
         listeners.add(wake)
@@ -35,7 +47,10 @@ class SSEHub:
                 del self._listeners[key]
 
     def notify(self, owner, rid):
-        for wake in self._listeners.get((owner, rid), ()):
+        self._wake(self._key(owner, rid))
+
+    def _wake(self, key):
+        for wake in self._listeners.get(key, ()):
             wake.set()
 
 
@@ -100,7 +115,7 @@ class RunEvents(StreamingResponse):
                     # Clear *before* reading. A commit during the read or a slow
                     # send must still wake the next iteration.
                     self.wake.clear()
-                    if svc.bridge.base_url:
+                    if svc.bridge.base_url or svc.sse.remote:
                         p = await svc.authenticate(self.request)
                         if p.owner != self.principal.owner:
                             return

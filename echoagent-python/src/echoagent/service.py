@@ -14,7 +14,7 @@ from .ledger import ACTIVE, Ledger, fingerprint, policy, scope_fingerprint
 from .model import Usage, usage
 from .objects import Vault, verify_staged
 from .registry import Registry
-from .sse_hub import SSEHub
+from .sse_broker import make_broker
 from .store import Store
 from .targets import VideoAccess
 from .task_view import EXPERIMENTS, PROJECTED, task_view
@@ -28,7 +28,7 @@ class Service:
     def __init__(self, settings, transport=None):
         self.settings = settings
         self.store = Store(settings.database, normalized=settings.storage_normalized)
-        self.sse = SSEHub()
+        self.sse = make_broker(settings.sse_redis_url)
         self.store.on_run_commit = self.sse.notify
         self.leases = WorkerLeases(self.store, settings.worker_leases)
         self.vault = Vault(self.store, settings)
@@ -77,6 +77,7 @@ class Service:
             if await self.store.get("_", "schema", "site") != binding:
                 raise AgentError("STORAGE_PROFILE_MISMATCH", 409)
         await self.vault.bind()
+        await self.sse.start()
         if self.settings.background_memory:
             self.memory_worker = self.spawn(memory_queue.worker(self.store))
         else:
@@ -113,6 +114,7 @@ class Service:
             except Exception:
                 # An optional exporter must not prevent transport and storage shutdown.
                 log.warning("Trace flush failed during shutdown")
+        await self.sse.close()
         await self.client.aclose()
         await self.store.close()
 

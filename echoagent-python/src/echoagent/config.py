@@ -41,8 +41,29 @@ class Settings:
     memory_consolidation: bool = False
     worker_leases: bool = False
     storage_normalized: bool = False
+    storage_pooled: bool = False
+    sse_redis_url: str | None = field(default=None, repr=False)
+    process_role: str = "all"
+    worker_tls_dir: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
+        if self.sse_redis_url is not None:
+            from .sse_broker import validate_url
+
+            validate_url(self.sse_redis_url)
+        if (
+            type(self.storage_pooled) is not bool
+            or self.storage_pooled
+            and not (self.storage_normalized and self.database.startswith("mysql+asyncmy://"))
+        ):
+            raise ValueError("ECHO_STORAGE_POOLED requires normalized MySQL storage")
+        if self.process_role not in ("all", "api", "worker"):
+            raise ValueError("ECHO_PROCESS_ROLE must be all, api or worker")
+        if self.process_role != "all":
+            if not (self.storage_pooled and self.worker_leases):
+                raise ValueError("Separate roles require pooled storage and worker leases")
+            if self.bridge_url and not self.worker_tls_dir:
+                raise ValueError("Separate business roles require a private ECHO_WORKER_TLS_DIR")
         if type(self.storage_normalized) is not bool:
             raise ValueError("Invalid storage option")
         if type(self.worker_leases) is not bool:
@@ -156,5 +177,9 @@ class Settings:
             memory_consolidation=get("ECHO_MEMORY_CONSOLIDATION") == "1",
             worker_leases=get("ECHO_WORKER_LEASES") == "1",
             storage_normalized=get("ECHO_STORAGE_NORMALIZED") == "1",
+            storage_pooled=get("ECHO_STORAGE_POOLED") == "1",
+            sse_redis_url=get("ECHO_SSE_REDIS_URL") or None,
+            process_role=get("ECHO_PROCESS_ROLE", "all"),
+            worker_tls_dir=get("ECHO_WORKER_TLS_DIR") or None,
             background_memory=get("ECHO_MEMORY_BACKGROUND") == "1",
         )
