@@ -1,6 +1,8 @@
 # EchoVideo 助手功能对照
 
-2026-12-26 · 第 17 轮从 `40a6abd` 继续 · [主线交接](../HANDOFF.md) · [启动与环境](START.md) · [差异裁决](PARITY-DECISIONS.md)
+2026-12-26 · 第 18 轮从 `7f8ad42` 继续 · [主线交接](../HANDOFF.md) · [启动与环境](START.md) · [差异裁决](PARITY-DECISIONS.md)
+
+**[第 18 轮源码差异审计](PHASE7-SOURCE-AUDIT-R18.md)**　对照 Java 源码与测试，修复作品标题和发布日期绑定、技能资源分页、弹幕高峰与报告引用、个人记忆配额及检索。反馈简答可在重新鉴权后用同一快照生成报告。原话仅在授权运行结果及 SSE 展示，会话保留交付说明。前端数据说明来自已核验回执。3,942 项 Python 功能测试通过（含新增 204），保留[兼容差异](PHASE7-SOURCE-AUDIT-R18.md#兼容与回退)。
 
 **[第 17 轮自适应准备与恢复](PHASE7-ADAPTIVE-R17.md)**　自适应准备与联合识别分别由 `ECHO_ADAPTIVE_PREPARATION`、`ECHO_JOINT_RECOGNITION` 控制，默认关闭。可复用已核验单日回执，按依赖调整双日读取顺序，在已授权报告内查看主题和原文。联合识别只做本地协议校验，真实模型效果未评测。[候选库同步](PHASE7-ADAPTIVE-R17.md#离线增量同步)经真实 Java JAR 与隔离 MySQL 验证，仍须停写并全量核对。
 
