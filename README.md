@@ -100,7 +100,7 @@ flowchart TB
 - **查询与生成**　Java 网站负责身份、资源权限和业务事实。Python 服务编排工具调用，保存任务事件与证据，前端通过 SSE 接收进度。模型可选，演示模式可在本地完成查数和规则分析。
 - **写入边界**　助手生成评论或弹幕草稿，用户可以编辑并确认选中的条目。实际写入前重新校验权限。开发启动器默认关闭 Python 的真实发布能力。
 - **任务恢复**　文件 SQLite 或 MySQL 可以保留只读查询和待交付回答的检查点。服务重启后复核权限、任务和用量，无法确认结果的模型调用会停止。默认内存演示不保留重启前的数据。
-- **双版本运行**　Python 和 Java Agent 共用前端接口，独立保存运行数据。开发时按启动参数选择一个服务。隔离联调可通过[分流与回退指南](docs/ROLLOUT.md)验证切换。
+- **双版本运行**　Python 和 Java Agent 共用前端接口，独立保存运行数据。开发时按启动参数选择一个服务。隔离联调可按[分流与回退指南](docs/ROLLOUT.md)让不同账号分别使用两端，每个账号同时只向一端写入。
 
 ## 源码与文档
 
@@ -115,6 +115,9 @@ flowchart TB
 | 记忆与运行时 · 第 5–6 轮 | [长对话、记忆与媒体](docs/PHASE5-MEMORY-MEDIA.md) · [SSE、数据库迁移、回退与后台任务](docs/PHASE6-STORAGE-RUNTIME.md) |
 | 自主规划 · 第 8 轮 | [跨轮回指、转写、目录消歧与受控顺序执行](docs/PHASE4-AUTONOMOUS-R8.md) · [五组回归](HANDOFF.md#五组回归与影子对照) |
 | 多进程 · 第 9 轮 | [MySQL 连接池、Redis 通知与独立 Worker](docs/PHASE6-CONCURRENCY-R9.md) · [部署与回退](HANDOFF.md#拆分启动和单写回退) · [离线迁移](HANDOFF.md#规范化存储离线迁移) |
+| 接口与站点 · 第 11 轮 | [49 个 HTTP 端点、SSE 格式与真实 Java 站点四进程联调](docs/PHASE7-CONTRACT-SITE-R11.md) |
+| 报告与性能 · 第 12 轮 | [反馈原文溯源、私有视频笔记、SSE 增量读取与到期索引](docs/PHASE7-DEPTH-PERF-R12.md) |
+| 运维与切换 · 第 13 轮 | [Trace 上下文与死信处理、Java 历史迁移、同站灰度与回切](docs/PHASE7-TRACE-MIGRATION-R13.md) |
 | 历史专项 · ROUND9 | [模型与工具实测](docs/ROUND9.md) · [多轮对话](docs/ROUND9-DIALOGUE.md) · [偏好召回](docs/ROUND9-RECALL.md) · [媒体授权与联调](docs/ROUND9-BUSINESS.md) |
 | 历史专项 · ROUND8 | [分步工具与实际模型](docs/ROUND8.md) · [日期、来源与业务数据](docs/ROUND8-PARITY.md) · [偏好盲测](docs/ROUND8-RECALL.md) · [Redis 会话与撤权](docs/ROUND8-BUSINESS.md) |
 | 复现第七轮补强 | [任务、记忆、历史授权与恢复](docs/ROUND7-INTEGRATION.md) · [双端会话与持久化复验](docs/DIALOGUE_EVAL.md) |
@@ -124,11 +127,14 @@ flowchart TB
 | 验证中断后行为 | [进程强制退出实验](docs/CRASHCHECK.md) · [草稿确认与重试](docs/PUBLISH.md) |
 | 复核行为与差异 | [第七轮任务规划、长对话与个人记忆](docs/ROUND7.md) · [多轮对照](docs/ROUND7.md#多轮对照) · [离线评测](docs/EVALUATION.md) · [第六轮验收](docs/ROUND6.md) · [功能差距](docs/PARITY.md) · [灰度与回退](docs/ROLLOUT.md) |
 
-**2026-12-26 验收**　Python **2,816/2,816**，前端助手 **206/206**。49 条公开路由的方法与路径一致，22 个业务桥、21 个工具和 8 项技能保持原契约。
+**2026-12-26 验收**　Python **3,404/3,404**，前端助手 **206/206**。49 个公开端点均覆盖成功和未登录场景，请求校验错误统一返回 400。22 个业务桥、21 个工具和 8 项技能保持原契约。
 
 默认沿用规则路径与单写存储，真实发布关闭。[自主 v3](docs/PHASE4-AUTONOMOUS-R8.md) 的确定性桩通过已用于调试的 100 题，含 70 个交付正例、10 个澄清和 20 个保护场景。强模型泛化仍需独立新题验证。
 
-[隔离多进程实测](docs/PHASE6-CONCURRENCY-R9.md)用 2 个 API、2 个 Worker、MySQL 和 Redis 验证幂等、断流补读和故障接管。同机双向 TLS 身份交接已单独测试，仍需与真实 Java 业务桥联合验收。详见[工程交接](HANDOFF.md)。
+- [真实 Java 站点联调](docs/PHASE7-CONTRACT-SITE-R11.md)用 2 个 API 和 2 个 Worker 验证同机双向 TLS 凭据交接、续权和故障接管。
+- [同站灰度演练](docs/PHASE7-TRACE-MIGRATION-R13.md)完成 Java → Python → Java 回切。7 个运行共 84 帧，每个运行仅一个 `DONE`，发布桥调用为 0。
+
+演练切换时短暂停用网关，历史迁移另在停写的隔离库中验证。生产切换前仍需核对业务账号映射、备份和目标规模下的导入耗时。详见[工程交接](HANDOFF.md)。
 
 ## 来源与授权
 

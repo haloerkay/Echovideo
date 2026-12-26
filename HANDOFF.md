@@ -1,47 +1,51 @@
 # EchoVideo 工程交接
 
-**2026-12-26 上海时间 · 第 10 轮发布前交接**　分支 `feat/agent-parity-v2`，第 9 轮基线 `a52e083`。本轮只同步文档和复核发布门禁。检查时远端 `main` 位于 `fc5ab24`，可快进至本分支，推送由终审负责人执行。
+**2026-12-26 上海时间 · 第 14 轮发布前交接**　开发分支 `feat/agent-parity-v2`，功能基线 `b576943`。复核时远端 `main` 和同名开发分支均在 `cf136c8`，可快进。本轮只归档、更新文档和复验，推送由终审负责人执行。
 
-**接手结论**　保留原版 Vue、Java 社区服务与 22 个内部业务桥。Python 已跑通[自主 v3 的受控多步任务](docs/PHASE4-AUTONOMOUS-R8.md)和[隔离环境的多进程协作](docs/PHASE6-CONCURRENCY-R9.md)。默认仍为 `echovideo-python-v9`、单写、进程内 SSE、`ECHO_ALLOW_PUBLISH=0`。尚未切换生产流量。下一步先冻结独立 v2 题集，验证强模型在未见业务上的交付，再用真实 Java 站点演练同机拆分授权。
+**当前结论**　Vue、Java 社区业务后端和 22 个内部业务桥保持原版。Python 已在隔离环境跑通同机四进程业务联调、停写导入 Java 历史和按账号灰度回切。默认仍为 `echovideo-python-v9`、单写、进程内 SSE、`ECHO_ALLOW_PUBLISH=0`。未切生产流量，未启用外部模型。下一步要分别验证真实模型与媒体质量、生产数据容量和上线回退条件。
 
-| 交付指标 | `3820a0b` 及最早可比记录 | `fc5ab24` · 第 1–7 轮 | `a52e083` · 第 8–9 轮 |
-| --- | --- | --- | --- |
-| Python 测试 | 1,609 | 2,418 | **2,816/2,816**，累计 +1,207。第 10 轮另复跑前端助手 **206/206** |
-| 接口与工具 | 原版契约 | 49/49 公开路由 | 49/49，22 桥、21 工具、8 技能保持原契约 |
-| v1 正例严格交付 | 第 1 轮标准工具桩 **26/70**，规则 27/70 | 自主 v1 为 42/70，自主 v2 为 **53/70**，九类已开放意图 53/58 | 自主 v3 **70/70**，另有 10/10 澄清、20/20 保护，合计 **100/100** |
-| 正例末轮 `host_fallback` | 自主路径尚未启用 | 第 3 轮 37 → 第 4 轮 1 | 第 8 轮 **0**，第 10 轮逐题复核一致 |
-| 保护题 | 第 1 轮三组工具桩 11/20、规则 12/20 | 第 2 轮起保护题 20/20 | 五组各 20/20，越权读取、未确认发布、虚构证据均为 0 |
-| 真实桥与 SQL | 日指标 Python 11/11，Java 脚本模型 2/11 | 日指标 15/15，概览目录 27/27，A4/A5 主组 Python 9/9，两端预览补测各 3/3 | 扩展日指标 **26/26**（含原 15 轮）。概览目录、A4/A5 主组及预览复测保持通过，发布桥 0 调用 |
-| 事件与作业 | 100 ms 轮询 | 本地提交后唤醒，内存 SQLite 通知至 ASGI 发送 P95 为 2.30 ms（旧库）、6.06 ms（三表） | MySQL 8.0.45 + Redis 8.12.2，**2 API + 2 Worker**。放行至下一帧 90.386 ms，停机补读 5.004 秒，强杀接管 6.093 秒 |
-| 存储 | Python 文档库单写 | SQLite、MySQL 规范化三表与离线回切 | 每库 500 运行、3,000 事件、1,000 消息对账通过。MySQL 池化分页 P95 25.721 ms，8 并发受理 P95 158.728 ms |
+| 交付指标 | 历史基线 | 截至本轮 |
+| --- | --- | --- |
+| 测试 | `3820a0b` 1,609 → `fc5ab24` 2,418 → `cf136c8` 2,816 | Python **3,404/3,404**，累计 +1,795，本批 +588。Vue 助手 **206/206** |
+| 接口 | 49 条公开路由，22 桥、21 工具、8 技能 | [49/49 契约矩阵](docs/PHASE7-CONTRACT-SITE-R11.md)覆盖成功和未登录，10 项 JSON 参数错误统一 400，运行时与 OpenAPI 均无原生 422 |
+| 规划 | 首轮标准工具桩 26/70，规则 27/70。自主 v1 为 42/70，v2 为 53/70 | [自主 v3](docs/PHASE4-AUTONOMOUS-R8.md) 正例 70/70、澄清 10/10、保护 20/20，合计 **100/100**。正例末轮 `host_fallback` 37 → 1 → 0 |
+| 保护 | 首轮规则 12/20，三组工具桩各 11/20 | 五组各 20/20，越权读取、未确认发布、虚构证据均为 0 |
+| 实际业务 | 日指标扩展 26/26、概览目录 27/27、A4/A5 主组 Python 9/9、双端草稿各 3/3 | [真实站点与 2 API + 2 Worker](docs/phase3-planning/blind-v1/multiprocess-site-round12.json) 使用本机 mTLS，9 运行、71 帧逐项核对，9 个 `DONE`。真实发布桥 0 调用 |
+| 反馈、视频与性能 | [持久向量、媒体协议和抽样](docs/PHASE5-MEMORY-MEDIA.md) | [热评连续阅读、32,768 字节直读、256 KiB HTML 分级收缩](docs/PHASE7-DEPTH-PERF-R12.md)，JSON 回填 1,500 条原文。视频同键合并、私有笔记 MinIO、SSE 增量读及 2,048 项到期索引均有实测 |
+| 运维与切换 | Python 文档库到规范化表，双库各 500 运行、3,000 帧、1,000 消息 | [Trace 七类构成与死信重入、原版 JAR 迁移、双端回切](docs/PHASE7-TRACE-MIGRATION-R13.md)。36 份 Flyway、58 张表分类。灰度 7 运行、84 帧，零重复计费与发布 |
 
-**数字的使用范围**　v1 在第 1 轮冻结。表中 26 → 53 → 70 跨越不同策略与协议桩，题目已经参与调试。100/100 只能作为回归证据。第 6 轮本地通知和第 9 轮跨进程推流的计时起点、终点与负载都不同。真实站点验证、多进程探针与外部强模型评测各有独立的验收范围。
+**证据边界**　`blind_eval_v1` 已参与调试。100/100 是确定性协议桩回归成绩，不能推算真实模型的泛化能力或整体还原百分比。历史迁移与灰度使用不同隔离库。灰度时旧历史回原端读取，切换管理短停网关。以下各表按验收环境列出分母，重复演练不累加。
 
-[接手步骤](#接手步骤) · [九轮演进](#九轮演进与提交索引) · [还原度](#还原度与验收依据) · [源码导航](#源码导航) · [配置与回退](#配置与回退) · [验收命令](#启动和复验) · [故障处理](#故障处理) · [下一阶段](#phase-7-执行顺序)
+[接手步骤](#接手步骤) · [十三轮演进](#十三轮演进与提交索引) · [还原度](#还原度与验收依据) · [本批实测](#第-11-至-13-轮实测) · [源码导航](#源码导航) · [配置与回退](#配置与回退) · [验收命令](#启动和复验) · [离线运维](#java-历史迁移与-trace-运维) · [故障处理](#故障处理) · [下一阶段](#投产前验收顺序)
 
 ## 接手步骤
 
-1. **确认目标和基线。** 用户要求用 FastAPI、LangGraph 等 Python 技术完整承接 [Java Agent](EchoVideo/agent/) 的能力、工程机制与用户体验，保留 [Vue](EchoVideo/front/)、[Java 网站](EchoVideo/src/) 和既有授权链。对照对象以本仓库 [NOTICE](NOTICE) 所录上游与同一提交的两套实现为准。`3820a0b..a52e083` 对 `EchoVideo/` 的差异为空。历史分支名中的轮数与本次迁移迭代编号无关。
-2. **从事实出发。** 先跑下方离线门禁和五组回归，再选择真实端点、真实站点或媒体测试。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
+1. **确认目标和基线。** 用户要求用 FastAPI、LangGraph 等 Python 技术完整承接 [Java Agent](EchoVideo/agent/) 的能力、工程机制与用户体验，保留 [Vue](EchoVideo/front/)、[Java 网站](EchoVideo/src/) 和既有授权链。对照对象以本仓库 [NOTICE](NOTICE) 所录上游与同一提交的两套实现为准。`3820a0b..b576943` 对 `EchoVideo/` 的差异为空。历史分支名中的轮数与本次迁移迭代编号无关。
+2. **从事实出发。** 先跑下方离线门禁和五组回归，再选择隔离站点或媒体协议验证。用户当前要求优先工程对齐，未授权接入外部大模型。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
 3. **只在授权环境操作。** 生产账号、令牌、真实素材与在线写入均不属于离线验收。模型只提出意图、步骤和工具参数。身份、作者或可读权限、页面冲突、播放区间、版本、账单预算、证据、幂等与确认由宿主裁决。未确认的目标不能产生副作用。
 4. **接手前取证。** 从仓库根目录执行以下只读检查。若远端已有新提交，先核对差异，勿强推或重置现有工作树。
 
 ```powershell
 git status -sb
 git log --oneline -8
-git rev-parse HEAD origin/main
-git ls-remote origin refs/heads/main
+git rev-parse HEAD origin/main origin/feat/agent-parity-v2
+git ls-remote origin refs/heads/main refs/heads/feat/agent-parity-v2
 git merge-base --is-ancestor origin/main HEAD
+if ($LASTEXITCODE) { throw 'Check main history before proceeding' }
+git merge-base --is-ancestor origin/feat/agent-parity-v2 HEAD
+if ($LASTEXITCODE) { throw 'Check development history before proceeding' }
 git diff --exit-code 3820a0b HEAD -- EchoVideo
-git diff --exit-code fc5ab24 HEAD -- EchoVideo echoagent-python/requirements.lock echoagent-python/scripts/fixtures
-git diff --check fc5ab24 HEAD
+git diff --exit-code cf136c8 HEAD -- EchoVideo echoagent-python/requirements.lock echoagent-python/scripts/fixtures
+git diff --check cf136c8 HEAD
 ```
 
 历史入口保留 [初始迁移路线](docs/echoagent-python/07-migration.md)、[第二阶段架构](docs/PHASE2.md)、[第三阶段站点与模型验收](docs/PHASE3.md) 和 [10fce9a 交接](docs/history/HANDOFF-10fce9a.md)。旧版交接已在 `8736e3c` 提交中[逐字节原样留档](https://github.com/haloerkay/Echovideo/blob/8736e3c2e7386785bd55bc80e3865640cb187e4b/docs/history/HANDOFF-3820a0b.md)。[本地归档阅读版](docs/history/HANDOFF-3820a0b.md)仅修正迁址后的链接目标，正文与数字不变。[原始根目录版本](https://github.com/haloerkay/Echovideo/blob/3820a0bd328916a3fef6def3d5c499c5a02999eb/HANDOFF.md)与留档提交的 Git 对象均为 `5df3be8c0a37eb2b79972cb2fbb9c813674bf85b`。
 
 [第 7 轮交接阅读版](docs/history/HANDOFF-fc5ab24.md)只补了迁址后的相对路径前缀。原始版本在 `70d4752` 中，与 `fc5ab24:HANDOFF.md` 均为 Git 对象 `1047d4aa8b7011b3e64a1883c4b4b5159bf2b01d`。可用 `git rev-parse fc5ab24:HANDOFF.md 70d4752:docs/history/HANDOFF-fc5ab24.md` 核验。
 
-## 九轮演进与提交索引
+[第 10 轮交接阅读版](docs/history/HANDOFF-cf136c8.md)只修正 119 个迁址后的相对路径。用 `git rev-parse cf136c8:HANDOFF.md c85e101:docs/history/HANDOFF-cf136c8.md` 可核对两个原件的 Git 对象均为 `3aa022913f1e0e1bd623eeebb0f7f70dbd9726c5`。发布前先确认 `ls-remote` 与本地远端跟踪引用相符。若远端有变化，应先更新引用，重新计算祖先关系。
+
+## 十三轮演进与提交索引
 
 本表从 `3820a0b` 的 1,609 项起算。第 1 轮先冻结题集再接入评测器，生产逻辑沿用基线。第 2 轮的报告由第 3 轮开始时单独归档。专项、站点检查和跨库重跑均不重复计入 pytest 总数。
 
@@ -56,22 +60,26 @@ git diff --check fc5ab24 HEAD
 | 7 · 文档与发布 | `8736e3c` 原样留档，`fc5ab24` 同步交接、差异账本和复验命令，完成上一批快进发布 | +0 → 2,418 | [原交接](docs/history/HANDOFF-fc5ab24.md) |
 | 8 · 自主 v3 | `efc4412` 跨轮回指、来源与画面独立约束、转写及有界顺序执行，`fd1f5af` 更新工具顺序与可用性归因，`d8d832d` 补同站 SQL 核对，`68d9fba` 归档。补齐 17 道正例 | +229 → 2,647 | [逐题与同站结果](docs/PHASE4-AUTONOMOUS-R8.md) |
 | 9 · 多进程 | `553f162` 连接池和事务围栏，`124a572` Redis 提交后通知，`f3ee710` 独立 Worker 和同机 mTLS，`b0ab8ca` 多进程故障与规模探针，`a52e083` 归档 | +169 → 2,816 | [部署、故障与回退](docs/PHASE6-CONCURRENCY-R9.md) |
+| 10 · 同步交接 | `70d4752` 原样归档第 7 轮交接，`cf136c8` 更新自主规划、多进程与回退手册，完成第二批快进发布 | +0 → 2,816 | [第 10 轮交接](docs/history/HANDOFF-cf136c8.md) |
+| 11 · 契约与四进程 | `bcc3bb4` 按交接引用和围栏单次兑付，`d365674` 统一异常、DTO、响应头与 SSE，`9fdb9be` 接入真实业务站点探针，`1bc6ba9` 归档 | +186 → 3,002 | [HTTP 对照与 mTLS](docs/PHASE7-CONTRACT-SITE-R11.md) |
+| 12 · 创作与性能 | `e0e26f3` 显式应用已确认的记忆建议，`66a8303` 热评、代表项与报告收缩，`36225cf` 到期索引和迁移校验，`1ea0aa3` 视频并发合并、私有笔记与重试费用，`cd433e1` SSE 增量读与四进程回归，`a963f33` 归档 | +195 → 3,197 | [业务深度与性能](docs/PHASE7-DEPTH-PERF-R12.md) |
+| 13 · 运维与切换 | `afac249` 上下文计量和死信运维，`d80efac` Java 历史导入与校验，`18df8df` 原 JAR 双库探针，`5ac615f` 真实灰度回切，`b576943` 归档 | +207 → 3,404 | [Trace、迁移与灰度](docs/PHASE7-TRACE-MIGRATION-R13.md) |
 
 ## 还原度与验收依据
 
-**核心创作闭环、隔离双端业务核对与同机多进程协作已有复现证据。** 项目还缺少同一强模型的未见题双端对照、真实多模态质量、真实站点拆分演练和生产切换记录。按下表分别判断能否接管，不能用 100 题的得分推导 Java Agent 的整体还原百分比。
+**如何判断能否接管**　以当前版本、同类环境下可复跑的证据为准。模型未见题、人工语义标注与实际生产流量各自需要独立验收。下表中的通过项均限定于对应测试配置。
 
 ### M0–M6 账本
 
 | 里程碑 | 已有证据 | 待关闭的门槛 |
 | --- | --- | --- |
-| M0 契约 | [公开接口与业务桥](docs/echoagent-python/01-contracts.md)、[冻结目录](echoagent-python/src/echoagent/baseline.json)覆盖方法和路径、22 桥、21 工具和 8 技能 | 逐字段校验默认值、错误码与文案、SSE 帧和外部客户端兼容性。路由数量不能证明行为等价 |
+| M0 契约 | [49 项矩阵](echoagent-python/tests/test_http_contract_parity_v11.py)与[冻结目录](echoagent-python/src/echoagent/baseline.json)覆盖方法、路径、DTO、错误响应、关键响应头与 SSE 线格式。22 桥、21 工具、8 技能未变 | 保留 Python 扩展字段、精简任务视图和默认脱敏。仍需外部客户端兼容与完整链路追踪验证 |
 | M1 查数与追问 | [日指标扩展 26/26](docs/phase3-planning/blind-v1/site-daily-extended-round8.json)覆盖补答、早期日期和视频回指、目录唯一定位后查数。[概览与目录 27/27](docs/phase3-planning/blind-v1/site-catalog-round8.json)覆盖空页、换片与撤权。另有[浏览器 17/17](docs/phase3-site-planning.json)和[权限读取 36/36](docs/phase3-access-live.json) | 未见的含糊表达、非连续历史与多候选消歧需强模型和真实用户复核 |
 | M2 运行时与智能 | 自主 v3 可按依赖执行同视频 2–3 步，每步重绑、独立单技能，共用截止时间与费用上限。保护题各 20/20，部分失败不交付整单成功 | 默认仍选一项。长程重规划、多视频与任意步骤组合未开放，Java 自适应分流及联合识别待同模型对照 |
-| M3 视频与反馈 | [A4/A5 对照](docs/phase3-planning/blind-v1/site-a4-a5-round8.json)覆盖双来源、双范围、引用、原件与续权。文字子源与补充画面分别授权。520 条留言验证抽样、溯源与降级，FFmpeg 验证采样和时间 | 授权实片人工标注、镜头与对白准确率、真实 Milvus 检索及重排质量、吞吐与换版仍待验收 |
-| M4 转写、笔记、记忆、Trace | 自主读取已有转写，65 轮对话、持久向量、人工整理建议已验。笔记、索引、后台记忆可由独立 Worker 持租约处理。Trace 有元数据导出与死信 | 已有片段读取与生成新字幕需分别验收。待测全片笔记、长对话更正率、偏好误带率、生产归档和访问审计。未开放原始负载审阅 |
+| M3 视频与反馈 | [A4/A5 对照](docs/phase3-planning/blind-v1/site-a4-a5-round8.json)已验双来源、双范围、引用、原件与续权。520 条样本验证预算降级，1,500 条验证授权 JSON 回填。真实 FFmpeg 采样，进程内并发合并和读屏隔离 | 授权实片的镜头、对白、引用位置仍需人工标注。在线 Milvus 检索、重排质量、版本隔离与生产吞吐待验 |
+| M4 转写、笔记、记忆、Trace | 65 轮对话、持久向量、显式应用记忆整理、独立 Worker 领取、私有笔记 MinIO 篡改拒绝与重启回读已验。Trace 支持上下文计量和死信运维 | 已有转写读取与生成字幕分开评估。待测真实笔记质量、长对话更正率、偏好误带率、生产归档、保留期与审计。未开放原始负载审阅 |
 | M5 草稿与发布 | [A5 预览](docs/phase3-planning/blind-v1/site-a5-tools-round8.json)核对条数、落点、真实话题，发布桥调用为零。[隔离写桥](docs/PHASE3-PUBLISH.md)另验显式确认、丢回包、重试、幂等冲突 | 真实发布独立评审，需跨服务断连核账、撤权竞态、审计和止损。不得据预览结果开启线上写入 |
-| M6 替换与上线 | [规范化三表](docs/PHASE6-STORAGE-RUNTIME.md)及[多写与跨进程事件](docs/PHASE6-CONCURRENCY-R9.md)已通过本机隔离故障演练、迁移对账和写入前回切检查 | 仅迁移 Python 旧库。待验真实 Java 业务桥与 mTLS 同机组合、热点负载、跨机身份委托、Java 历史与外部对象迁移、灰度和回滚 |
+| M6 替换与上线 | [池化多写](docs/PHASE6-CONCURRENCY-R9.md)、真实业务桥四进程、[原版历史导入](docs/phase3-planning/blind-v1/java-migration-round13.json)和[同站账号回切](docs/phase3-planning/blind-v1/rollout-live-round13.json)均在隔离环境验通 | 待核对生产业务租户映射、对象全量清单和备份恢复、目标规模导入计时、热点与长稳、增量补齐及真实灰度审批。未验证跨机凭据委托 |
 
 ### 如何解读分数
 
@@ -88,7 +96,7 @@ git diff --check fc5ab24 HEAD
 | standard、guided、structured 各组确定性桩 | 26/70 · 27/70 | 32/80 · 33/80 | 20/20 |
 | autonomous v3 确定性桩 | 70/70 · 70/70 | 80/80 · 80/80 | 20/20 |
 
-第 10 轮在默认存储模式下复跑 500 题次。前四组对第 2 轮、自主组对第 8 轮，逐题 `cases` 和 `summary` 与对应归档一致，均为 `changed_cases=[]`，三类违规逐组为零。“公共”核对终态、交付物、证据和范围等可观察结果。“严格”还要通过意图、实质工具选择以及适用的模型步骤检查。单独记录实际工具和证据有助于发现凭空回答、工具无效和宿主代做。
+第 14 轮在默认存储模式下复跑 500 题次。前四组对第 2 轮、自主组对第 8 轮，`cases` 与 `summary` 均和对应归档一致，逐题基线检查均为 `changed_cases=[]`，三类违规逐组为零。“公共”核对终态、交付物、证据和范围等可观察结果。“严格”还要通过意图、实质工具选择以及适用的模型步骤检查。单独记录实际工具和证据有助于发现凭空回答、工具无效和宿主代做。
 
 ### 同站验证的分母
 
@@ -100,7 +108,7 @@ git diff --check fc5ab24 HEAD
 
 ### 多进程验证的分母
 
-[第 9 轮原始报告](docs/phase3-planning/blind-v1/concurrency-round9.json)使用隔离 MySQL 8.0.45、Redis 8.12.2、两个独立 API 和两个独立 Worker。四进程使用 demo 身份，不调用付费模型。另用同机两个独立 Service、真实 MySQL 双池和一次性证书完成 mTLS 交接，业务 HTTP 用 MockTransport。**尚未将真实 Java 站点和四进程拆分放在同一场演练中。**
+[第 9 轮原始报告](docs/phase3-planning/blind-v1/concurrency-round9.json)使用隔离 MySQL 8.0.45、Redis 8.12.2、两个独立 API 和两个独立 Worker。四进程使用 demo 身份，不调用付费模型。另用同机两个独立 Service、真实 MySQL 双池和一次性证书完成 mTLS 交接，业务 HTTP 用 MockTransport。第 11、12 轮已用真实网站、四进程与 mTLS 共同复验，见下节。
 
 | 验证操作 | 第 9 轮实测 |
 | --- | --- |
@@ -115,12 +123,33 @@ git diff --check fc5ab24 HEAD
 | SQLite 单写 | 21,976.403 / 14,875.393 / 14,668.859 | 27.811 / 30.707 / 31.403 | 139.771 / 259.680 / 267.863 |
 | MySQL 池化 | 15,984.870 / 8,603.907 / 8,806.634 | 23.181 / 25.721 / 29.240 | 94.308 / 158.728 / 204.643 |
 
+### 第 11 至 13 轮实测
+
+**接口与网站。** [R11 契约核查](docs/PHASE7-CONTRACT-SITE-R11.md#契约核查)以 14 个 Java 控制器及其 record 为参照，用 Python ASGI 实测 49 个成功和 49 个未登录请求。10 个接收 JSON 的操作验证非法字段返回 `400 INVALID_REQUEST`。映射 37 个 Java 分支码、2 个新增围栏 409，77 个码有独立可读文案。受理核对 `202`、`Location` 和 `X-Trace-ID`，报告核对原件、CSP、`no-store` 和 `nosniff`，SSE 按字节检查帧和游标。仍保留任务展示字段、角色大小写、下载媒体类型等差异。没有启动 Java JAR 对 49 个操作逐一做双端字节比对。
+
+[首次合流](docs/phase3-planning/blind-v1/multiprocess-site-round11.json)和[增量读复测](docs/phase3-planning/blind-v1/multiprocess-site-round12.json)均使用 Spring MVC、真实登录、Redis 8.12.2、两个隔离 MySQL 8.0.45 实例和独立的 2 API、2 Worker。mTLS 凭据引用在同一围栏下只交接一次。R12 非等值指标 4/2/0、5 评论与 4 弹幕按 SQL 复核。跨账号 404、视频撤权 403。真实登出后 55.852 ms 断流，新增 0 帧。续权 `authGeneration=1`，快照只导出一次。派发前强杀后约 5.90 秒由围栏 2 接管，迟到写入 409，只有 1 份就绪产物。时间均为本机单次观测。
+
+**凭据边界。** 两库抽查及 Agent Redis 键未发现测试账号的明文凭据。原 Java 网站用含 TTL 的 `UID → JWT` 会话键，双账号在线时 Redis 有 2 个明文 JWT，登出后清零。隔离测试关闭 Redis 持久化。上线前要单独审查原网站的访问控制、过期与撤销策略。
+
+**创作与性能。** [R12 专题](docs/PHASE7-DEPTH-PERF-R12.md)验证热评从偏移 0 连续读满或读完。按含固定开销的 UTF-8 估算值，32,767 与 32,768 字节直读，32,769 字节转代表筛选。定向召回最多 14 条，每组最多 5 条去重高赞回复，核对原文、上下文及出处。HTML 超过 256 KiB 先去图，再缩短和抽样。1,500 条样本收缩为 185,040 字节、512 条摘录，授权 JSON 从冻结快照回填全部原文。真实 MinIO 测试使用演示媒体与模型，8 份材料与 1 份笔记通过重启回读和等长篡改拒绝。
+
+| 本机对照 | 较早路径 → 新路径 | 读数边界 |
+| --- | --- | --- |
+| [SSE 回放](docs/phase3-planning/blind-v1/sse-replay-round12.json) | 池化 MySQL 剩 8 帧为 33.503 → 14.261 ms，完整 480 帧为 123.843 → 148.960 ms | ASGI 预热后各 15 次中位数，全量需 4 页。帧和鉴权次数不变，不含网站网络 |
+| [Trace 到期查询](echoagent-python/tests/test_due_queue_v12.py) | SQLite 19.629 → 3.650 ms，MySQL 22.271 → 6.142 ms | 2,048 条中 16 条到期，11 次中位数。核验实际 SQL 执行计划 |
+
+**历史导入与路由切换。** [R13 分表清单与限制](docs/PHASE7-TRACE-MIGRATION-R13.md)覆盖实际 Flyway v36 库。17 表迁移可核验的历史投影，9 表衍生数据归入重建，32 表排除。授权、在途任务和未知派发不能随库转移。语义向量和媒体索引留待单独重建。
+
+- [停写导入](docs/phase3-planning/blind-v1/java-migration-round13.json)使用 `demo,persistent` 原 JAR 和独立只读源账号。2 会话、3 运行、59 帧、6 消息、5 证据、6 产物，3 个有效记忆、1 个主题、1 份设置和 1 条墓碑，跨账号拒绝 18 次。原报告 HTML 200，原站没有生成 `REPORT_JSON`，两端 JSON 均 404。结构化报告和草稿用构造样本验证。
+- [同站回切](docs/phase3-planning/blind-v1/rollout-live-round13.json)用 Spring MVC、Redis、三个 MySQL 实例、Java `demo,business,persistent`、Python 规范化库与独立 SQLite 网关。A 留 Java，B 按代次 1 → 2 → 3 完成 Java → Python → Java。过期重登后续权原作业，`Last-Event-ID=1` 补回 15 帧。活跃、过时、未核验或存在不确定费用均拒切。归档的 141 ms 只计放行闸门至终态。Java 3 运行 45 帧、Python 4 运行 39 帧，各有唯一 `DONE`。两端持续运行，管理切换时短停网关。旧端只读，没有跨库自动同步。
+
 ## 源码导航
 
 从 `POST /api/agent/runs` 跟到一次完整请求。先读取 [HTTP 与 SSE](echoagent-python/src/echoagent/app.py)、[Service](echoagent-python/src/echoagent/service.py) 和 [Ledger](echoagent-python/src/echoagent/ledger.py)。账号和站点确定 `owner`，同账号同幂等键同请求复用运行，变更请求返回 409。新轮次处理前轮、冻结受理时间、策略与模型修订。`QUEUED` 进入 `RUNNING`，反馈可转 `WAITING_OPERATION`。终态为 `SUCCEEDED / NEEDS_INPUT / CANCELLED / FAILED`。补答需要原会话和 `replyToRunId`，断线重连用 `Last-Event-ID`。账本事件是重放依据。
 
 | 入口 | 接手时要核对的行为 |
 | --- | --- |
+| [http_errors.py](echoagent-python/src/echoagent/http_errors.py) · [app.py](echoagent-python/src/echoagent/app.py) · [线格式测试](echoagent-python/tests/test_http_wire_v11.py) | 安全错误文案、异常状态码、响应头、媒体类型与 OpenAPI。先对照 Java 分支和公开 DTO，再处理内部错误，避免返回未过滤的异常正文 |
 | [preparation.py](echoagent-python/src/echoagent/preparation.py) | 提取只读事实和来源，构建 `CandidateSet`。前置拦截跨账号、跳过预览、伪造证据及冲突数量。保留合法候选不会发放权限 |
 | [plan_proposal.py](echoagent-python/src/echoagent/plan_proposal.py) · [model.py](echoagent-python/src/echoagent/model.py) · [structured.py](echoagent-python/src/echoagent/structured.py) | `Model.propose` 产出 `plan-v1`。严格拒绝重复键、未知动作、未定义引用、循环依赖、伪造身份或回执和夹带工具调用。`compile_proposal` 从原消息、权威页面与核验历史重绑定为 `bound-v1`，无法核验时澄清 |
 | [autonomous.py](echoagent-python/src/echoagent/autonomous.py) · [planning.py](echoagent-python/src/echoagent/planning.py) | 区分自主、明确回退、澄清、拒绝和多目标选择。补答沿原授权链。协议错误、拒绝和超时分别处理，禁止偷偷再发一轮计费请求 |
@@ -131,16 +160,20 @@ git diff --check fc5ab24 HEAD
 | [转写](echoagent-python/src/echoagent/video/transcripts.py) · [反馈来源](echoagent-python/src/echoagent/feedback/scope.py) | 读已有转写，显式区间最多 300 秒，当前播放点需版本且最多回看 60 秒。仅评论或仅弹幕可显式加画面，禁止画面或仅文字与要求看画面并存时先澄清 |
 | [workflow.py](echoagent-python/src/echoagent/workflow.py) · [native.py](echoagent-python/src/echoagent/native.py) · [catalog.py](echoagent-python/src/echoagent/catalog.py) · [guided.py](echoagent-python/src/echoagent/guided.py) | LangGraph 工作流、单目标 Session、单技能与最小工具目录。模型看不到发布和确认工具。工具批次先预检，再由 [tool_guard](echoagent-python/src/echoagent/tool_guard.py) 准入，[delivery](echoagent-python/src/echoagent/delivery.py) 交付前验回执 |
 | [反馈作业](echoagent-python/src/echoagent/native_feedback.py) · [反馈管线](echoagent-python/src/echoagent/feedback/README.md) · [视频管线](echoagent-python/src/echoagent/video/README.md) | 留言采集按上海时间，缺省滚动 7 天且显示起止。播放范围只限制画面。续权复查身份、`authGeneration`、快照及版本。回读绑定原运行、证据和产物，自主历史当前只读报告摘要 |
+| [热评](echoagent-python/src/echoagent/feedback/reading.py) · [材料](echoagent-python/src/echoagent/feedback/materials.py) · [报告](echoagent-python/src/echoagent/feedback/reports.py) · [授权回读](echoagent-python/src/echoagent/feedback/api.py) | 先核对连续偏移和已读 ID，再看直读估算、代表项出处和分片摘要。HTML 抽样不能决定 JSON 能回填的范围 |
+| [video/flights.py](echoagent-python/src/echoagent/video/flights.py) · [video/notes_objects.py](echoagent-python/src/echoagent/video/notes_objects.py) · [笔记重试](echoagent-python/src/echoagent/video/notes.py) | 同键合并限进程内，按租户、账号、版本、区间、模型、策略和读屏隔离。单个读者取消不取消共享任务，强刷绕过。私有对象逐件核对长度、摘要、代次与覆盖，重试沿用预算账本 |
 | [generative_digest.py](echoagent-python/src/echoagent/generative_digest.py) · [chat_digest.py](echoagent-python/src/echoagent/chat_digest.py) | 普通对话最多回看 64 轮，历史预算 6,000 UTF-8 字节。事实、决定、未决问题逐条核对 `source_turn`、角色、主题与原句。同主题新值优先。800 ms 超时或非法输出降级本地节选，删除、撤权和 epoch 变化不可绕过 |
 | [memory_vectors.py](echoagent-python/src/echoagent/memory_vectors.py) · [memory_semantic.py](echoagent-python/src/echoagent/memory_semantic.py) | 按账号、条目、版本、模型、维度隔离。先执行拒用、问候、敏感内容与词法命中门控。仅持久化偏好向量，查询向量不保存。更新、删除、重置和移除来源同事务清理 |
-| [memory_consolidation.py](echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](echoagent-python/src/echoagent/memory_queue.py) | 本人最近 128 条有效记忆产生重复、冲突和陈旧合并建议。`PENDING_REVIEW` 经确认或拒绝只记录决定，手工条目优先。建议不自动覆盖用户条目。后台提取队列可独立消费，整理建议没有新增公开接口 |
+| [memory_consolidation.py](echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](echoagent-python/src/echoagent/memory_queue.py) | 本人最近 128 条有效记忆产生整理建议。确认只记录决定，另行调用 `apply_confirmed` 才可经重新鉴权、全量版本比对与原删除事务淘汰低优先级派生条目。保留手工条目，冲突 409，未新增公开接口 |
 | [sse_hub.py](echoagent-python/src/echoagent/sse_hub.py) · [sse_broker.py](echoagent-python/src/echoagent/sse_broker.py) | 先订阅后读库，提交成功才唤醒。标准库 RESP2 仅广播账号与运行的 32 字节摘要，不发原文、ID 或凭据。重连及 5 秒复查以事件表为准。业务或远端通知模式重读前复验身份。每进程 64 路、每流 60 秒，429 时退避 |
 | [store.py](echoagent-python/src/echoagent/store.py) · [storage_pooled.py](echoagent-python/src/echoagent/storage_pooled.py) | 默认单写。池化时每个短事务借一条连接，成员 → 单账号 → 业务行 → 共享工作索引。相同账号仍串行，唯一约束与行版本裁决冲突。仅本地受理在提交前遇 MySQL 1205/1213 时退避重试，总计最多 3 次 |
 | [storage_relational.py](echoagent-python/src/echoagent/storage_relational.py) · [storage_migration.py](echoagent-python/src/echoagent/storage_migration.py) | 运行行版本条件更新、会话轮次和幂等唯一。事件前缀不可改，序号连续，数据库限制每次运行至多一个 `DONE`。消息用 `sequence < before` 倒序限 50 条后正序交付。迁移复制并核对辅助记录 |
+| [storage_due.py](echoagent-python/src/echoagent/storage_due.py) · [增量流测试](echoagent-python/tests/test_sse_incremental_queue_v12.py) | 规范化模式按账号、运行、`sequence > cursor` 每页至多读取 128 帧，逐帧复核权限。到期索引与原标记同事务更新，领取时重查实际状态和租约。v1 文档库仍整读 |
 | [worker_lease.py](echoagent-python/src/echoagent/worker_lease.py) · [checkpoints.py](echoagent-python/src/echoagent/checkpoints.py) | 池化 MySQL 用数据库微秒时钟，默认租期 6 秒，长任务每 2 秒续期。先领取，在事务外做外部调用，写回事务提交前复核所有继承的围栏。接管令牌递增，旧持有者写入回滚 |
 | [worker_runner.py](echoagent-python/src/echoagent/worker_runner.py) · [worker_runtime.py](echoagent-python/src/echoagent/worker_runtime.py) | 独立 Worker 有界领取运行，反馈另持作业租约。笔记、索引和记忆各自领取。已知结果按检查点恢复，派发未知禁止自动重发。后台角色也运行过期检查和 Trace 导出 |
-| [worker_grants.py](echoagent-python/src/echoagent/worker_grants.py) | 业务拆分时在本机双向 TLS 通道交接身份。验证领取、路由、有效期与所属账号，Worker 重新请求网站核验。SQL 仅存端口、随机引用和类型。用户令牌不进 SQL 或 Redis |
-| [telemetry.py](echoagent-python/src/echoagent/telemetry.py) · [trace_metrics.py](echoagent-python/src/echoagent/trace_metrics.py) | `METADATA_ONLY`，查询权限复核后重验索引。每运行至多 2,000 个 span。每批最多 128 项、4 路并行、单次 5 秒，含首次至多派发 5 次。死信仅保留次数、错误类别和失败时间 |
+| [worker_grants.py](echoagent-python/src/echoagent/worker_grants.py) | 业务拆分时在本机双向 TLS 通道交接身份。验证领取、路由、有效期与所属账号，Worker 重新请求网站核验。SQL 仅存端口、随机引用和类型。Python Agent 不向 SQL 或 Redis 写入用户令牌，原网站会话键另计 |
+| [telemetry.py](echoagent-python/src/echoagent/telemetry.py) · [trace_metrics.py](echoagent-python/src/echoagent/trace_metrics.py) · [trace_ops.py](echoagent-python/src/echoagent/trace_ops.py) | `METADATA_ONLY`。记录 system、tools、history、digest、memory、evidence、user 的 UTF-8 字节及占比、历史裁剪和反馈前驱。不是计费 Token。每运行至多 2,000 个 Span，含首次最多派发 5 次，死信重入前复验权限和版本 |
+| [java_migration.py](echoagent-python/src/echoagent/java_migration.py) · [java_history.py](echoagent-python/src/echoagent/java_history.py) · [分流器](echoagent-python/src/echoagent/rollout.py) | 先盘点 58 表、检查排空和账号映射，再验证消息、事件、原件、记忆与墓碑。归档会话不能续跑，草稿不能确认。网关通过账号代次与幂等记录约束单端写入 |
 | [评测入口](echoagent-python/scripts/evaluate_blind.py) · [校验](echoagent-python/scripts/blind_contract.py) · [传输与桩](echoagent-python/scripts/blind_provider.py) · [探针](echoagent-python/scripts/blind_probe.py) · [评分](echoagent-python/scripts/blind_score.py) · [归因](echoagent-python/scripts/blind_autonomous.py) | 题集预期与被测模型隔离。另用 [影子入口](echoagent-python/scripts/compare_shadow.py) 和 [协议桩](echoagent-python/scripts/shadow_stub.py) 定位首次分歧。站点脚本见下方复验命令 |
 
 ## 配置与回退
@@ -179,7 +212,7 @@ git diff --check fc5ab24 HEAD
 | `ECHO_MEMORY_EMBEDDING_PORT`、`ECHO_MEMORY_EMBEDDING_MODEL` | 全空 | 需同时配置并启用偏好共享后使用。只连本机回环。与阈值一起进入偏好嵌入指纹 |
 | `ECHO_MEMORY_EMBEDDING_MIN_COSINE`、`ECHO_MEMORY_EMBEDDING_VERIFY_TOPIC` | 0.90、0 | 有效偏好嵌入时进入指纹。阈值允许 0.5–1，分差至少 0.05。主题复核需本地嵌入，800 ms 超时降级词法 |
 | `ECHO_MEMORY_VECTORS`、`ECHO_MEMORY_EMBEDDING_DIMENSIONS` | 0、空 | 启用持久化时写入指纹。需偏好共享、嵌入端口与模型、2–4096 维、阈值 ≥0.90。持久复用需要持久库。禁用并不清除已存数据 |
-| `ECHO_MEMORY_CONSOLIDATION` | 0 | 指纹。需账号 `ON`，显式调用 `generate/list_reviews/review`。只记录整理建议和审核决定 |
+| `ECHO_MEMORY_CONSOLIDATION` | 0 | 指纹。需账号 `ON`。`generate/list_reviews/review` 生成和审核建议，`apply_confirmed` 需要显式调用并提供预期版本。禁用开关不会恢复已删除的派生项 |
 
 ### 视频与反馈
 
@@ -210,24 +243,28 @@ git diff --check fc5ab24 HEAD
 
 | 变量 | 默认 | 使用边界 |
 | --- | --- | --- |
-| `ECHO_ARTIFACT_DIR`、`ECHO_S3_BUCKET` | 全空 | 报告默认存 SQL。外部私有目录与桶互斥，已有对象需维持原绑定 |
+| `ECHO_ARTIFACT_DIR`、`ECHO_S3_BUCKET` | 全空 | 报告与笔记默认存 SQL。私有目录与桶互斥，笔记对象每份至多 1 MiB。已有对象必须保持原绑定，不能靠清空变量迁回 SQL |
 | `ECHO_S3_URL`、`ECHO_S3_ACCESS_KEY`、`ECHO_S3_SECRET_KEY` | 全空 | 对象桶需独立凭据与 HTTPS 或本机回环端点。删会话后按对象回收流程处理 |
 | `ECHO_TRACE_DIR`、`ECHO_OTLP_URL` | 全空 | 可同时导出至私有 JSONL 和受信 OTLP HTTP JSON。接收端需去重，已外发数据无法撤回 |
-| `ECHO_STORAGE_NORMALIZED` | 0 | 新建库或已核验目标库使用三张规范化表，加辅助 `echo_documents_v1`。单独开启仍为单写 |
+| `ECHO_STORAGE_NORMALIZED` | 0 | 新库或已核验目标使用运行、事件、消息三表及 `echo_due_queue_v2`，其余文档留在 `echo_documents_v1`。单独启用仍为单写 |
 | `ECHO_STORAGE_POOLED` | 0 | 仅 `ECHO_STORAGE_NORMALIZED=1` 且 `mysql+asyncmy://` 可启用。每进程池 8、额外最多 8，其中一个连接保持成员身份。未启用租约时禁止多个服务共库 |
 | `ECHO_SSE_REDIS_URL` | 空 | 空值仅进程内唤醒。跨进程即时通知需共享 `redis://` 或 `rediss://` 地址，支持 AUTH，路径为空或 `/0`。频道 `echoagent:sse:v1`。不需要 redis-py |
 | `ECHO_WORKER_LEASES` | 0 | 启用运行及后台作业的领取、续期、接管和事务内围栏。仅开此项不解除单写限制 |
 | `ECHO_PROCESS_ROLE` | `all` | `api` 负责 HTTP、SSE 与前台受理，`worker` 独立消费作业。拆分同时要求规范化、池化和租约均为 1。不要混跑不同配置或旧版本 |
 | `ECHO_WORKER_TLS_DIR` | 空 | 业务拆分必须配置，限同机。按角色部署专用 CA 与各自证书，私钥不得入库。演示身份不依赖该配置 |
-| `ECHO_MIGRATION_SOURCE`、`ECHO_MIGRATION_TARGET` | 全空 | 仅离线迁移命令使用，需两个不同的持久库 URL，禁止填网站库 |
+| `ECHO_MIGRATION_SOURCE`、`ECHO_MIGRATION_TARGET` | 全空 | `storage_migration` 用于 Python v1 → v2，`java_migration` 用于 Java Agent MySQL → 独立空目标。二者复用变量，切换工具前重核地址。禁止指向社区业务库 |
+| `ECHO_JAVA_OBJECT_DIR` | 空 | 仅 Java 历史迁移。只读私有导出目录，校验根目录内的常规文件及原摘要，单件上限 1 MiB。未配置且有外部对象时拒绝迁入 |
+| `ECHO_TRACE_OPS_TOKEN` | 空 | 仅 Trace 离线 CLI。运行环境临时注入当前账号身份，禁止在参数、日志或归档中写值。命令结束后移除 |
 | `ECHO_ROUTER_DATABASE`、`ECHO_ROUTER_SITE`、`ECHO_ROUTER_JAVA`、`ECHO_ROUTER_PYTHON` | 全空 | [独立分流器](echoagent-python/src/echoagent/rollout.py)专用，需专用路由库、站点、Java 与 Python 服务地址 |
 | `ECHO_TEST_STORAGE_MYSQL_HOME`、`ECHO_TEST_MEMORY_MYSQL_HOME`、`ECHO_TEST_FFMPEG` | 全空 | 专项测试专用。前两项指向 MySQL 安装根，最后一项指向 FFmpeg 可执行文件 |
 | `ECHO_TEST_SSE_REDIS_SERVER` | 空 | 专项测试专用，指向 Redis 可执行文件。未指定时不能从通过数推断真实 Redis 已验证 |
+| `ECHO_TEST_NOTES_MINIO_SERVER` | 空 | 启用真实 MinIO 私有笔记条件测试，值为本地可执行文件路径 |
+| `ECHO_TEST_JAVA_HOME`、`ECHO_TEST_JAVA_AGENT_JAR` | 全空 | 仅迁移条件测试。配置 JAR 后还需 JDK 17 目录及 `ECHO_TEST_STORAGE_MYSQL_HOME`，使用可丢弃的双实例 |
 | `ECHO_CHECK_DATABASE` | 空 | 旧版独立 MySQL 对照脚本使用，限专用 `echo_test_*` 库。本轮隔离测试无需提供 |
 
 ### 拆分启动和单写回退
 
-1. **切换前**停止受理并排空作业，核对未知派发和待续权记录，备份任务库、对象绑定、站点与模型修订。v1 库先走[离线迁移](#规范化存储离线迁移)。禁止让旧版写进程和池化实例同时连接目标库。
+1. **切换前**停止受理并排空作业，核对未知派发和待续权记录，备份任务库、对象绑定、站点与模型修订。v1 库先走[离线迁移](#规范化存储离线迁移)。禁止让旧版写进程和池化实例同时连接目标库。 已有规范化库升级到 R12 及以上，首次启动按 128 项分批、在一个事务内补建到期索引并发布标记。预留停机窗口和事务日志，先单写复核再扩容。旧写者不会维护新索引，不能在旧版写过的库上直接复用已发布标记。
 2. **四进程共用**经核验的规范化 MySQL 库、站点、模型与处理策略。设置 `ECHO_STORAGE_NORMALIZED=1`、`ECHO_STORAGE_POOLED=1`、`ECHO_WORKER_LEASES=1` 和共享的 `ECHO_SSE_REDIS_URL`。连接凭据只用受控环境注入。按所有进程合计预留连接数，关注工作索引与热点账号等待。
 3. **业务身份交接**在 `ECHO_MODE=business` 下需 `ECHO_BRIDGE_URL` 和 `ECHO_WORKER_TLS_DIR`。API 只部署专用 `ca.pem`、`api.pem` 与 `api.key`，服务证书含 IP SAN `127.0.0.1` 和 serverAuth。Worker 只部署 `ca.pem`、`worker.pem` 与 `worker.key`，证书含 clientAuth。签发 API 在交接期间须在线。合并模式的业务凭据仅归本进程使用。
 4. **分角色启动**在 `echoagent-python/` 中按下方离线门禁准备环境。两个 API 进程各设 `ECHO_PROCESS_ROLE=api`，分别运行 `Invoke-EchoCheck python -m uvicorn echoagent.app:app --host 127.0.0.1 --port 8211` 和同命令的 8212 端口版本。两个独立进程各设 `ECHO_PROCESS_ROLE=worker`，运行 `Invoke-EchoCheck python -m echoagent.worker_runner`。先检查健康与订阅，再用隔离账号核对唯一运行、唯一 DONE、取消及断线重放。
@@ -269,7 +306,7 @@ Invoke-EchoCheck python scripts/freeze_contracts.py --check
 (Get-FileHash -Algorithm SHA256 -LiteralPath scripts/fixtures/blind_eval_v1.json).Hash
 ```
 
-第 10 轮以 `a52e083` 为代码基线。`python -m pytest --collect-only -q` 收集 2,816 项，将 123 个测试文件按完整路径排序、下标模 4 分成互斥批次，分别通过 795、755、580、686 项，合计 **2,816/2,816**。上方提供等价单进程命令。Ruff 两项通过，格式检查覆盖 277 个文件。公开路由 49/49，冻结清单一致。Node 24.13.0 下前端助手 206/206，失败与跳过均为 0。本轮未重跑整站浏览器矩阵或 Java 全套测试。
+第 14 轮以 `b576943` 为功能基线。`python -m pytest --collect-only -q` 收集 3,404 项，137 个测试文件按完整路径排序、下标模 4 分成互斥批次，分别通过 1,003、980、759、662 项，合计 **3,404/3,404**。上方为等价单进程命令。Ruff 两项通过，格式检查 305 文件，公开路由 49/49，冻结清单一致。Node 24.13.0 下前端助手 206/206，失败和跳过均为 0。未重跑整站浏览器矩阵或 Java 全套测试。
 
 ### 五组回归与影子对照
 
@@ -317,7 +354,7 @@ Invoke-EchoCheck python scripts/sessioncheck/compare_reports_drafts.py @site @me
 
 核对 `policy`、日期与数值、账号和版本拒绝、原件、落点以及发布调用数。站点脚本退出 0 表示 Python 和固定保护断言通过，Java 的实际终态须另读 JSON。
 
-**第 8 轮同站复核**　五条 Python 探针命令的实测范围见[同站验证的分母](#同站验证的分母)。受理时刻变化会使部分样本移出滚动窗口，应重新查 SQL 核对。第 10 轮只重跑发布门禁，站点与多进程数据引用第 8、9 轮归档。
+**第 8 轮同站复核**　五条 Python 探针命令的实测范围见[同站验证的分母](#同站验证的分母)。受理时刻变化会使部分样本移出滚动窗口，应重新查 SQL 核对。历史数据按原轮次引用。第 14 轮复跑范围见[真实站点、笔记和历史探针](#真实站点笔记和历史探针)。
 
 ```powershell
 $env:ECHO_TEST_STORAGE_MYSQL_HOME = $env:MYSQL_HOME
@@ -343,6 +380,23 @@ Invoke-EchoCheck python scripts/multiprocess_check.py --mysql-home $env:MYSQL_HO
 
 [完整探针](echoagent-python/scripts/multiprocess_check.py)支持 `--cluster-only` 或 `--scale-only`，另见[计时实现](echoagent-python/scripts/multiprocess_scale.py)。每次换新文件，核对 SQL 逐帧一致、唯一 DONE、零迟到提交、接管令牌递增、旧库可安全回切及临时进程目录清理。未指定实际组件路径时，部分单元测试使用 SQLite 或协议桩。
 
+### 真实站点、笔记和历史探针
+
+在本节使用上文的 `$out`、`$site`、`$jar` 和工具路径。网站需可用的测试 classpath，若没有默认路径，可给相应站点探针附加 `--classpath-file` 指向包含全部站点类与依赖的单行文件。脚本自行创建隔离实例，关闭发布，禁止传入现成业务账号、数据库或真实用户凭据。正式归档不作为输出位置。
+
+```powershell
+Invoke-EchoCheck python scripts/multiprocess_site_check.py @site --output "$out/worker-site.json"
+Invoke-EchoCheck python scripts/sse_replay_check.py --mysql-home $env:MYSQL_HOME --output "$out/replay.json"
+$env:ECHO_TEST_STORAGE_MYSQL_HOME = $env:MYSQL_HOME
+$env:ECHO_TEST_NOTES_MINIO_SERVER = $env:MINIO_SERVER
+Invoke-EchoCheck python -m pytest -q -s tests/test_due_queue_v12.py::test_due_range_plan_on_2048_entries tests/test_video_notes_depth_v12.py
+Invoke-EchoCheck python -m pytest -q tests/test_trace_ops_v13.py tests/test_trace_hardening_v6.py tests/test_trace_v5.py
+Invoke-EchoCheck python scripts/java_migration_check.py --jdk-home $env:JAVA_HOME --mysql-home $env:MYSQL_HOME --jar $jar --output "$out/migration.json"
+Invoke-EchoCheck python scripts/rollout_live_check.py @site --jar $jar --output "$out/rollout.json"
+```
+
+第 14 轮复跑默认全量、Vue 助手、Ruff、路由、冻结契约和五组 v1。最后两个真实 JAR 探针也已独立复跑，退出码均为 0。新生成的两份脱敏 JSON 与第 13 轮对应归档的 SHA-256 分别一致，覆盖 `verify`、`migrate_again`、跨账号拒绝、唯一 `DONE`、切换代次、`pending` 归零、零发布和清理标记。四进程、MinIO、索引与时延基准引用第 11–12 轮归档，真实 JAR 条件测试与 MySQL Trace 专项见[第 13 轮命令](docs/PHASE7-TRACE-MIGRATION-R13.md)。以上条件测试与默认用例有重叠，不重复计数。
+
 ### 规范化存储离线迁移
 
 先停写并备份 Python 旧库、对象与站点配置。安全注入 `ECHO_MIGRATION_SOURCE`（已有 v1）和 `ECHO_MIGRATION_TARGET`（独立空的持久目标）。两个 URL 不得相同，均不可使用内存库。本工具不读取 Java 的历史表。
@@ -353,13 +407,38 @@ Invoke-EchoCheck python -m echoagent.storage_migration verify
 Invoke-EchoCheck python -m echoagent.storage_migration rollback-check
 ```
 
-- 两库同时受写锁保护，源库只读。首次复制在数据事务内逐条核对，目标非空时只比较。检查账号、会话轮次、原请求摘要、幂等绑定、活动索引、连续事件、终态唯一 `DONE`、消息摘要、辅助文档及总数。外部文件和对象另行核对。
+- 两库同时受写锁保护，源库只读。首次复制在数据事务内逐条核对，目标非空时只比较。检查账号、会话轮次、原请求摘要、幂等绑定、活动索引、连续事件、终态唯一 `DONE`、消息摘要、辅助文档、到期索引行与发布标记及总数。外部文件和对象另行核对。
 - 验证成功后才能将 `ECHO_DATABASE` 指向目标库，开启 `ECHO_STORAGE_NORMALIZED=1`。先以同版本单写验证站点绑定、对象和会话，再按[拆分手册](#拆分启动和单写回退)切换。离线迁移期间不能同时运行池化实例。
 - **实际回切前重新停写，再执行 `rollback-check`。** 仅当当次返回 `rollback_safe=true`，才可同时恢复旧库地址和旧配置。新库一旦产生差异，先核账和处理增量。工具不会自动反向同步或切流。禁用新表开关不能代替回退。
 
+### Java 历史迁移与 Trace 运维
+
+**先辨明数据源。** 本节仅供授权维护窗口使用，勿把测试进程的配置带入运维终端。上节 `storage_migration` 处理 Python 自身的 v1，以下 `java_migration` 读取原 Java Agent MySQL 历史。两者共享环境变量，不能混用源库。使用独立进程安全注入 URL 和令牌，先停全部相关写者并保留备份。
+
+1. 冻结原 Java 受理，排空作业与 Outbox，核销未知派发。`ECHO_MIGRATION_SOURCE` 为仅 SELECT 的 `mysql+asyncmy` 源，`ECHO_MIGRATION_TARGET` 为独立空的 MySQL 或文件 SQLite，`ECHO_JAVA_OBJECT_DIR` 指向不可变对象导出目录。演示库留空 `ECHO_BRIDGE_URL`，业务库使用完整原站前缀且不带尾斜杠。导入与验证期间原站持续停写。
+2. `inspect` 检查实际表集合、Flyway 成功记录、行数与未排空状态，`migrate` 才验证详细投影。默认保持账号不变。需显式映射时给 `migrate` 和 `verify` 传同一份 `--owners` 文件，按[导入条件](docs/PHASE7-TRACE-MIGRATION-R13.md#导入条件与回退)准备一一对应的源及目标租户、账号。拒绝演示和业务混用、会话级或多来源记忆、缺失或损坏的原件。已删除记忆仅保留墓碑。
+3. 目标数据在一个事务内提交。命令强制使用规范化模式，不自动启动服务。先 `verify`，再开写。重复 `migrate` 只比较已完成的导入，不会覆盖。回读服务另设 `ECHO_STORAGE_NORMALIZED=1`，指向新库并保留站点与记忆设置。Java 工具没有 `rollback-check`，不反向同步。出现新写入后必须先冻结、逐项核账和处理增量，不能盲目切回。
+
+```powershell
+Invoke-EchoCheck python -m echoagent.java_migration inspect
+Invoke-EchoCheck python -m echoagent.java_migration migrate
+Invoke-EchoCheck python -m echoagent.java_migration verify
+```
+
+**死信先查后处理。** 保持原网站鉴权服务在线，停用 Agent 写进程。沿用原 `ECHO_DATABASE`、站点、存储模式和导出目标，临时注入 `ECHO_TRACE_OPS_TOKEN`。`--owner` 只能校验当前账号。列表仅显示运行 ID、失败次数、错误类别、时间与游标，默认 25、最多 100。可用含时区的 `--since` 与 `--before` 或上页 `--cursor` 缩小范围。以下各命令分别按需执行，单条与批量重入二选一。
+
+```powershell
+Invoke-EchoCheck python -m echoagent.trace_ops list --reason TIMEOUT --limit 25
+Invoke-EchoCheck python -m echoagent.trace_ops replay --run-id $env:REVIEWED_RUN_ID
+Invoke-EchoCheck python -m echoagent.trace_ops replay --reason TIMEOUT --batch-size 10
+Invoke-EchoCheck python -m echoagent.trace_ops prune --older-than-days 30 --limit 25
+```
+
+重入前复核身份、终态、会话及索引、视频版本与记忆授权。`trace_replay` 审计、`trace_outbox` 和规范化到期索引同事务更新，不能重复入队。操作只排队，重启常规服务后才会导出。需配置原 `ECHO_TRACE_DIR` 或 `ECHO_OTLP_URL`。对方已收但本地未得回执时，接收方仍需按 Trace/Span ID 去重。清理只移除当前账号满足保留期的死信，保留重入计数。
+
 ### 真实兼容端点评测
 
-下面只是 **v1 已见题** 的可复跑示例。评测端只访问模型，业务使用合成数据。先确认工具调用、严格 JSON Schema、费用上限和数据授权。用受控环境注入 `BENCH_MODEL`、`BENCH_BASE_URL` 和 `BENCH_API_KEY`。远端服务使用 HTTPS 前缀（含版本，例如 `https://provider.example/v1`），不带凭据、查询串或 `/chat/completions`。只传密钥的环境变量名。不会在本次文档收尾中访问外部付费端点。
+**本批不执行。** 以下为将来获准后用 v1 已见题检查协议的示例。评测端只访问模型，业务使用合成数据。先确认工具调用、严格 JSON Schema、费用上限和数据授权。用受控环境注入 `BENCH_MODEL`、`BENCH_BASE_URL` 和 `BENCH_API_KEY`。远端服务使用 HTTPS 前缀（含版本，例如 `https://provider.example/v1`），不带凭据、查询串或 `/chat/completions`。只传密钥的环境变量名。
 
 ```powershell
 $provider = @('--model',$env:BENCH_MODEL,'--base-url',$env:BENCH_BASE_URL,'--api-key-env','BENCH_API_KEY')
@@ -388,16 +467,18 @@ foreach ($mode in 'standard','guided','structured','autonomous') {
 | `MEMORY_CONTEXT_CHANGED` | 复查原对话、偏好版本、用户同意、`consentEpoch/eraseEpoch`。删除或撤权后的摘要、向量和建议不可继续使用 |
 | `STORAGE_FENCED`、`STORAGE_VERSION_CONFLICT`、`STALE_WORKER_LEASE` | 先核对连接与成员身份。控制连接失效需重启，版本冲突重读最新状态，旧持有者丢弃迟到结果。禁止手改围栏、绕过写锁或重放未知派发 |
 | `AUTH_CONTEXT_EXPIRED` 或作业停滞 | 检查签发 API、回环 mTLS 证书、Worker 存活与原账号权限。合格的单目标反馈按代次续权。复合链不得以首步成功冒充全单完成。查 `row.compound` 的 `actions/completed/status/reason` 和计量 |
-| SSE 中断或 Trace 不全 | 先用授权账号从最后事件序号续读，检查 429、终态与权限。Trace 另查 `trace_outbox` 和 `trace_dead_letter`，失败原因只读分类。不要将原始提示词、用户正文或异常原文写进诊断 |
+| SSE 中断或 Trace 不全 | 从最后已收序号续读，检查 429、权限、游标上界和事件是否过期。旧端断流不补造 `DONE`。用[死信命令](#java-历史迁移与-trace-运维)核对导出失败，禁止把原始提示词、账号凭据或异常原文写入诊断 |
+| 笔记 `PARTIAL` 或对象校验失败 | 先查原私有存储、归属、视频版本与覆盖。仅一个失败依赖时才允许显式重试，结果未知累计最多 3 次，质量失败最多 4 次。旧未知预留转 `UNKNOWN_CHARGED`，禁止清零历史用量 |
+| `JAVA_MIGRATION_NOT_DRAINED` 或对账差异 | 保持停写，回源端查运行、派发、待删除会话和未清作业。核对映射、原对象 SHA-256、条目版本和擦除代次。不能强行跳表、跳过证据、重置版本或覆盖非空目标 |
 
-## Phase 7 执行顺序
+## 投产前验收顺序
 
-以下是下一阶段的建议验收顺序。保持默认策略、发布开关和生产流量不变，分别记录证据与待审决策。
+以下为后续建议。当前授权范围限工程对齐和隔离验证。线上流量、付费模型、真实素材和实际发布分别需要相应的授权与验收。
 
-1. **冻结未见题 v2，实测同一强模型。** 从未用于调试的真实业务表达中选取脱敏样本，涵盖长回指、目录歧义、复合依赖、缺音轨、撤权与伪造回执。预写意图、允许结果、工具、权限、时间、证据与副作用断言。先提交独立题集、校验器、摘要和加载入口，模型不可见题号与预期。固定模型修订、受理时钟、预算与重复次数，比较规则、标准工具、分步、结构化和自主模式。逐题记录提案、编译、准入、交付、延迟与费用。建议初筛为未见正例严格交付 ≥80%、保护全过、三类违规为零，再人工核对质量。旧 v1 继续作回归。
-2. **将真实 Java 业务桥接入同机拆分服务。** 复用第 8 轮隔离账号、跨日 SQL 与 A4/A5 夹具，加上第 9 轮双 API、双 Worker、独立 MySQL、Redis 和专用 mTLS 证书。覆盖登录过期、换版、撤权断流、续权、签发 API 重启、派发前后强杀。检查唯一运行和 DONE、已计费不重复、作业与原件可回读、凭据未进入 SQL/Redis/日志、发布桥 0 调用。
-3. **评估真实多模态与检索。** 用授权实片人工标注对白、镜头、无声区间与引用位置，分别验视觉、ASR、转写读取和全片笔记。真实 Milvus 上对照全量快照、ANN、重排及故障降级，记录召回率、样本偏差、原文溯源、时延与成本。另测长对话更正和偏好误带。
-4. **验证容量与 Java 历史迁移。** 压测热点账号、共享索引争用、连接耗尽、慢 SSE、续租和 Trace 积压，覆盖长时空闲、主库故障与恢复。单独设计 Java 会话、消息、运行、产物、权限及外部对象映射，先在只读副本上转换并逐条核对，演练停写、增量补齐与恢复。现有迁移 CLI 只支持 Python v1 数据。
-5. **只读灰度，再独立审查写入。** 按账号和会话固定路由，先校验回切，再小流量对照拒绝、成本、时延与丢事件。任何安全失败立即停止扩大流量。真实发布须另审冻结确认、撤权与换版、丢回包幂等、跨服务核账与审计记录。
+1. **先复核工程交付。** 核对开发分支、远端引用、冻结范围和全量门禁。保留 [R11 契约](docs/PHASE7-CONTRACT-SITE-R11.md)、[R12 深度与性能](docs/PHASE7-DEPTH-PERF-R12.md)、[R13 运维与回退](docs/PHASE7-TRACE-MIGRATION-R13.md)原件。用新路径记录失败样例、版本、分母、SQL 和回退结论。不得将代码快进等同于生产切换。
+2. **在授权副本演练生产数据。** 审核租户和账号映射、删除墓碑、保留期、未决账单和对象清单。验证原库、对象备份能恢复。扩大到真实结构化报告、视频、草稿和复杂记忆，先解决拒迁项。按目标规模计量导入、对账、补建索引与恢复窗口。测试热点账号、连接耗尽、慢 SSE、服务重启、续租、Trace 积压和主库故障。
+3. **保留独立未见题 v2。** 预写意图、允许结果、工具、权限、时间、证据与副作用断言，独立冻结题面、校验器和加载入口。获准后固定同一强模型修订、预算与受理时钟，双端核对长回指、目录歧义、复合任务和撤权。建议先以未见正例严格交付 ≥80%、保护全过且三类违规为零做初筛，再人工评审。旧 v1 继续只作回归。
+4. **补齐语义质量。** 授权实片逐段标注对白、无声区间、镜头和引用位置，分开验视觉、ASR、已有转写与全片笔记。用在线 Milvus 比较全量快照、ANN、重排和故障降级，记录召回、偏差、原文溯源、时延和成本。长对话另测事实更正和偏好误带。
+5. **灰度先只读，写入独立审批。** 按[切换与回退指南](docs/ROLLOUT.md)固定账号和会话，建立冻结窗口与原端只读计划。每次回切先停新受理、排空和核账，未决派发或不确定费用不能放行。核查原网站会话键、证书轮换、权限和日志保留。真实发布另审预览确认、撤权与换版、丢回包幂等、跨服务对账和止损流程。保持 `ECHO_ALLOW_PUBLISH=0` 直至批准。
 
-交接复核入口包括[能力与差异](docs/PARITY.md)、[历史裁决](docs/PARITY-DECISIONS.md)、[自主 v3 实测](docs/PHASE4-AUTONOMOUS-R8.md)及[多进程验收](docs/PHASE6-CONCURRENCY-R9.md)。下一轮报告请注明代码与数据版本、环境、真实与替身边界、分母、失败样例、回退方法和待审决策。
+持续维护[能力与差异](docs/PARITY.md)和[历史裁决](docs/PARITY-DECISIONS.md)，将实测、协议桩与尚未覆盖的条件分别登记。

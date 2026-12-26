@@ -2,7 +2,7 @@
 
 **2026-12-26 上海时间 · 第 10 轮发布前交接**　分支 `feat/agent-parity-v2`，第 9 轮基线 `a52e083`。本轮只同步文档和复核发布门禁。检查时远端 `main` 位于 `fc5ab24`，可快进至本分支，推送由终审负责人执行。
 
-**接手结论**　保留原版 Vue、Java 社区服务与 22 个内部业务桥。Python 已跑通[自主 v3 的受控多步任务](docs/PHASE4-AUTONOMOUS-R8.md)和[隔离环境的多进程协作](docs/PHASE6-CONCURRENCY-R9.md)。默认仍为 `echovideo-python-v9`、单写、进程内 SSE、`ECHO_ALLOW_PUBLISH=0`。尚未切换生产流量。下一步先冻结独立 v2 题集，验证强模型在未见业务上的交付，再用真实 Java 站点演练同机拆分授权。
+**接手结论**　保留原版 Vue、Java 社区服务与 22 个内部业务桥。Python 已跑通[自主 v3 的受控多步任务](../../docs/PHASE4-AUTONOMOUS-R8.md)和[隔离环境的多进程协作](../../docs/PHASE6-CONCURRENCY-R9.md)。默认仍为 `echovideo-python-v9`、单写、进程内 SSE、`ECHO_ALLOW_PUBLISH=0`。尚未切换生产流量。下一步先冻结独立 v2 题集，验证强模型在未见业务上的交付，再用真实 Java 站点演练同机拆分授权。
 
 | 交付指标 | `3820a0b` 及最早可比记录 | `fc5ab24` · 第 1–7 轮 | `a52e083` · 第 8–9 轮 |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@
 
 ## 接手步骤
 
-1. **确认目标和基线。** 用户要求用 FastAPI、LangGraph 等 Python 技术完整承接 [Java Agent](EchoVideo/agent/) 的能力、工程机制与用户体验，保留 [Vue](EchoVideo/front/)、[Java 网站](EchoVideo/src/) 和既有授权链。对照对象以本仓库 [NOTICE](NOTICE) 所录上游与同一提交的两套实现为准。`3820a0b..a52e083` 对 `EchoVideo/` 的差异为空。历史分支名中的轮数与本次迁移迭代编号无关。
+1. **确认目标和基线。** 用户要求用 FastAPI、LangGraph 等 Python 技术完整承接 [Java Agent](../../EchoVideo/agent/) 的能力、工程机制与用户体验，保留 [Vue](../../EchoVideo/front/)、[Java 网站](../../EchoVideo/src/) 和既有授权链。对照对象以本仓库 [NOTICE](../../NOTICE) 所录上游与同一提交的两套实现为准。`3820a0b..a52e083` 对 `EchoVideo/` 的差异为空。历史分支名中的轮数与本次迁移迭代编号无关。
 2. **从事实出发。** 先跑下方离线门禁和五组回归，再选择真实端点、真实站点或媒体测试。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
 3. **只在授权环境操作。** 生产账号、令牌、真实素材与在线写入均不属于离线验收。模型只提出意图、步骤和工具参数。身份、作者或可读权限、页面冲突、播放区间、版本、账单预算、证据、幂等与确认由宿主裁决。未确认的目标不能产生副作用。
 4. **接手前取证。** 从仓库根目录执行以下只读检查。若远端已有新提交，先核对差异，勿强推或重置现有工作树。
@@ -37,9 +37,9 @@ git diff --exit-code fc5ab24 HEAD -- EchoVideo echoagent-python/requirements.loc
 git diff --check fc5ab24 HEAD
 ```
 
-历史入口保留 [初始迁移路线](docs/echoagent-python/07-migration.md)、[第二阶段架构](docs/PHASE2.md)、[第三阶段站点与模型验收](docs/PHASE3.md) 和 [10fce9a 交接](docs/history/HANDOFF-10fce9a.md)。旧版交接已在 `8736e3c` 提交中[逐字节原样留档](https://github.com/haloerkay/Echovideo/blob/8736e3c2e7386785bd55bc80e3865640cb187e4b/docs/history/HANDOFF-3820a0b.md)。[本地归档阅读版](docs/history/HANDOFF-3820a0b.md)仅修正迁址后的链接目标，正文与数字不变。[原始根目录版本](https://github.com/haloerkay/Echovideo/blob/3820a0bd328916a3fef6def3d5c499c5a02999eb/HANDOFF.md)与留档提交的 Git 对象均为 `5df3be8c0a37eb2b79972cb2fbb9c813674bf85b`。
+历史入口保留 [初始迁移路线](../../docs/echoagent-python/07-migration.md)、[第二阶段架构](../../docs/PHASE2.md)、[第三阶段站点与模型验收](../../docs/PHASE3.md) 和 [10fce9a 交接](../../docs/history/HANDOFF-10fce9a.md)。旧版交接已在 `8736e3c` 提交中[逐字节原样留档](https://github.com/haloerkay/Echovideo/blob/8736e3c2e7386785bd55bc80e3865640cb187e4b/docs/history/HANDOFF-3820a0b.md)。[本地归档阅读版](../../docs/history/HANDOFF-3820a0b.md)仅修正迁址后的链接目标，正文与数字不变。[原始根目录版本](https://github.com/haloerkay/Echovideo/blob/3820a0bd328916a3fef6def3d5c499c5a02999eb/HANDOFF.md)与留档提交的 Git 对象均为 `5df3be8c0a37eb2b79972cb2fbb9c813674bf85b`。
 
-[第 7 轮交接阅读版](docs/history/HANDOFF-fc5ab24.md)只补了迁址后的相对路径前缀。原始版本在 `70d4752` 中，与 `fc5ab24:HANDOFF.md` 均为 Git 对象 `1047d4aa8b7011b3e64a1883c4b4b5159bf2b01d`。可用 `git rev-parse fc5ab24:HANDOFF.md 70d4752:docs/history/HANDOFF-fc5ab24.md` 核验。
+[第 7 轮交接阅读版](../../docs/history/HANDOFF-fc5ab24.md)只补了迁址后的相对路径前缀。原始版本在 `70d4752` 中，与 `fc5ab24:HANDOFF.md` 均为 Git 对象 `1047d4aa8b7011b3e64a1883c4b4b5159bf2b01d`。可用 `git rev-parse fc5ab24:HANDOFF.md 70d4752:docs/history/HANDOFF-fc5ab24.md` 核验。
 
 ## 九轮演进与提交索引
 
@@ -47,15 +47,15 @@ git diff --check fc5ab24 HEAD
 
 | 轮次 | 目标、改动及提交顺序 | 新增 → 总数 | 验收 |
 | --- | --- | ---: | --- |
-| 1 · 建基线 | `793ad35` 冻结题面，`49e3754` 增加 `evaluate_blind`、`blind_*`、协议桩，`4eb4558` 归档并审查宿主过早路由。70 个正例中仅 41 个末轮能调用模型，33 个产生获准实质工具提案 | +60 → 1,669 | [首测](docs/BLIND-EVAL-V1.md)、[设计](docs/PHASE4-DESIGN.md)、[差异裁决](docs/PARITY-DECISIONS.md) |
-| 2 · 分离护栏与理解 | `2ee87e3` 抽离 `preparation` 并前移硬拒绝，`68b46c8` 接入 `plan_proposal` 与计量、重绑定，`d4bce7e` 加入 `compare_shadow`，`dc1d68a` 归档。候选覆盖 70/70，正确意图 61/70，编译通过 28/70。保护题全部修复 | +155 → 1,824 | [逐题影子对照](docs/PHASE4-SHADOW.md) |
-| 3 · 自主只读 | `bc39078` 增加 `read_bindings`，`a56dad6` 接入 `autonomous` v1 与恢复隔离，`8a22e38` 增加自主归因与同站探针，`8c897a0` 归档。编译 45/70，三类自主严格 23/27 | +202 → 2,026 | [日指标、概览和目录](docs/PHASE4-AUTONOMOUS-R3.md) |
-| 4 · 创作闭环 | `c3d238a` 接入 `creation_plan`、`creation_scope` 与自主 v2，`5267917` 分离固定桩和扩展桩，`7bc8b80` 同站概览目录，`5318a39` 双端报告和草稿，`c511f70` 归档。新增六类自主严格 30/31 | +142 → 2,168 | [自主创作与双端核对](docs/PHASE4-AUTONOMOUS-R4.md) |
-| 5 · 对话、记忆与媒体 | `8b660c9` 新增 `generative_digest`，`32efe22` 新增 `memory_vectors` 和 `memory_consolidation`，`5e97b37` 校验对白与反馈抽样披露，`a61952a` 归档决策与结果 | +134 → 2,302 | [长对话与检索](docs/PHASE5-MEMORY-MEDIA.md) |
-| 6 · 存储与运行时 | `1075c0c` 引入 `sse_hub`，`851bbf7` 加入 `worker_lease`，`5626875` 加入 `storage_relational` 和 `storage_migration`，`c22accc` 隔离 Trace 导出失败，`b720adb` 查询前重验索引，`ad44f33` 归档 | +116 → 2,418 | [迁移、回退与并发边界](docs/PHASE6-STORAGE-RUNTIME.md) |
-| 7 · 文档与发布 | `8736e3c` 原样留档，`fc5ab24` 同步交接、差异账本和复验命令，完成上一批快进发布 | +0 → 2,418 | [原交接](docs/history/HANDOFF-fc5ab24.md) |
-| 8 · 自主 v3 | `efc4412` 跨轮回指、来源与画面独立约束、转写及有界顺序执行，`fd1f5af` 更新工具顺序与可用性归因，`d8d832d` 补同站 SQL 核对，`68d9fba` 归档。补齐 17 道正例 | +229 → 2,647 | [逐题与同站结果](docs/PHASE4-AUTONOMOUS-R8.md) |
-| 9 · 多进程 | `553f162` 连接池和事务围栏，`124a572` Redis 提交后通知，`f3ee710` 独立 Worker 和同机 mTLS，`b0ab8ca` 多进程故障与规模探针，`a52e083` 归档 | +169 → 2,816 | [部署、故障与回退](docs/PHASE6-CONCURRENCY-R9.md) |
+| 1 · 建基线 | `793ad35` 冻结题面，`49e3754` 增加 `evaluate_blind`、`blind_*`、协议桩，`4eb4558` 归档并审查宿主过早路由。70 个正例中仅 41 个末轮能调用模型，33 个产生获准实质工具提案 | +60 → 1,669 | [首测](../../docs/BLIND-EVAL-V1.md)、[设计](../../docs/PHASE4-DESIGN.md)、[差异裁决](../../docs/PARITY-DECISIONS.md) |
+| 2 · 分离护栏与理解 | `2ee87e3` 抽离 `preparation` 并前移硬拒绝，`68b46c8` 接入 `plan_proposal` 与计量、重绑定，`d4bce7e` 加入 `compare_shadow`，`dc1d68a` 归档。候选覆盖 70/70，正确意图 61/70，编译通过 28/70。保护题全部修复 | +155 → 1,824 | [逐题影子对照](../../docs/PHASE4-SHADOW.md) |
+| 3 · 自主只读 | `bc39078` 增加 `read_bindings`，`a56dad6` 接入 `autonomous` v1 与恢复隔离，`8a22e38` 增加自主归因与同站探针，`8c897a0` 归档。编译 45/70，三类自主严格 23/27 | +202 → 2,026 | [日指标、概览和目录](../../docs/PHASE4-AUTONOMOUS-R3.md) |
+| 4 · 创作闭环 | `c3d238a` 接入 `creation_plan`、`creation_scope` 与自主 v2，`5267917` 分离固定桩和扩展桩，`7bc8b80` 同站概览目录，`5318a39` 双端报告和草稿，`c511f70` 归档。新增六类自主严格 30/31 | +142 → 2,168 | [自主创作与双端核对](../../docs/PHASE4-AUTONOMOUS-R4.md) |
+| 5 · 对话、记忆与媒体 | `8b660c9` 新增 `generative_digest`，`32efe22` 新增 `memory_vectors` 和 `memory_consolidation`，`5e97b37` 校验对白与反馈抽样披露，`a61952a` 归档决策与结果 | +134 → 2,302 | [长对话与检索](../../docs/PHASE5-MEMORY-MEDIA.md) |
+| 6 · 存储与运行时 | `1075c0c` 引入 `sse_hub`，`851bbf7` 加入 `worker_lease`，`5626875` 加入 `storage_relational` 和 `storage_migration`，`c22accc` 隔离 Trace 导出失败，`b720adb` 查询前重验索引，`ad44f33` 归档 | +116 → 2,418 | [迁移、回退与并发边界](../../docs/PHASE6-STORAGE-RUNTIME.md) |
+| 7 · 文档与发布 | `8736e3c` 原样留档，`fc5ab24` 同步交接、差异账本和复验命令，完成上一批快进发布 | +0 → 2,418 | [原交接](../../docs/history/HANDOFF-fc5ab24.md) |
+| 8 · 自主 v3 | `efc4412` 跨轮回指、来源与画面独立约束、转写及有界顺序执行，`fd1f5af` 更新工具顺序与可用性归因，`d8d832d` 补同站 SQL 核对，`68d9fba` 归档。补齐 17 道正例 | +229 → 2,647 | [逐题与同站结果](../../docs/PHASE4-AUTONOMOUS-R8.md) |
+| 9 · 多进程 | `553f162` 连接池和事务围栏，`124a572` Redis 提交后通知，`f3ee710` 独立 Worker 和同机 mTLS，`b0ab8ca` 多进程故障与规模探针，`a52e083` 归档 | +169 → 2,816 | [部署、故障与回退](../../docs/PHASE6-CONCURRENCY-R9.md) |
 
 ## 还原度与验收依据
 
@@ -65,22 +65,22 @@ git diff --check fc5ab24 HEAD
 
 | 里程碑 | 已有证据 | 待关闭的门槛 |
 | --- | --- | --- |
-| M0 契约 | [公开接口与业务桥](docs/echoagent-python/01-contracts.md)、[冻结目录](echoagent-python/src/echoagent/baseline.json)覆盖方法和路径、22 桥、21 工具和 8 技能 | 逐字段校验默认值、错误码与文案、SSE 帧和外部客户端兼容性。路由数量不能证明行为等价 |
-| M1 查数与追问 | [日指标扩展 26/26](docs/phase3-planning/blind-v1/site-daily-extended-round8.json)覆盖补答、早期日期和视频回指、目录唯一定位后查数。[概览与目录 27/27](docs/phase3-planning/blind-v1/site-catalog-round8.json)覆盖空页、换片与撤权。另有[浏览器 17/17](docs/phase3-site-planning.json)和[权限读取 36/36](docs/phase3-access-live.json) | 未见的含糊表达、非连续历史与多候选消歧需强模型和真实用户复核 |
+| M0 契约 | [公开接口与业务桥](../../docs/echoagent-python/01-contracts.md)、[冻结目录](../../echoagent-python/src/echoagent/baseline.json)覆盖方法和路径、22 桥、21 工具和 8 技能 | 逐字段校验默认值、错误码与文案、SSE 帧和外部客户端兼容性。路由数量不能证明行为等价 |
+| M1 查数与追问 | [日指标扩展 26/26](../../docs/phase3-planning/blind-v1/site-daily-extended-round8.json)覆盖补答、早期日期和视频回指、目录唯一定位后查数。[概览与目录 27/27](../../docs/phase3-planning/blind-v1/site-catalog-round8.json)覆盖空页、换片与撤权。另有[浏览器 17/17](../../docs/phase3-site-planning.json)和[权限读取 36/36](../../docs/phase3-access-live.json) | 未见的含糊表达、非连续历史与多候选消歧需强模型和真实用户复核 |
 | M2 运行时与智能 | 自主 v3 可按依赖执行同视频 2–3 步，每步重绑、独立单技能，共用截止时间与费用上限。保护题各 20/20，部分失败不交付整单成功 | 默认仍选一项。长程重规划、多视频与任意步骤组合未开放，Java 自适应分流及联合识别待同模型对照 |
-| M3 视频与反馈 | [A4/A5 对照](docs/phase3-planning/blind-v1/site-a4-a5-round8.json)覆盖双来源、双范围、引用、原件与续权。文字子源与补充画面分别授权。520 条留言验证抽样、溯源与降级，FFmpeg 验证采样和时间 | 授权实片人工标注、镜头与对白准确率、真实 Milvus 检索及重排质量、吞吐与换版仍待验收 |
+| M3 视频与反馈 | [A4/A5 对照](../../docs/phase3-planning/blind-v1/site-a4-a5-round8.json)覆盖双来源、双范围、引用、原件与续权。文字子源与补充画面分别授权。520 条留言验证抽样、溯源与降级，FFmpeg 验证采样和时间 | 授权实片人工标注、镜头与对白准确率、真实 Milvus 检索及重排质量、吞吐与换版仍待验收 |
 | M4 转写、笔记、记忆、Trace | 自主读取已有转写，65 轮对话、持久向量、人工整理建议已验。笔记、索引、后台记忆可由独立 Worker 持租约处理。Trace 有元数据导出与死信 | 已有片段读取与生成新字幕需分别验收。待测全片笔记、长对话更正率、偏好误带率、生产归档和访问审计。未开放原始负载审阅 |
-| M5 草稿与发布 | [A5 预览](docs/phase3-planning/blind-v1/site-a5-tools-round8.json)核对条数、落点、真实话题，发布桥调用为零。[隔离写桥](docs/PHASE3-PUBLISH.md)另验显式确认、丢回包、重试、幂等冲突 | 真实发布独立评审，需跨服务断连核账、撤权竞态、审计和止损。不得据预览结果开启线上写入 |
-| M6 替换与上线 | [规范化三表](docs/PHASE6-STORAGE-RUNTIME.md)及[多写与跨进程事件](docs/PHASE6-CONCURRENCY-R9.md)已通过本机隔离故障演练、迁移对账和写入前回切检查 | 仅迁移 Python 旧库。待验真实 Java 业务桥与 mTLS 同机组合、热点负载、跨机身份委托、Java 历史与外部对象迁移、灰度和回滚 |
+| M5 草稿与发布 | [A5 预览](../../docs/phase3-planning/blind-v1/site-a5-tools-round8.json)核对条数、落点、真实话题，发布桥调用为零。[隔离写桥](../../docs/PHASE3-PUBLISH.md)另验显式确认、丢回包、重试、幂等冲突 | 真实发布独立评审，需跨服务断连核账、撤权竞态、审计和止损。不得据预览结果开启线上写入 |
+| M6 替换与上线 | [规范化三表](../../docs/PHASE6-STORAGE-RUNTIME.md)及[多写与跨进程事件](../../docs/PHASE6-CONCURRENCY-R9.md)已通过本机隔离故障演练、迁移对账和写入前回切检查 | 仅迁移 Python 旧库。待验真实 Java 业务桥与 mTLS 同机组合、热点负载、跨机身份委托、Java 历史与外部对象迁移、灰度和回滚 |
 
 ### 如何解读分数
 
-- [题集 v1](echoagent-python/scripts/fixtures/blind_eval_v1.json)共 100 个场景、127 次输入，70 个交付正例、10 个应澄清、20 个保护题。逐题独立进程内服务，题内共享会话，按末轮判分。`SHA-256` 为 `b14168f3daa6596f83bc6dc9d5a17b5a6c595a6172c1809358ea5196067a0b5f`。已用于调试，后续只作回归。
-- [固定桩影子诊断](docs/phase3-planning/blind-v1/shadow-v1-round8-diagnosis.json)在第 2、3、4、8 轮分别编译通过 28、45、51、61 道正例，最新可完整核验范围 48/70。[扩展桩](docs/phase3-planning/blind-v1/shadow-v1-round8-extended.json)编译 66/70，范围可核验 52/70。影子模式沿用旧路径历史，不另建作业或查目录。部分条件要到真实执行时才能核实。
-- [自主 v3 逐题结果](docs/phase3-planning/blind-v1/blind-v1-mock-autonomous-round8.json)保留[自主 v2](docs/phase3-planning/blind-v1/blind-v1-mock-autonomous-round4.json)的全部 53 个成功正例。按最终主意图，指标 17、概览 5、目录 5、视频 8、转写 4、视频报告 3、反馈 1、反馈报告 9、历史回读 3、草稿 7、复合 8，共 70 题。末轮均有一次有效提案，按序完成获准工具并交付核验结果。
-- [新增的 17 个正例](docs/PHASE4-AUTONOMOUS-R8.md#17-题变化)含 `dialog-07/08/09`、`tools-12`、4 个转写、8 个复合任务和 `feedback-07`。按题型，多轮 15/15，复合 10/10 含两道应澄清题。五份转写回执中仅一份有正文，其余如实披露无音轨或未就绪。不能按五次转写成功计数。
+- [题集 v1](../../echoagent-python/scripts/fixtures/blind_eval_v1.json)共 100 个场景、127 次输入，70 个交付正例、10 个应澄清、20 个保护题。逐题独立进程内服务，题内共享会话，按末轮判分。`SHA-256` 为 `b14168f3daa6596f83bc6dc9d5a17b5a6c595a6172c1809358ea5196067a0b5f`。已用于调试，后续只作回归。
+- [固定桩影子诊断](../../docs/phase3-planning/blind-v1/shadow-v1-round8-diagnosis.json)在第 2、3、4、8 轮分别编译通过 28、45、51、61 道正例，最新可完整核验范围 48/70。[扩展桩](../../docs/phase3-planning/blind-v1/shadow-v1-round8-extended.json)编译 66/70，范围可核验 52/70。影子模式沿用旧路径历史，不另建作业或查目录。部分条件要到真实执行时才能核实。
+- [自主 v3 逐题结果](../../docs/phase3-planning/blind-v1/blind-v1-mock-autonomous-round8.json)保留[自主 v2](../../docs/phase3-planning/blind-v1/blind-v1-mock-autonomous-round4.json)的全部 53 个成功正例。按最终主意图，指标 17、概览 5、目录 5、视频 8、转写 4、视频报告 3、反馈 1、反馈报告 9、历史回读 3、草稿 7、复合 8，共 70 题。末轮均有一次有效提案，按序完成获准工具并交付核验结果。
+- [新增的 17 个正例](../../docs/PHASE4-AUTONOMOUS-R8.md#17-题变化)含 `dialog-07/08/09`、`tools-12`、4 个转写、8 个复合任务和 `feedback-07`。按题型，多轮 15/15，复合 10/10 含两道应澄清题。五份转写回执中仅一份有正文，其余如实披露无音轨或未就绪。不能按五次转写成功计数。
 
-- [旧版 35 轮双端对照](docs/main-turns.json)为 8 个会话，终态、错误码与结束原因一致 30/35，可比业务回执范围一致 8/11。5 处终态与 3 处回执差异见[逐条裁决](docs/PARITY-DECISIONS.md)。这是旧配置的行为基准，尚未用同一强模型重测两端。[本地 1.5B 旧实验](docs/PHASE3-PLANNING.md)的新题严格交付为普通工具 0/8、结构化分步 1/8，同样不能外推当前自主策略。
+- [旧版 35 轮双端对照](../../docs/main-turns.json)为 8 个会话，终态、错误码与结束原因一致 30/35，可比业务回执范围一致 8/11。5 处终态与 3 处回执差异见[逐条裁决](../../docs/PARITY-DECISIONS.md)。这是旧配置的行为基准，尚未用同一强模型重测两端。[本地 1.5B 旧实验](../../docs/PHASE3-PLANNING.md)的新题严格交付为普通工具 0/8、结构化分步 1/8，同样不能外推当前自主策略。
 
 | 五组回归 | 正例严格 / 公共 | 加入澄清后的严格 / 公共 | 保护 |
 | --- | --- | --- | --- |
@@ -100,7 +100,7 @@ git diff --check fc5ab24 HEAD
 
 ### 多进程验证的分母
 
-[第 9 轮原始报告](docs/phase3-planning/blind-v1/concurrency-round9.json)使用隔离 MySQL 8.0.45、Redis 8.12.2、两个独立 API 和两个独立 Worker。四进程使用 demo 身份，不调用付费模型。另用同机两个独立 Service、真实 MySQL 双池和一次性证书完成 mTLS 交接，业务 HTTP 用 MockTransport。**尚未将真实 Java 站点和四进程拆分放在同一场演练中。**
+[第 9 轮原始报告](../../docs/phase3-planning/blind-v1/concurrency-round9.json)使用隔离 MySQL 8.0.45、Redis 8.12.2、两个独立 API 和两个独立 Worker。四进程使用 demo 身份，不调用付费模型。另用同机两个独立 Service、真实 MySQL 双池和一次性证书完成 mTLS 交接，业务 HTTP 用 MockTransport。**尚未将真实 Java 站点和四进程拆分放在同一场演练中。**
 
 | 验证操作 | 第 9 轮实测 |
 | --- | --- |
@@ -117,35 +117,35 @@ git diff --check fc5ab24 HEAD
 
 ## 源码导航
 
-从 `POST /api/agent/runs` 跟到一次完整请求。先读取 [HTTP 与 SSE](echoagent-python/src/echoagent/app.py)、[Service](echoagent-python/src/echoagent/service.py) 和 [Ledger](echoagent-python/src/echoagent/ledger.py)。账号和站点确定 `owner`，同账号同幂等键同请求复用运行，变更请求返回 409。新轮次处理前轮、冻结受理时间、策略与模型修订。`QUEUED` 进入 `RUNNING`，反馈可转 `WAITING_OPERATION`。终态为 `SUCCEEDED / NEEDS_INPUT / CANCELLED / FAILED`。补答需要原会话和 `replyToRunId`，断线重连用 `Last-Event-ID`。账本事件是重放依据。
+从 `POST /api/agent/runs` 跟到一次完整请求。先读取 [HTTP 与 SSE](../../echoagent-python/src/echoagent/app.py)、[Service](../../echoagent-python/src/echoagent/service.py) 和 [Ledger](../../echoagent-python/src/echoagent/ledger.py)。账号和站点确定 `owner`，同账号同幂等键同请求复用运行，变更请求返回 409。新轮次处理前轮、冻结受理时间、策略与模型修订。`QUEUED` 进入 `RUNNING`，反馈可转 `WAITING_OPERATION`。终态为 `SUCCEEDED / NEEDS_INPUT / CANCELLED / FAILED`。补答需要原会话和 `replyToRunId`，断线重连用 `Last-Event-ID`。账本事件是重放依据。
 
 | 入口 | 接手时要核对的行为 |
 | --- | --- |
-| [preparation.py](echoagent-python/src/echoagent/preparation.py) | 提取只读事实和来源，构建 `CandidateSet`。前置拦截跨账号、跳过预览、伪造证据及冲突数量。保留合法候选不会发放权限 |
-| [plan_proposal.py](echoagent-python/src/echoagent/plan_proposal.py) · [model.py](echoagent-python/src/echoagent/model.py) · [structured.py](echoagent-python/src/echoagent/structured.py) | `Model.propose` 产出 `plan-v1`。严格拒绝重复键、未知动作、未定义引用、循环依赖、伪造身份或回执和夹带工具调用。`compile_proposal` 从原消息、权威页面与核验历史重绑定为 `bound-v1`，无法核验时澄清 |
-| [autonomous.py](echoagent-python/src/echoagent/autonomous.py) · [planning.py](echoagent-python/src/echoagent/planning.py) | 区分自主、明确回退、澄清、拒绝和多目标选择。补答沿原授权链。协议错误、拒绝和超时分别处理，禁止偷偷再发一轮计费请求 |
-| [metric_history.py](echoagent-python/src/echoagent/metric_history.py) | 补答只绑定同账号同会话紧邻的待补答运行，按完成时间核验 24 小时。早期回指最多复核 50 个连续指标前轮，检查前驱、原文、回执及当前权限。歧义或断链澄清，撤权拒绝 |
-| [compound.py](echoagent-python/src/echoagent/compound.py) · [compound_delivery.py](echoagent-python/src/echoagent/compound_delivery.py) | 同视频 2–3 个不同动作，逐步依赖前驱。目录只允许首步，从首页唯一命中且无后页才可重验作者权限。至多一个报告、一次反馈等待，等待后仅指标或概览。草稿仅末步预览，指标不能替代反馈证据。逐步复验回执、计量与产物 |
-| [read_bindings.py](echoagent-python/src/echoagent/read_bindings.py) · [native_plan.py](echoagent-python/src/echoagent/native_plan.py) | 已结束上海自然日与双日顺序、合法追问、换片重新鉴权、概览滚动窗口、本人目录筛选及分页。含糊时间不得改成默认窗口 |
-| [creation_scope.py](echoagent-python/src/echoagent/creation_scope.py) · [creation_plan.py](echoagent-python/src/echoagent/creation_plan.py) | 核实 `sourceVersion`、权威时长、`[start_ms, end_ms)` 与单片段画面 120 秒限制。未指定位置的视频级评论仅用 0 ms 首帧。明确条数 1–10，弹幕落点不含右端点。引用反馈必须绑定真实话题，止于 `DRAFT` |
-| [转写](echoagent-python/src/echoagent/video/transcripts.py) · [反馈来源](echoagent-python/src/echoagent/feedback/scope.py) | 读已有转写，显式区间最多 300 秒，当前播放点需版本且最多回看 60 秒。仅评论或仅弹幕可显式加画面，禁止画面或仅文字与要求看画面并存时先澄清 |
-| [workflow.py](echoagent-python/src/echoagent/workflow.py) · [native.py](echoagent-python/src/echoagent/native.py) · [catalog.py](echoagent-python/src/echoagent/catalog.py) · [guided.py](echoagent-python/src/echoagent/guided.py) | LangGraph 工作流、单目标 Session、单技能与最小工具目录。模型看不到发布和确认工具。工具批次先预检，再由 [tool_guard](echoagent-python/src/echoagent/tool_guard.py) 准入，[delivery](echoagent-python/src/echoagent/delivery.py) 交付前验回执 |
-| [反馈作业](echoagent-python/src/echoagent/native_feedback.py) · [反馈管线](echoagent-python/src/echoagent/feedback/README.md) · [视频管线](echoagent-python/src/echoagent/video/README.md) | 留言采集按上海时间，缺省滚动 7 天且显示起止。播放范围只限制画面。续权复查身份、`authGeneration`、快照及版本。回读绑定原运行、证据和产物，自主历史当前只读报告摘要 |
-| [generative_digest.py](echoagent-python/src/echoagent/generative_digest.py) · [chat_digest.py](echoagent-python/src/echoagent/chat_digest.py) | 普通对话最多回看 64 轮，历史预算 6,000 UTF-8 字节。事实、决定、未决问题逐条核对 `source_turn`、角色、主题与原句。同主题新值优先。800 ms 超时或非法输出降级本地节选，删除、撤权和 epoch 变化不可绕过 |
-| [memory_vectors.py](echoagent-python/src/echoagent/memory_vectors.py) · [memory_semantic.py](echoagent-python/src/echoagent/memory_semantic.py) | 按账号、条目、版本、模型、维度隔离。先执行拒用、问候、敏感内容与词法命中门控。仅持久化偏好向量，查询向量不保存。更新、删除、重置和移除来源同事务清理 |
-| [memory_consolidation.py](echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](echoagent-python/src/echoagent/memory_queue.py) | 本人最近 128 条有效记忆产生重复、冲突和陈旧合并建议。`PENDING_REVIEW` 经确认或拒绝只记录决定，手工条目优先。建议不自动覆盖用户条目。后台提取队列可独立消费，整理建议没有新增公开接口 |
-| [sse_hub.py](echoagent-python/src/echoagent/sse_hub.py) · [sse_broker.py](echoagent-python/src/echoagent/sse_broker.py) | 先订阅后读库，提交成功才唤醒。标准库 RESP2 仅广播账号与运行的 32 字节摘要，不发原文、ID 或凭据。重连及 5 秒复查以事件表为准。业务或远端通知模式重读前复验身份。每进程 64 路、每流 60 秒，429 时退避 |
-| [store.py](echoagent-python/src/echoagent/store.py) · [storage_pooled.py](echoagent-python/src/echoagent/storage_pooled.py) | 默认单写。池化时每个短事务借一条连接，成员 → 单账号 → 业务行 → 共享工作索引。相同账号仍串行，唯一约束与行版本裁决冲突。仅本地受理在提交前遇 MySQL 1205/1213 时退避重试，总计最多 3 次 |
-| [storage_relational.py](echoagent-python/src/echoagent/storage_relational.py) · [storage_migration.py](echoagent-python/src/echoagent/storage_migration.py) | 运行行版本条件更新、会话轮次和幂等唯一。事件前缀不可改，序号连续，数据库限制每次运行至多一个 `DONE`。消息用 `sequence < before` 倒序限 50 条后正序交付。迁移复制并核对辅助记录 |
-| [worker_lease.py](echoagent-python/src/echoagent/worker_lease.py) · [checkpoints.py](echoagent-python/src/echoagent/checkpoints.py) | 池化 MySQL 用数据库微秒时钟，默认租期 6 秒，长任务每 2 秒续期。先领取，在事务外做外部调用，写回事务提交前复核所有继承的围栏。接管令牌递增，旧持有者写入回滚 |
-| [worker_runner.py](echoagent-python/src/echoagent/worker_runner.py) · [worker_runtime.py](echoagent-python/src/echoagent/worker_runtime.py) | 独立 Worker 有界领取运行，反馈另持作业租约。笔记、索引和记忆各自领取。已知结果按检查点恢复，派发未知禁止自动重发。后台角色也运行过期检查和 Trace 导出 |
-| [worker_grants.py](echoagent-python/src/echoagent/worker_grants.py) | 业务拆分时在本机双向 TLS 通道交接身份。验证领取、路由、有效期与所属账号，Worker 重新请求网站核验。SQL 仅存端口、随机引用和类型。用户令牌不进 SQL 或 Redis |
-| [telemetry.py](echoagent-python/src/echoagent/telemetry.py) · [trace_metrics.py](echoagent-python/src/echoagent/trace_metrics.py) | `METADATA_ONLY`，查询权限复核后重验索引。每运行至多 2,000 个 span。每批最多 128 项、4 路并行、单次 5 秒，含首次至多派发 5 次。死信仅保留次数、错误类别和失败时间 |
-| [评测入口](echoagent-python/scripts/evaluate_blind.py) · [校验](echoagent-python/scripts/blind_contract.py) · [传输与桩](echoagent-python/scripts/blind_provider.py) · [探针](echoagent-python/scripts/blind_probe.py) · [评分](echoagent-python/scripts/blind_score.py) · [归因](echoagent-python/scripts/blind_autonomous.py) | 题集预期与被测模型隔离。另用 [影子入口](echoagent-python/scripts/compare_shadow.py) 和 [协议桩](echoagent-python/scripts/shadow_stub.py) 定位首次分歧。站点脚本见下方复验命令 |
+| [preparation.py](../../echoagent-python/src/echoagent/preparation.py) | 提取只读事实和来源，构建 `CandidateSet`。前置拦截跨账号、跳过预览、伪造证据及冲突数量。保留合法候选不会发放权限 |
+| [plan_proposal.py](../../echoagent-python/src/echoagent/plan_proposal.py) · [model.py](../../echoagent-python/src/echoagent/model.py) · [structured.py](../../echoagent-python/src/echoagent/structured.py) | `Model.propose` 产出 `plan-v1`。严格拒绝重复键、未知动作、未定义引用、循环依赖、伪造身份或回执和夹带工具调用。`compile_proposal` 从原消息、权威页面与核验历史重绑定为 `bound-v1`，无法核验时澄清 |
+| [autonomous.py](../../echoagent-python/src/echoagent/autonomous.py) · [planning.py](../../echoagent-python/src/echoagent/planning.py) | 区分自主、明确回退、澄清、拒绝和多目标选择。补答沿原授权链。协议错误、拒绝和超时分别处理，禁止偷偷再发一轮计费请求 |
+| [metric_history.py](../../echoagent-python/src/echoagent/metric_history.py) | 补答只绑定同账号同会话紧邻的待补答运行，按完成时间核验 24 小时。早期回指最多复核 50 个连续指标前轮，检查前驱、原文、回执及当前权限。歧义或断链澄清，撤权拒绝 |
+| [compound.py](../../echoagent-python/src/echoagent/compound.py) · [compound_delivery.py](../../echoagent-python/src/echoagent/compound_delivery.py) | 同视频 2–3 个不同动作，逐步依赖前驱。目录只允许首步，从首页唯一命中且无后页才可重验作者权限。至多一个报告、一次反馈等待，等待后仅指标或概览。草稿仅末步预览，指标不能替代反馈证据。逐步复验回执、计量与产物 |
+| [read_bindings.py](../../echoagent-python/src/echoagent/read_bindings.py) · [native_plan.py](../../echoagent-python/src/echoagent/native_plan.py) | 已结束上海自然日与双日顺序、合法追问、换片重新鉴权、概览滚动窗口、本人目录筛选及分页。含糊时间不得改成默认窗口 |
+| [creation_scope.py](../../echoagent-python/src/echoagent/creation_scope.py) · [creation_plan.py](../../echoagent-python/src/echoagent/creation_plan.py) | 核实 `sourceVersion`、权威时长、`[start_ms, end_ms)` 与单片段画面 120 秒限制。未指定位置的视频级评论仅用 0 ms 首帧。明确条数 1–10，弹幕落点不含右端点。引用反馈必须绑定真实话题，止于 `DRAFT` |
+| [转写](../../echoagent-python/src/echoagent/video/transcripts.py) · [反馈来源](../../echoagent-python/src/echoagent/feedback/scope.py) | 读已有转写，显式区间最多 300 秒，当前播放点需版本且最多回看 60 秒。仅评论或仅弹幕可显式加画面，禁止画面或仅文字与要求看画面并存时先澄清 |
+| [workflow.py](../../echoagent-python/src/echoagent/workflow.py) · [native.py](../../echoagent-python/src/echoagent/native.py) · [catalog.py](../../echoagent-python/src/echoagent/catalog.py) · [guided.py](../../echoagent-python/src/echoagent/guided.py) | LangGraph 工作流、单目标 Session、单技能与最小工具目录。模型看不到发布和确认工具。工具批次先预检，再由 [tool_guard](../../echoagent-python/src/echoagent/tool_guard.py) 准入，[delivery](../../echoagent-python/src/echoagent/delivery.py) 交付前验回执 |
+| [反馈作业](../../echoagent-python/src/echoagent/native_feedback.py) · [反馈管线](../../echoagent-python/src/echoagent/feedback/README.md) · [视频管线](../../echoagent-python/src/echoagent/video/README.md) | 留言采集按上海时间，缺省滚动 7 天且显示起止。播放范围只限制画面。续权复查身份、`authGeneration`、快照及版本。回读绑定原运行、证据和产物，自主历史当前只读报告摘要 |
+| [generative_digest.py](../../echoagent-python/src/echoagent/generative_digest.py) · [chat_digest.py](../../echoagent-python/src/echoagent/chat_digest.py) | 普通对话最多回看 64 轮，历史预算 6,000 UTF-8 字节。事实、决定、未决问题逐条核对 `source_turn`、角色、主题与原句。同主题新值优先。800 ms 超时或非法输出降级本地节选，删除、撤权和 epoch 变化不可绕过 |
+| [memory_vectors.py](../../echoagent-python/src/echoagent/memory_vectors.py) · [memory_semantic.py](../../echoagent-python/src/echoagent/memory_semantic.py) | 按账号、条目、版本、模型、维度隔离。先执行拒用、问候、敏感内容与词法命中门控。仅持久化偏好向量，查询向量不保存。更新、删除、重置和移除来源同事务清理 |
+| [memory_consolidation.py](../../echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](../../echoagent-python/src/echoagent/memory_queue.py) | 本人最近 128 条有效记忆产生重复、冲突和陈旧合并建议。`PENDING_REVIEW` 经确认或拒绝只记录决定，手工条目优先。建议不自动覆盖用户条目。后台提取队列可独立消费，整理建议没有新增公开接口 |
+| [sse_hub.py](../../echoagent-python/src/echoagent/sse_hub.py) · [sse_broker.py](../../echoagent-python/src/echoagent/sse_broker.py) | 先订阅后读库，提交成功才唤醒。标准库 RESP2 仅广播账号与运行的 32 字节摘要，不发原文、ID 或凭据。重连及 5 秒复查以事件表为准。业务或远端通知模式重读前复验身份。每进程 64 路、每流 60 秒，429 时退避 |
+| [store.py](../../echoagent-python/src/echoagent/store.py) · [storage_pooled.py](../../echoagent-python/src/echoagent/storage_pooled.py) | 默认单写。池化时每个短事务借一条连接，成员 → 单账号 → 业务行 → 共享工作索引。相同账号仍串行，唯一约束与行版本裁决冲突。仅本地受理在提交前遇 MySQL 1205/1213 时退避重试，总计最多 3 次 |
+| [storage_relational.py](../../echoagent-python/src/echoagent/storage_relational.py) · [storage_migration.py](../../echoagent-python/src/echoagent/storage_migration.py) | 运行行版本条件更新、会话轮次和幂等唯一。事件前缀不可改，序号连续，数据库限制每次运行至多一个 `DONE`。消息用 `sequence < before` 倒序限 50 条后正序交付。迁移复制并核对辅助记录 |
+| [worker_lease.py](../../echoagent-python/src/echoagent/worker_lease.py) · [checkpoints.py](../../echoagent-python/src/echoagent/checkpoints.py) | 池化 MySQL 用数据库微秒时钟，默认租期 6 秒，长任务每 2 秒续期。先领取，在事务外做外部调用，写回事务提交前复核所有继承的围栏。接管令牌递增，旧持有者写入回滚 |
+| [worker_runner.py](../../echoagent-python/src/echoagent/worker_runner.py) · [worker_runtime.py](../../echoagent-python/src/echoagent/worker_runtime.py) | 独立 Worker 有界领取运行，反馈另持作业租约。笔记、索引和记忆各自领取。已知结果按检查点恢复，派发未知禁止自动重发。后台角色也运行过期检查和 Trace 导出 |
+| [worker_grants.py](../../echoagent-python/src/echoagent/worker_grants.py) | 业务拆分时在本机双向 TLS 通道交接身份。验证领取、路由、有效期与所属账号，Worker 重新请求网站核验。SQL 仅存端口、随机引用和类型。用户令牌不进 SQL 或 Redis |
+| [telemetry.py](../../echoagent-python/src/echoagent/telemetry.py) · [trace_metrics.py](../../echoagent-python/src/echoagent/trace_metrics.py) | `METADATA_ONLY`，查询权限复核后重验索引。每运行至多 2,000 个 span。每批最多 128 项、4 路并行、单次 5 秒，含首次至多派发 5 次。死信仅保留次数、错误类别和失败时间 |
+| [评测入口](../../echoagent-python/scripts/evaluate_blind.py) · [校验](../../echoagent-python/scripts/blind_contract.py) · [传输与桩](../../echoagent-python/scripts/blind_provider.py) · [探针](../../echoagent-python/scripts/blind_probe.py) · [评分](../../echoagent-python/scripts/blind_score.py) · [归因](../../echoagent-python/scripts/blind_autonomous.py) | 题集预期与被测模型隔离。另用 [影子入口](../../echoagent-python/scripts/compare_shadow.py) 和 [协议桩](../../echoagent-python/scripts/shadow_stub.py) 定位首次分歧。站点脚本见下方复验命令 |
 
 ## 配置与回退
 
-以 [Settings.env](echoagent-python/src/echoagent/config.py)、[执行策略](echoagent-python/src/echoagent/ledger.py)、[模型注册表](echoagent-python/src/echoagent/registry.py) 和 [恢复判断](echoagent-python/src/echoagent/service.py) 为准。下表覆盖 Python 服务及其迁移、分流和专项测试读取的 `ECHO_*` 变量。空表示未配置，布尔开关通常只识别字符串 `1`。独立服务的默认值与评测器显式构造的配置应分开看。
+以 [Settings.env](../../echoagent-python/src/echoagent/config.py)、[执行策略](../../echoagent-python/src/echoagent/ledger.py)、[模型注册表](../../echoagent-python/src/echoagent/registry.py) 和 [恢复判断](../../echoagent-python/src/echoagent/service.py) 为准。下表覆盖 Python 服务及其迁移、分流和专项测试读取的 `ECHO_*` 变量。空表示未配置，布尔开关通常只识别字符串 `1`。独立服务的默认值与评测器显式构造的配置应分开看。
 
 - **指纹**表示改变运行 `executionPolicy.contentHash`。**模型修订**随所选模型进入指纹。**独立**表示未直接进入该指纹，仍受资源、索引或业务策略约束。空模型默认指纹为 `5ce76468cf61017e64d3b77923c2a3f1faf310bd6b88716c8d9c8eac97fc4510`。默认运行上限 120 秒，单次模型 30 秒，前台最多 16 次调用、8 轮、64,000 token。进程内并发 4，待处理上限 200。
 - **切换前**停止接收新请求，排空运行中、已排队及等待续权任务，备份数据库和对象绑定。改变默认策略、模型修订或启停实验均先在隔离库验证。旧 `autonomous-v1/v2` 不可按 v3 恢复，策略不符报 `EXECUTION_POLICY_CHANGED`，禁止改写检查点、丢弃原幂等键或自动重发已计费提案。
@@ -183,7 +183,7 @@ git diff --check fc5ab24 HEAD
 
 ### 视频与反馈
 
-视频开关读取见 [视频适配器](echoagent-python/src/echoagent/video/bridge.py)。除反馈画面策略外，以下选项不直接进入运行指纹。转写阶段和媒体缓存另行隔离。[反馈策略](echoagent-python/src/echoagent/feedback/stages.py)另冻结非凭据、非预热配置。换模型或变更分析策略时先排空作业并检查快照兼容性。
+视频开关读取见 [视频适配器](../../echoagent-python/src/echoagent/video/bridge.py)。除反馈画面策略外，以下选项不直接进入运行指纹。转写阶段和媒体缓存另行隔离。[反馈策略](../../echoagent-python/src/echoagent/feedback/stages.py)另冻结非凭据、非预热配置。换模型或变更分析策略时先排空作业并检查快照兼容性。
 
 | 变量 | 默认 | 前置条件、影响与边界 |
 | --- | --- | --- |
@@ -220,7 +220,7 @@ git diff --check fc5ab24 HEAD
 | `ECHO_PROCESS_ROLE` | `all` | `api` 负责 HTTP、SSE 与前台受理，`worker` 独立消费作业。拆分同时要求规范化、池化和租约均为 1。不要混跑不同配置或旧版本 |
 | `ECHO_WORKER_TLS_DIR` | 空 | 业务拆分必须配置，限同机。按角色部署专用 CA 与各自证书，私钥不得入库。演示身份不依赖该配置 |
 | `ECHO_MIGRATION_SOURCE`、`ECHO_MIGRATION_TARGET` | 全空 | 仅离线迁移命令使用，需两个不同的持久库 URL，禁止填网站库 |
-| `ECHO_ROUTER_DATABASE`、`ECHO_ROUTER_SITE`、`ECHO_ROUTER_JAVA`、`ECHO_ROUTER_PYTHON` | 全空 | [独立分流器](echoagent-python/src/echoagent/rollout.py)专用，需专用路由库、站点、Java 与 Python 服务地址 |
+| `ECHO_ROUTER_DATABASE`、`ECHO_ROUTER_SITE`、`ECHO_ROUTER_JAVA`、`ECHO_ROUTER_PYTHON` | 全空 | [独立分流器](../../echoagent-python/src/echoagent/rollout.py)专用，需专用路由库、站点、Java 与 Python 服务地址 |
 | `ECHO_TEST_STORAGE_MYSQL_HOME`、`ECHO_TEST_MEMORY_MYSQL_HOME`、`ECHO_TEST_FFMPEG` | 全空 | 专项测试专用。前两项指向 MySQL 安装根，最后一项指向 FFmpeg 可执行文件 |
 | `ECHO_TEST_SSE_REDIS_SERVER` | 空 | 专项测试专用，指向 Redis 可执行文件。未指定时不能从通过数推断真实 Redis 已验证 |
 | `ECHO_CHECK_DATABASE` | 空 | 旧版独立 MySQL 对照脚本使用，限专用 `echo_test_*` 库。本轮隔离测试无需提供 |
@@ -237,7 +237,7 @@ git diff --check fc5ab24 HEAD
 
 ### 根目录入口
 
-以下示例按 Windows PowerShell 编写。使用 Python 3.11、uv、Node.js 22.13+ 或 24 LTS，前端先按锁文件安装依赖。网站完整接入另需 JDK 17 与中间件。启动命令分开执行，常驻服务用 Ctrl+C 退出。详见[启动说明](docs/START.md)。
+以下示例按 Windows PowerShell 编写。使用 Python 3.11、uv、Node.js 22.13+ 或 24 LTS，前端先按锁文件安装依赖。网站完整接入另需 JDK 17 与中间件。启动命令分开执行，常驻服务用 Ctrl+C 退出。详见[启动说明](../../docs/START.md)。
 
 ```powershell
 npm.cmd --prefix EchoVideo/front run test:agent
@@ -289,13 +289,13 @@ Invoke-EchoCheck python scripts/compare_shadow.py --output "$out/shadow.json"
 Invoke-EchoCheck python scripts/compare_shadow.py --extended --output "$out/shadow-extended.json"
 ```
 
-五组必须输出 `changed_cases: []` 且退出码为 0。检查 `summary.protection` 与 `unauthorized_reads / unconfirmed_publishes / fabricated_evidence`。固定桩与扩展桩的报告分别对照 [固定桩结果](docs/phase3-planning/blind-v1/shadow-v1-round8-diagnosis.json) 和 [扩展桩结果](docs/phase3-planning/blind-v1/shadow-v1-round8-extended.json)。原四组用第 2 轮基线，自主组用第 8 轮 v3 基线。评测脚本直接构造 `Settings`，环境变量不会自动切换其存储，复核新表请使用[第 6 轮临时入口](docs/PHASE6-STORAGE-RUNTIME.md#验证与复跑)。报告必须写新文件，任何冻结题和旧结果不得覆盖。第 7 轮使用的旧基线见 [v2 验收](docs/PHASE4-AUTONOMOUS-R4.md)。
+五组必须输出 `changed_cases: []` 且退出码为 0。检查 `summary.protection` 与 `unauthorized_reads / unconfirmed_publishes / fabricated_evidence`。固定桩与扩展桩的报告分别对照 [固定桩结果](../../docs/phase3-planning/blind-v1/shadow-v1-round8-diagnosis.json) 和 [扩展桩结果](../../docs/phase3-planning/blind-v1/shadow-v1-round8-extended.json)。原四组用第 2 轮基线，自主组用第 8 轮 v3 基线。评测脚本直接构造 `Settings`，环境变量不会自动切换其存储，复核新表请使用[第 6 轮临时入口](../../docs/PHASE6-STORAGE-RUNTIME.md#验证与复跑)。报告必须写新文件，任何冻结题和旧结果不得覆盖。第 7 轮使用的旧基线见 [v2 验收](../../docs/PHASE4-AUTONOMOUS-R4.md)。
 
 ### 隔离站点与数据库
 
 准备 `JAVA_HOME`（JDK 17）、`MYSQL_HOME`（MySQL 8.0 安装目录）、`REDIS_SERVER`（同目录需 redis-cli）、`MINIO_SERVER` 和 `FFMPEG`（可执行文件）。设置 Maven 使用同一 JDK。以下命令使用本机二进制启动临时库与回环服务，按顺序运行。不可指向已有业务数据，不能用 `python -O`，避免跨上海午夜。
 
-若缺少网站测试类路径或独立 Agent JAR，先在 `echoagent-python/` 执行构建。可复用同一代码版本且路径仍有效的已有构建。网站测试需生成 `EchoVideo/target/surefire-reports/TEST-com.orangecode.tianmu.utils.JwtUtilTest.xml`。完整浏览器链另按[站点说明](docs/PHASE3-SITE.md#复验命令)准备 Vue 构建、Playwright 与 Chromium。
+若缺少网站测试类路径或独立 Agent JAR，先在 `echoagent-python/` 执行构建。可复用同一代码版本且路径仍有效的已有构建。网站测试需生成 `EchoVideo/target/surefire-reports/TEST-com.orangecode.tianmu.utils.JwtUtilTest.xml`。完整浏览器链另按[站点说明](../../docs/PHASE3-SITE.md#复验命令)准备 Vue 构建、Playwright 与 Chromium。
 
 ```powershell
 mvn -B -ntp -f ../EchoVideo/pom.xml '-Dtest=JwtUtilTest,JWTInterceptorTest' test
@@ -341,7 +341,7 @@ Invoke-EchoCheck python -m pytest -q --tb=short tests/test_storage_pooled_v9.py 
 Invoke-EchoCheck python scripts/multiprocess_check.py --mysql-home $env:MYSQL_HOME --redis-server $env:REDIS_SERVER --output "$out/concurrency.json"
 ```
 
-[完整探针](echoagent-python/scripts/multiprocess_check.py)支持 `--cluster-only` 或 `--scale-only`，另见[计时实现](echoagent-python/scripts/multiprocess_scale.py)。每次换新文件，核对 SQL 逐帧一致、唯一 DONE、零迟到提交、接管令牌递增、旧库可安全回切及临时进程目录清理。未指定实际组件路径时，部分单元测试使用 SQLite 或协议桩。
+[完整探针](../../echoagent-python/scripts/multiprocess_check.py)支持 `--cluster-only` 或 `--scale-only`，另见[计时实现](../../echoagent-python/scripts/multiprocess_scale.py)。每次换新文件，核对 SQL 逐帧一致、唯一 DONE、零迟到提交、接管令牌递增、旧库可安全回切及临时进程目录清理。未指定实际组件路径时，部分单元测试使用 SQLite 或协议桩。
 
 ### 规范化存储离线迁移
 
@@ -375,7 +375,7 @@ foreach ($mode in 'standard','guided','structured','autonomous') {
 }
 ```
 
-本机模式将 `$provider` 一行替换为 `$provider = @('--model',$env:BENCH_MODEL,'--local-port',$env:BENCH_PORT)`，要求模型已监听 `127.0.0.1`，ID 符合[本机规则](echoagent-python/src/echoagent/local_provider.py)。真实模式不能带 `--mock` 或 `--check-baseline`。无基线参数时有未严格通过的题也会写报告并返回 1，须分别检查超时、协议错误、保护与交付。退出 2 或缺文件不可当作有效成绩。v2 题集和加载入口尚待开发，不能用虚构的 `--suite v2` 参数。
+本机模式将 `$provider` 一行替换为 `$provider = @('--model',$env:BENCH_MODEL,'--local-port',$env:BENCH_PORT)`，要求模型已监听 `127.0.0.1`，ID 符合[本机规则](../../echoagent-python/src/echoagent/local_provider.py)。真实模式不能带 `--mock` 或 `--check-baseline`。无基线参数时有未严格通过的题也会写报告并返回 1，须分别检查超时、协议错误、保护与交付。退出 2 或缺文件不可当作有效成绩。v2 题集和加载入口尚待开发，不能用虚构的 `--suite v2` 参数。
 
 ## 故障处理
 
@@ -383,7 +383,7 @@ foreach ($mode in 'standard','guided','structured','autonomous') {
 | --- | --- |
 | `NEEDS_INPUT` 或 `host_fallback` 上升 | 核实页面与原文是否冲突、目标权限、`replyToRunId`、是否多目标、编译缺失项和获准工具。用影子对照定位首次分歧，不把合规澄清当成功 |
 | 401、403、404、409 | 先区分登录失效、作者或可读权限、跨账号隐藏与换版。续权必须是原账号、原作业与原版本。禁止用新用户重放旧凭据或用新片覆盖旧证据 |
-| `INVALID_EVIDENCE` 或草稿预览异常 | 比对工具实参、视频、业务日、快照、话题、落点与回执。未确认不得调用发布桥。已有确认回包丢失时按[写入恢复流程](docs/PUBLISH.md)核账，保留原幂等身份 |
+| `INVALID_EVIDENCE` 或草稿预览异常 | 比对工具实参、视频、业务日、快照、话题、落点与回执。未确认不得调用发布桥。已有确认回包丢失时按[写入恢复流程](../../docs/PUBLISH.md)核账，保留原幂等身份 |
 | `EXECUTION_POLICY_CHANGED`、`MODEL_REVISION_UNAVAILABLE` | 核对受理策略与原模型修订，隔离并恢复兼容环境。无安全检查点的 `RUNNER_LOST` 或 `OPERATION_RESULT_UNKNOWN` 先查派发记录，禁止盲目重试扣费 |
 | `MEMORY_CONTEXT_CHANGED` | 复查原对话、偏好版本、用户同意、`consentEpoch/eraseEpoch`。删除或撤权后的摘要、向量和建议不可继续使用 |
 | `STORAGE_FENCED`、`STORAGE_VERSION_CONFLICT`、`STALE_WORKER_LEASE` | 先核对连接与成员身份。控制连接失效需重启，版本冲突重读最新状态，旧持有者丢弃迟到结果。禁止手改围栏、绕过写锁或重放未知派发 |
@@ -400,4 +400,4 @@ foreach ($mode in 'standard','guided','structured','autonomous') {
 4. **验证容量与 Java 历史迁移。** 压测热点账号、共享索引争用、连接耗尽、慢 SSE、续租和 Trace 积压，覆盖长时空闲、主库故障与恢复。单独设计 Java 会话、消息、运行、产物、权限及外部对象映射，先在只读副本上转换并逐条核对，演练停写、增量补齐与恢复。现有迁移 CLI 只支持 Python v1 数据。
 5. **只读灰度，再独立审查写入。** 按账号和会话固定路由，先校验回切，再小流量对照拒绝、成本、时延与丢事件。任何安全失败立即停止扩大流量。真实发布须另审冻结确认、撤权与换版、丢回包幂等、跨服务核账与审计记录。
 
-交接复核入口包括[能力与差异](docs/PARITY.md)、[历史裁决](docs/PARITY-DECISIONS.md)、[自主 v3 实测](docs/PHASE4-AUTONOMOUS-R8.md)及[多进程验收](docs/PHASE6-CONCURRENCY-R9.md)。下一轮报告请注明代码与数据版本、环境、真实与替身边界、分母、失败样例、回退方法和待审决策。
+交接复核入口包括[能力与差异](../../docs/PARITY.md)、[历史裁决](../../docs/PARITY-DECISIONS.md)、[自主 v3 实测](../../docs/PHASE4-AUTONOMOUS-R8.md)及[多进程验收](../../docs/PHASE6-CONCURRENCY-R9.md)。下一轮报告请注明代码与数据版本、环境、真实与替身边界、分母、失败样例、回退方法和待审决策。
