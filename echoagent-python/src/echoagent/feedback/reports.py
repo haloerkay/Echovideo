@@ -13,39 +13,84 @@ from .snapshot import SHANGHAI, Receipt, Unit
 CSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 
 
-def playback(rows: list[Unit]) -> dict:
+def _bounds(bounds):
+    if (
+        not isinstance(bounds, (tuple, list))
+        or len(bounds) != 2
+        or any(type(ms) is not int for ms in bounds)
+        or not 0 <= bounds[0] < bounds[1] < 2**63
+    ):
+        raise AgentError("INVALID_EVIDENCE")
+    return tuple(bounds)
+
+
+def playback(rows: list[Unit], job: dict | None = None, *, expected: int | None = None) -> dict:
+    """Use the verified video or requested clip, never the snapshot's send-time window."""
     bullets = [u for u in rows if u.source == "DANMAKU"]
-    positions = [u.playbackMs for u in bullets if u.playbackMs is not None]
-    end = max(positions, default=-1) + 1
-    target = (end + 23) // 24
+    if expected is not None and expected != len(bullets):
+        raise AgentError("INVALID_EVIDENCE")
+    video = (job or {}).get("video")
+    bounds = (job or {}).get("video_interval")
+    if bounds is not None:
+        bounds = _bounds(bounds)
+    if video is not None:
+        if not isinstance(video, dict):
+            raise AgentError("INVALID_EVIDENCE")
+        observed = _bounds((video.get("startMs"), video.get("endMs")))
+        if bounds is not None and bounds != observed:
+            raise AgentError("INVALID_EVIDENCE")
+        bounds = observed
+    positions = [u.playbackMs for u in bullets if u.playbackMs is not None and 0 <= u.playbackMs < 2**63 - 1]
+    start, end = bounds or (0, max(positions, default=-1) + 1)
+    target = (end - start + 23) // 24
     intervals = [1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000, 1800000, 3600000]
     step = next((i for i in intervals if i >= target), target)
-    bins = [0] * ((end + step - 1) // step)
+    bins = [0] * ((end - start + step - 1) // step)
     for position in positions:
-        bins[position // step] += 1
+        if start <= position < end:
+            bins[(position - start) // step] += 1
     return {
-        "startMs": 0,
+        "startMs": start,
         "endMs": max(1, end),
         "bucketMs": step,
         "counts": bins,
-        "omitted": len(bullets) - len(positions),
-        "knownRange": False,
+        "omitted": len(bullets) - sum(bins),
+        "knownRange": bounds is not None,
     }
+
+
+def _seconds(ms):
+    return f"{ms // 1000}.{ms % 1000:03}".rstrip("0").rstrip(".")
 
 
 def playback_text(trend: dict) -> str:
     counts, step = trend["counts"], trend["bucketMs"]
     missing = trend["omitted"]
-    if not counts:
-        return f"缺少可靠的播放位置，无法定位弹幕高峰。位置未知 {missing} 条。"
+    start, end = trend["startMs"], trend["endMs"]
+    if trend["knownRange"]:
+        label = f"播放范围 {_seconds(start)}～{_seconds(end)} 秒（不含终点），位置未知或范围外"
+    else:
+        label = "位置未知"
+    if not any(counts):
+        return f"{label} {missing} 条。缺少范围内的可靠播放位置，无法定位弹幕高峰。"
     peak = max(counts)
     leaders = [i for i, count in enumerate(counts) if count == peak]
-    intervals = "、".join(f"{i * step / 1000:g}～{(i + 1) * step / 1000:g}" for i in leaders)
+    intervals = "、".join(
+        f"{_seconds(start + i * step)}～{_seconds(min(end, start + (i + 1) * step))}" for i in leaders
+    )
+    note = ""
+    if not trend["knownRange"] and leaders[-1] == len(counts) - 1 and end % step:
+        # Keep the existing chat label for the nominal bin. The last observation is not a duration.
+        left = start + leaders[-1] * step
+        note = (
+            f"末段按 {_seconds(left)}～{_seconds(left + step)} 秒分组，"
+            f"最后一条记录在 {_seconds(end - 1)} 秒，未取得视频时长。"
+        )
     return (
-        f"共 {sum(counts) + missing} 条弹幕，位置未知 {missing} 条。"
-        f"按 {step / 1000:g} 秒分段，已知位置的 {sum(counts)} 条全部计入。"
+        f"共 {sum(counts) + missing} 条弹幕，{label} {missing} 条。"
+        f"按 {_seconds(step)} 秒分段，范围内的 {sum(counts)} 条全部计入。"
         f"最密集的播放区间为 {intervals} 秒，每段 {peak} 条，区间不含终点。"
-        "观众反应可能有延迟，不能仅凭弹幕密度判断片段内容。"
+        f"{note}观众反应可能有延迟，不能仅凭弹幕密度判断片段内容。"
     )
 
 
@@ -159,6 +204,9 @@ def build_report(
     )
     if not eligible:
         summary += "没有可归纳的观众反馈，不能推断观众喜好。画面观察不能代表观众意见。"
+    points = job.get("overall_summary") if topics else None
+    if points:
+        summary = " ".join(points)
     daily = Counter(u.createdAt.astimezone(SHANGHAI).date().isoformat() for u in rows)
     words = Counter()
     for unit in eligible:
@@ -192,13 +240,13 @@ def build_report(
         "scope": scope,
         "dataAsOf": receipt.dataAsOf.isoformat(),
         "daily": dict(sorted(daily.items())),
-        "playback": playback(rows) if "DANMAKU" in request["sources"] else None,
+        "playback": playback(rows, job, expected=counts.danmaku) if "DANMAKU" in request["sources"] else None,
         "videoSummary": video["summary"] if video else None,
         "videoCoverage": video["coverage"] if video else None,
         "videoDetails": video,
         "keywords": [{"word": word, "records": count} for word, count in words.most_common(16)],
         "unclassifiedExamples": [materials.representative(u) for u in remaining],
-        "overallSummary": [summary],
+        "overallSummary": points or [summary],
         "originalSearchPool": [],
         "demo": job["demo"],
     }
@@ -272,6 +320,9 @@ def _body(report: dict, *, images: bool) -> str:
                 f"<article><h2>{escape(topic['title'])}</h2>",
                 f"<small>{topic['commentCount']} 条评论 · {topic['danmakuCount']} 条弹幕</small>",
                 f"<p>{escape(topic['observation'])}</p>",
+                f"<p>画面对照 · {escape(topic['videoComparison'])}</p>"
+                if topic.get("videoComparison")
+                else "",
                 picture_html(topic.get("picture"), topic.get("pictureCaption", "")) if images else "",
                 _quotes(topic["representatives"]),
                 f"<p>{escape(topic['recommendation'])}</p>",

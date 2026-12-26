@@ -62,10 +62,13 @@ async def attach_pictures(svc, principal, report):
     trend = report.get("playback")
     if trend and trend["counts"]:
         counts, step = trend["counts"], trend["bucketMs"]
+        origin = trend.get("startMs", 0)
         for i in sorted(range(len(counts)), key=lambda i: -counts[i]):
-            options = [t for t in sampled if t not in used and t // step == i]
+            left = origin + i * step
+            right = min(left + step, trend.get("endMs", end))
+            options = [t for t in sampled if t not in used and left <= t < right]
             if options and counts[i]:
-                peak.append(sampled[min(options, key=lambda t: abs(t - (i + 0.5) * step))])
+                peak.append(sampled[min(options, key=lambda t: (abs(2 * t - left - right), t))])
             if len(peak) == 3:
                 break
     report["videoDetails"] = {**video, "peakFrames": peak}

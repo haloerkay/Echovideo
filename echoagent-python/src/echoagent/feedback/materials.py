@@ -330,7 +330,7 @@ class Materials:
                     "tone": meta.get("tone", ""),
                     "picture": None,
                     "pictureCaption": "",
-                    "videoComparison": "",
+                    "videoComparison": meta.get("videoComparison", ""),
                 }
             )
         cards.sort(key=lambda card: (card["kind"] == "INTERACTION_NOISE", -len(card["members"])))
