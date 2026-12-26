@@ -340,6 +340,19 @@ class Service:
             row["snapshot"]["task"] = await task_view(self.store, p, row)
         return row
 
+    async def stream_page(self, p, rid, after):
+        if self.store.normalized:
+            async with self.store.transaction() as tx:
+                row = await tx.stream_page(p.owner, rid, after)
+            # The old history-grant fallback still needs the authorized session prefix.
+            row["meta"] = await history.authorized_meta(self, p, row)
+        else:
+            row = await self.record(p, rid)
+            row = {**row, "eventTail": len(row["events"]), "events": row["events"][after:]}
+        if not 0 <= after <= row["eventTail"]:
+            raise AgentError("INVALID_CURSOR")
+        return row
+
     async def owned(self, p, run_id):
         row = await self.record(p, run_id)
         snap = row["snapshot"]

@@ -32,7 +32,7 @@ def launch():
         or "@127.0.0.1:" not in os.environ["ECHO_DATABASE"]
     ):
         raise RuntimeError("Must be run from a disposable demo directory")
-    start, record = Service.start, Service.record
+    start, page = Service.start, Service.stream_page
     authenticate = Business.principal
     acquire = WorkerLeases.claim
 
@@ -41,9 +41,9 @@ def launch():
         await asyncio.wait_for(svc.sse.ready.wait(), timeout=15)
         Path(f"ready-{label}").touch()
 
-    async def observe(svc, p, rid):
-        row = await record(svc, p, rid)
-        mark(Path(f"read-{rid}-{len(row['events'])}.json"), svc.sse.received)
+    async def observe(svc, p, rid, after):
+        row = await page(svc, p, rid, after)
+        mark(Path(f"read-{rid}-{after + len(row['events'])}.json"), svc.sse.received)
         return row
 
     async def auth(bridge, token):
@@ -69,7 +69,7 @@ def launch():
 
     Service.start = ready
     if label == "api2":
-        Service.record = observe
+        Service.stream_page = observe
         Business.principal = auth
     if role == "worker":
         WorkerLeases.claim = claim

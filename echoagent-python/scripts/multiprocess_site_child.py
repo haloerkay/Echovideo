@@ -66,7 +66,7 @@ def launch():
     async def response(resp):
         observe(route=resp.request.url.path.split("/")[-1], http=resp.status_code)
 
-    start, record, deliver = Service.start, Service.record, Service._deliver
+    start, page, deliver = Service.start, Service.stream_page, Service._deliver
     claim, issue, receive = WorkerLeases.claim, Grants.issue, Grants.receive
 
     async def ready(svc):
@@ -78,9 +78,14 @@ def launch():
         await asyncio.wait_for(svc.sse.ready.wait(), timeout=15)
         Path(f"ready-{label}").touch()
 
-    async def read(svc, p, rid):
-        row = await record(svc, p, rid)
-        mark(Path(f"read-{rid}-{len(row['events'])}.json"), svc.sse.received)
+    async def read(svc, p, rid, after):
+        row = await page(svc, p, rid, after)
+        assert svc.store.normalized and "messages" not in row
+        size = len(row["events"])
+        assert [evt["sequence"] for evt in row["events"]] == list(range(after + 1, after + size + 1))
+        observe(page_size=size, after=after)
+        if label == "api2":
+            mark(Path(f"read-{rid}-{after + size}.json"), svc.sse.received)
         return row
 
     async def issue_route(grants, tx, p, kind, job_id, deadline):
@@ -132,8 +137,7 @@ def launch():
         return await deliver(svc, p, rid, out, counter)
 
     Service.start = ready
-    if label == "api2":
-        Service.record = read
+    Service.stream_page = read
     if role == "worker":
         Service._deliver = before_delivery
         WorkerLeases.claim = acquire

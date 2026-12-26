@@ -27,6 +27,7 @@ from .store import Tx
 metadata = MetaData()
 _OPTIONS = dict(mysql_charset="utf8mb4", mysql_collate="utf8mb4_bin", mysql_engine="InnoDB")
 CORE = ("runs", "keys", "sessions")
+STREAM_BATCH = 128
 
 runs = Table(
     "echo_runs_v2",
@@ -365,6 +366,84 @@ class RelationalTx(Tx):
         require(ns == "runs", "STORAGE_VERSION_CONFLICT")
         await self.execute(delete(runs).where(runs.c.owner == owner, runs.c.run_id == key))
         self.changed_runs.add((owner, key))
+
+    async def stream_page(self, owner, rid, after):
+        """Read one authorized projection and a contiguous event suffix, never the full run."""
+        # In READ COMMITTED a concurrent append/delete must not split these
+        # two reads across different commits. Release before website calls.
+        await self.guard_owner(owner)
+        scope = (events.c.owner == owner) & (events.c.run_id == rid)
+        tail = (
+            select(events.c.sequence)
+            .where(scope)
+            .order_by(events.c.sequence.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        body = runs.c.body
+        head = (
+            await self.execute(
+                select(
+                    runs.c.status,
+                    runs.c.session_id,
+                    runs.c.turn_seq,
+                    body["snapshot", "runId"].as_string().label("rid"),
+                    body["snapshot", "status"].as_string().label("state"),
+                    body["snapshot", "sessionId"].as_string().label("sid"),
+                    body["snapshot", "turnSeq"].as_integer().label("turn"),
+                    body["phase"].as_string().label("phase"),
+                    body["meta"].label("access_meta"),
+                    body["tools"].label("tools"),
+                    tail.label("event_tail"),
+                ).where(runs.c.owner == owner, runs.c.run_id == rid)
+            )
+        ).first()
+        if not head:
+            raise AgentError("RUN_NOT_FOUND", 404)
+        require(
+            (head.rid, head.state, head.sid, head.turn) == (rid, head.status, head.session_id, head.turn_seq)
+            and head.status in ACTIVE | {"SUCCEEDED", "NEEDS_INPUT", "CANCELLED", "FAILED"}
+            and isinstance(head.access_meta, dict)
+            and isinstance(head.tools, list)
+            and head.event_tail
+        )
+        page = []
+        # Invalid cursors are reported only after the same resource checks as a valid read.
+        if 0 <= after < head.event_tail:
+            rows = await self.execute(
+                select(events.c.sequence, events.c.event_type, events.c.is_done, events.c.body)
+                .where(scope, events.c.sequence > after)
+                .order_by(events.c.sequence)
+                .limit(STREAM_BATCH)
+            )
+            for seq, kind, done, evt in rows:
+                require(
+                    seq == after + len(page) + 1
+                    and isinstance(evt, dict)
+                    and type(evt.get("sequence")) is int
+                    and evt["sequence"] == seq
+                    and evt.get("type") == kind
+                    and bool(done)
+                    == (kind == "DONE")
+                    == (seq == head.event_tail and head.status not in ACTIVE)
+                )
+                if done:
+                    data = evt.get("data")
+                    require(
+                        isinstance(data, dict)
+                        and data.get("run_id") == rid
+                        and data.get("status") == head.status
+                    )
+                page.append(evt)
+            require(len(page) == min(STREAM_BATCH, head.event_tail - after))
+        return {
+            "snapshot": dict(runId=rid, sessionId=head.session_id, turnSeq=head.turn_seq, status=head.status),
+            "phase": head.phase,
+            "meta": head.access_meta,
+            "tools": head.tools,
+            "eventTail": head.event_tail,
+            "events": page,
+        }
 
     async def queue_owners(self, owner, ns, limit):
         require(storage_due.SCOPES.get(ns) == owner and limit > 0)

@@ -68,9 +68,7 @@ class RunEvents(StreamingResponse):
             raise AgentError("CAPACITY_EXCEEDED", 429)
         async with svc.streams:
             with svc.sse.subscribe(p.owner, self.rid) as self.wake:
-                self.first = await svc.record(p, self.rid)
-                if self.after < 0 or self.after > len(self.first["events"]):
-                    raise AgentError("INVALID_CURSOR")
+                self.first = await svc.stream_page(p, self.rid, self.after)
                 svc.reconnect(p, self.first)
                 self.deadline = asyncio.get_running_loop().time() + STREAM_SECONDS
 
@@ -100,7 +98,7 @@ class RunEvents(StreamingResponse):
         row, cursor = self.first, self.after
         try:
             while True:
-                for index, evt in enumerate(row["events"][cursor:]):
+                for index, evt in enumerate(row["events"]):
                     # The first frame follows an authorized read. A slow send
                     # can outlive that grant even within a single replay batch.
                     if index and svc.bridge.base_url:
@@ -115,14 +113,16 @@ class RunEvents(StreamingResponse):
                     event = {k: evt[k] for k in ("sequence", "type", "data", "at") if k in evt}
                     data = json.dumps(event, ensure_ascii=False, separators=(",", ":"))
                     yield f"id:{cursor}\nevent:{evt['type']}\ndata:{data}\n\n"
-                if row["snapshot"]["status"] not in ACTIVE:
+                caught_up = cursor == row["eventTail"]
+                if caught_up and row["snapshot"]["status"] not in ACTIVE:
                     return
                 async with asyncio.timeout_at(self.deadline):
-                    try:
-                        async with asyncio.timeout(RECHECK_SECONDS):
-                            await self.wake.wait()
-                    except TimeoutError:
-                        pass
+                    if caught_up:
+                        try:
+                            async with asyncio.timeout(RECHECK_SECONDS):
+                                await self.wake.wait()
+                        except TimeoutError:
+                            pass
                     # Clear *before* reading. A commit during the read or a slow
                     # send must still wake the next iteration.
                     self.wake.clear()
@@ -130,7 +130,7 @@ class RunEvents(StreamingResponse):
                         p = await svc.authenticate(self.request)
                         if p.owner != self.principal.owner:
                             return
-                    row = await svc.record(p, self.rid)
+                    row = await svc.stream_page(p, self.rid, cursor)
         except (TimeoutError, AgentError, SQLAlchemyError):
             # Headers are already sent. Do not synthesize a terminal event.
             return

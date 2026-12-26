@@ -106,6 +106,16 @@ class SiteProbe(Probe):
     def run_row(self, rid):
         return json.loads(self.sql(f"SELECT body FROM echo_runs_v2 WHERE run_id='{UUID(rid)}'"))
 
+    def queue_state(self, rid):
+        rows = self.sql(
+            "SELECT q.queue FROM echo_due_queue_v2 q JOIN echo_runs_v2 r "
+            "ON q.owner=r.owner AND q.item_id=r.run_id "
+            f"WHERE r.run_id='{UUID(rid)}' AND q.queue IN ('active','run_ready') "
+            "AND ((q.queue='active' AND q.due_at_us > 0) OR (q.queue='run_ready' AND q.due_at_us=0)) "
+            "ORDER BY q.queue"
+        )
+        return rows.splitlines()
+
     async def realtime_read(self, key, body, users, duplicate=False):
         gate = self.root / "hold-run"
         gate.touch()
@@ -273,10 +283,14 @@ class SiteProbe(Probe):
         await wait_until((self.root / f"staged-{rid}").is_file)
         manifest = self.document("feedback_jobs", rid)["manifest"]
         assert manifest and self.document("pending_delivery", rid)
+        staged = self.queue_state(rid)
+        assert staged == ["active", "run_ready"]
         scan(self.sql, users.secrets)
         self.broker.expire_session(43)
         gate.unlink()
         await wait_until(lambda: self.run_row(rid)["phase"] == "waiting_auth")
+        paused = self.queue_state(rid)
+        assert paused == ["active"]
         assert (await self.b.post(path + "/resume")).status_code == 401
         await users.refresh(self.a, self.b)
         waiting = (await self.b.get(path)).raise_for_status().json()
@@ -287,6 +301,8 @@ class SiteProbe(Probe):
         events = await replay(self.a, rid)
         result = verify(self.sql, rid, events)
         assert self.run_row(rid)["authGeneration"] == 1
+        finished = self.queue_state(rid)
+        assert not finished
         assert self.document("feedback_jobs", rid)["manifest"] == manifest
         assert not self.document("pending_delivery", rid)
         assert await post(self.b, "expiry", body) == rid
@@ -298,6 +314,7 @@ class SiteProbe(Probe):
         return dict(
             **result,
             paused=waiting["phase"],
+            queue_state=dict(staged=staged, paused=paused, finished=finished),
             expired_resume=401,
             renewed=reply["status"],
             same_job=True,
@@ -338,8 +355,12 @@ async def exercise(probe, users, site_sql, fixture):
     sql, redis = probe.sql, probe.broker
     keys = [line.split("\t") for line in sql("SELECT owner,run_id FROM echo_runs_v2").splitlines()]
     assert len(keys) == 9
+    pending = int(sql("SELECT COUNT(*) FROM echo_due_queue_v2 WHERE queue IN ('active','run_ready')"))
+    assert pending == 0
     observed = verify_hints(keys, hints)
     log = [e for label in probe.children for e in probe.log(label)]
+    pages = [e for e in log if "page_size" in e]
+    assert pages and any(e["after"] > 0 and e["page_size"] for e in pages)
     assert not any(e.get("blocked") or e.get("publish") for e in log)
     assert sum(e.get("read") == "metrics" for e in log) == 4
     assert sum(e.get("read") == "feedback-snapshot" for e in log) == 3
@@ -369,6 +390,13 @@ async def exercise(probe, users, site_sql, fixture):
         cancel=cancel,
         takeover=takeover,
         redis_hints=observed,
+        pending_run_markers=pending,
+        incremental_sse=dict(
+            pages=len(pages),
+            max_rows=max(e["page_size"] for e in pages),
+            event_rows=sum(e["page_size"] for e in pages),
+            skipped_prefix_rows=sum(e["after"] for e in pages),
+        ),
         publication_calls=0,
         credentials=dict(
             tables_scanned=scanned,
