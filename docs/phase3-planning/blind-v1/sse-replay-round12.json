@@ -1,0 +1,242 @@
+{
+  "checks": "local-demo",
+  "events": 480,
+  "batch": 128,
+  "sqlite": [
+    {
+      "cursor": 0,
+      "frames": 480,
+      "identical": true,
+      "full": {
+        "identity": 480,
+        "permission": 480,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 106.726,
+          "p95": 159.385,
+          "p99": 159.385
+        }
+      },
+      "incremental": {
+        "identity": 480,
+        "permission": 480,
+        "pages": 4,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 127.374,
+          "p95": 149.219,
+          "p99": 149.219
+        }
+      }
+    },
+    {
+      "cursor": 384,
+      "frames": 96,
+      "identical": true,
+      "full": {
+        "identity": 96,
+        "permission": 96,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 46.911,
+          "p95": 64.388,
+          "p99": 64.388
+        }
+      },
+      "incremental": {
+        "identity": 96,
+        "permission": 96,
+        "pages": 1,
+        "rows": 96,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 27.943,
+          "p95": 33.812,
+          "p99": 33.812
+        }
+      }
+    },
+    {
+      "cursor": 472,
+      "frames": 8,
+      "identical": true,
+      "full": {
+        "identity": 8,
+        "permission": 8,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 32.768,
+          "p95": 38.542,
+          "p99": 38.542
+        }
+      },
+      "incremental": {
+        "identity": 8,
+        "permission": 8,
+        "pages": 1,
+        "rows": 8,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 14.103,
+          "p95": 16.244,
+          "p99": 16.244
+        }
+      }
+    },
+    {
+      "cursor": 480,
+      "frames": 0,
+      "identical": true,
+      "full": {
+        "identity": 1,
+        "permission": 1,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 25.588,
+          "p95": 35.531,
+          "p99": 35.531
+        }
+      },
+      "incremental": {
+        "identity": 1,
+        "permission": 1,
+        "pages": 1,
+        "rows": 0,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 7.181,
+          "p95": 12.158,
+          "p99": 12.158
+        }
+      }
+    }
+  ],
+  "mysql_version": "8.0.45",
+  "mysql_pooled": [
+    {
+      "cursor": 0,
+      "frames": 480,
+      "identical": true,
+      "full": {
+        "identity": 480,
+        "permission": 480,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 123.843,
+          "p95": 151.721,
+          "p99": 151.721
+        }
+      },
+      "incremental": {
+        "identity": 480,
+        "permission": 480,
+        "pages": 4,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 148.96,
+          "p95": 167.798,
+          "p99": 167.798
+        }
+      }
+    },
+    {
+      "cursor": 384,
+      "frames": 96,
+      "identical": true,
+      "full": {
+        "identity": 96,
+        "permission": 96,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 50.006,
+          "p95": 60.257,
+          "p99": 60.257
+        }
+      },
+      "incremental": {
+        "identity": 96,
+        "permission": 96,
+        "pages": 1,
+        "rows": 96,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 31.785,
+          "p95": 40.695,
+          "p99": 40.695
+        }
+      }
+    },
+    {
+      "cursor": 472,
+      "frames": 8,
+      "identical": true,
+      "full": {
+        "identity": 8,
+        "permission": 8,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 33.503,
+          "p95": 146.595,
+          "p99": 146.595
+        }
+      },
+      "incremental": {
+        "identity": 8,
+        "permission": 8,
+        "pages": 1,
+        "rows": 8,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 14.261,
+          "p95": 17.509,
+          "p99": 17.509
+        }
+      }
+    },
+    {
+      "cursor": 480,
+      "frames": 0,
+      "identical": true,
+      "full": {
+        "identity": 1,
+        "permission": 1,
+        "pages": 1,
+        "rows": 480,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 30.237,
+          "p95": 38.65,
+          "p99": 38.65
+        }
+      },
+      "incremental": {
+        "identity": 1,
+        "permission": 1,
+        "pages": 1,
+        "rows": 0,
+        "latency_ms": {
+          "samples": 15,
+          "p50": 10.09,
+          "p95": 13.221,
+          "p99": 13.221
+        }
+      }
+    }
+  ]
+}
