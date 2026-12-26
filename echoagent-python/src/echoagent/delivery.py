@@ -70,26 +70,70 @@ def _video(facts, video):
 
 
 def _transcript(facts, video, principal):
-    ctx, identity = facts["context"], video["identity"]
-    asset = identity["asset"]
+    ctx = facts["context"]
     start, end = _interval(ctx)
     _require(
-        facts["kind"] == "audio-transcript-v1"
-        and ctx["videoId"] == asset["videoId"] == video["videoId"]
-        and ctx["tenantId"] == asset["tenantId"]
+        ctx["videoId"] == video["videoId"]
         and (not principal or ctx["tenantId"] == principal.tenant)
-        and ctx["domain"] == asset["authorizationDomain"] == "public"
-        and ctx["epoch"] == asset["revocationEpoch"]
         and isinstance(ctx["sourceVersion"], str)
         and ctx["sourceVersion"].strip()
-        and ctx["sourceVersion"] == asset["sourceVersion"]
-        and end <= ctx["durationMs"] == identity["durationMs"]
+        and end <= ctx["durationMs"]
     )
+    if "hasAudio" in video:
+        from .video.bridge import demo_has_audio
+
+        # Track availability is an owner-only source receipt. It can never
+        # authenticate text fragments or substitute a public authorization epoch.
+        _require(
+            "identity" not in video
+            and video["hasAudio"] is False
+            and not demo_has_audio(video["videoId"])
+            and ctx["domain"] == "owner"
+            and ctx["sourceVersion"] == video["sourceVersion"]
+            and re.fullmatch("[0-9a-f]{64}", ctx["sourceVersion"])
+            and ctx["durationMs"] == video["durationMs"]
+            and facts["kind"] == "transcript-availability-v1"
+            and facts["status"] == "NO_AUDIO_TRACK"
+            and facts["fragments"] == []
+        )
+    else:
+        from .video.transcripts import CITATION_ID, MAX_EXCERPTS
+
+        identity = video["identity"]
+        asset = identity["asset"]
+        _require(
+            facts["kind"] == "audio-transcript-v1"
+            and ctx["videoId"] == asset["videoId"]
+            and ctx["tenantId"] == asset["tenantId"]
+            and ctx["domain"] == asset["authorizationDomain"] == "public"
+            and ctx["epoch"] == asset["revocationEpoch"]
+            and ctx["sourceVersion"] == asset["sourceVersion"]
+            and ctx["sourceVersion"] == video.get("sourceVersion", ctx["sourceVersion"])
+            and ctx["durationMs"] == identity["durationMs"]
+        )
+        excerpts, status = facts["fragments"], facts["status"]
+        _require(
+            status in {"READY", "PARTIAL", "NOT_READY", "LIMITED", "NO_TEXT"}
+            and isinstance(excerpts, list)
+            and len(excerpts) <= MAX_EXCERPTS
+            and bool(excerpts) == (status in {"READY", "PARTIAL"})
+        )
+        for fragment in excerpts:
+            a, b = _interval(fragment)
+            _require(
+                start <= a < b <= end
+                and CITATION_ID.fullmatch(fragment["citationId"])
+                and fragment["precision"] in {"CLIP", "SEGMENT"}
+                and isinstance(fragment["text"], str)
+                and fragment["text"].strip()
+            )
     # CURRENT records the anchor in context and reads the last minute only.
     _require(ctx["mode"] in {"CURRENT", "INTERVAL"})
     if ctx["mode"] == "CURRENT":
+        _require(start == 0)
         start = max(0, end - 60_000)
-    _require(_interval(facts["requested"]) == (start, end))
+        _require(all(f["endMs"] > start for f in facts["fragments"]))
+    _require(end - start <= 300_000 and _interval(facts["requested"]) == (start, end))
 
 
 def _feedback(facts, meta, run_id, draft):
@@ -191,14 +235,19 @@ def _receipts(out, principal, run_id):
         elif kind == "videoContent":
             _video(facts, video)
         elif kind == "transcript":
+            from .video.chat import transcript_text
+
             _transcript(facts, video, principal)
+            _require("read_video_transcript" in out.tools and out.text == transcript_text(facts))
         elif kind == "feedback":
             _feedback(facts, out.meta, run_id, draft)
         elif kind == "lookup":
             _lookup(facts, out.meta)
     kinds = set(receipts.values())
     if video is not None:
-        _require(("identity" in video) == (kinds == {"transcript"}))
+        _require(("identity" in video or "hasAudio" in video) == (kinds == {"transcript"}))
+        if "hasAudio" in video:
+            _require(out.meta["readable"] is False)
     if draft:
         _require(kinds in ({"videoContent"}, {"videoContent", "feedback"}) and len(receipts) == len(kinds))
     elif kinds == {"data"}:
@@ -300,6 +349,12 @@ def validate(out: Outcome, *, principal: Principal | None = None, run_id: str | 
         isinstance(name, str) and name in TOOLS for name in out.tools
     ):
         raise AgentError("TOOL_NOT_AVAILABLE")
+    if "compound" in out.meta:
+        from .compound_delivery import split
+
+        for part in split(out):
+            validate(part, principal=principal, run_id=run_id)
+        return
     try:
         receipts = _receipts(out, principal, run_id)
     except _MALFORMED as exc:

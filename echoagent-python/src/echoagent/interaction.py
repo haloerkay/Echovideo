@@ -347,6 +347,26 @@ def _verify(draft, row, demo):
     meta = row["meta"]
     if "draftMaterialHash" in meta or "draftPreviewHash" in meta:
         local = [{k: v for k, v in fact.items() if k not in {"owner", "runId"}} for fact in row["evidence"]]
+        if "compound" in meta:
+            # Only the preview step's own material is eligible as a draft basis.
+            parts = meta["compound"]["parts"]
+            actions = meta["compound"]["actions"]
+            if not 2 <= len(parts) == len(actions) <= 3 or actions[-1] != "draft":
+                raise ValueError
+            indexes = parts[-1]["indices"]
+            if (
+                not isinstance(indexes, list)
+                or not 1 <= len(indexes) <= 2
+                or any(type(i) is not int or not 0 <= i < len(local) for i in indexes)
+                or len(set(indexes)) != len(indexes)
+            ):
+                raise ValueError
+            local = [local[i] for i in indexes]
+            expected = [basis["videoEvidenceId"]]
+            if basis["feedbackEvidenceId"] is not None:
+                expected.append(basis["feedbackEvidenceId"])
+            if [e["id"] for e in local] != expected:
+                raise ValueError
         if fingerprint(local) != meta["draftMaterialHash"]:
             raise ValueError
         if draft["confirmed"] is None and fingerprint(draft) != meta["draftPreviewHash"]:

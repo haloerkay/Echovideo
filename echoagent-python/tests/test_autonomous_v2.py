@@ -87,7 +87,7 @@ def accepted(row, intent):
     assert (
         snap["executionPolicy"]["semanticsVersion"]
         == AUTONOMOUS_VERSION
-        == "echovideo-python-v9-autonomous-v2"
+        == "echovideo-python-v9-autonomous-v3"
     )
     assert snap["preparationCalls"] == 1
     assert sum("proposal" in x for x in row["observations"]) == 1
@@ -256,7 +256,8 @@ async def test_private_feedback_precedes_proposal_even_for_readable_video(agent,
         ("feedback", "请给视频1001拟两条评论"),
         ("conversation", REPORT),
         ("transcript", DRAFT),
-        ("transcript", "请查看视频1001第2秒到第6秒的转写"),
+        # Explicit ranges can bind a live source in v3. A missing range still cannot.
+        ("transcript", "请查看视频1001的转写"),
     ],
 )
 async def test_wrong_operation_or_time_cannot_widen_a_request(agent, intent, message):
@@ -575,18 +576,18 @@ async def test_snapshot_wait_renewal_or_cancellation(agent, monkeypatch, cancel)
 @pytest.mark.parametrize(
     ("intent", "message"), [("video_report", CLIP + "生成视频内容报告"), ("draft", DRAFT)]
 )
-@pytest.mark.parametrize("drift", [None, "legacy", "autonomous-v1"])
+@pytest.mark.parametrize("drift", [None, "legacy", "autonomous-v1", "autonomous-v2"])
 async def test_restart_never_replays_a_paid_creation(tmp_path, fake, intent, message, drift):
     conf = config(database=f"sqlite+aiosqlite:///{tmp_path}/runs.db")
     fake.plan = payload(intent)
     async with opened(fake, conf) as (svc, p, _):
         rid = await interrupt(svc, p, {"message": message})
-        if drift == "autonomous-v1":
+        if drift in {"autonomous-v1", "autonomous-v2"}:
             await svc.ledger.update_active(
                 p.owner,
                 rid,
                 lambda row: row["snapshot"]["executionPolicy"].update(
-                    semanticsVersion="echovideo-python-v9-autonomous-v1"
+                    semanticsVersion=f"echovideo-python-v9-{drift}"
                 ),
             )
         calls = len(fake.calls)

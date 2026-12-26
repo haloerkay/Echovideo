@@ -67,7 +67,13 @@ def planned(plan, task, out: Outcome, *, demo: bool):
     if out.clarification or not plan.vid:
         return
     vid, kind, cond = plan.vid, plan.kind, plan.conditions
-    require(VideoAccess.from_metadata(out.meta) == VideoAccess.for_kind(vid, kind))
+    expected = VideoAccess.for_kind(vid, kind)
+    if kind == "transcript" and plan.autonomous:
+        require(plan.transcript_origin and out.meta.get("videoEvidence") == plan.transcript_origin)
+        if plan.transcript_origin.get("hasAudio") is False:
+            require(demo)
+            expected = VideoAccess(vid)
+    require(VideoAccess.from_metadata(out.meta) == expected)
     if kind in {"metric", "overview"}:
         span = (cond["start"], cond["end"]) if kind == "overview" else None
         metrics(out, vid, tuple(cond.get("dates", ())), span, demo)
@@ -92,6 +98,7 @@ def planned(plan, task, out: Outcome, *, demo: bool):
     elif kind == "transcript":
         require(len(out.evidence) == 1)
         context = out.evidence[0].get("transcript", {}).get("context", {})
-        require(context.get("sourceVersion") == task.context.get("sourceVersion"))
+        require(context.get("sourceVersion") == (plan.source_version or task.context.get("sourceVersion")))
+        require(context.get("mode") == ("CURRENT" if "anchor_ms" in cond else "INTERVAL"))
         require(context.get("startMs") == cond.get("start_ms", 0))
         require(context.get("endMs") == cond.get("end_ms", cond.get("anchor_ms")))

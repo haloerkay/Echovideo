@@ -1,9 +1,11 @@
-"""Opt-in single-goal planning. A rejected proposal never restarts the legacy planner."""
+"""Opt-in planning. A rejected proposal never restarts the legacy planner."""
 
 import re
 
 from . import (
+    compound,
     creation_plan,
+    metric_history,
     native_dialog,
     native_plan,
     plan_proposal,
@@ -50,6 +52,13 @@ async def _propose(svc, task):
     proposal = await svc.model.propose(prepared)
     await usage.get().checkpoint()
     intent = proposal.intent
+    if metric_history.bound(task) and (
+        intent != "metric"
+        or len(proposal.steps) != 1
+        or proposal.steps[0].action != "metric"
+        or not await metric_history.recheck(svc, task)
+    ):
+        return query.clarify("请核对之前查询的视频和日期。"), "clarify", intent, "metric_reference"
     goals = planning._steps(task.message)
     # Legacy task selection groups directory reads and counts into the same
     # domain. A single proposed step cannot silently absorb either extra goal.
@@ -58,6 +67,11 @@ async def _propose(svc, task):
         r"(?:我的?(?:投稿|视频|作品)|目录|列表|转发|点赞|收藏|播放量)",
         text,
     )
+    if intent == "compound" and compound.eligible(task, proposal):
+        bound = await plan_proposal.compile_proposal(svc, task, prepared, proposal, defer_transcript=True)
+        if isinstance(bound, Outcome):
+            return bound, "clarify", intent, bound.meta.get("reason", "step_scope")
+        return compound.Sequence(task, proposal, bound), "autonomous", intent, None
     if intent == "compound" or len(proposal.steps) > 1 or goals or extra_goal:
         return await _choose(svc, task, goals), "compound", intent, "selection_required"
     if proposal.needs_clarification:
@@ -75,15 +89,16 @@ async def _propose(svc, task):
         checked = await plan_proposal.compile_proposal(svc, task, prepared, proposal)
         if isinstance(checked, Outcome):
             return checked, "clarify", intent, checked.meta.get("reason", "unbound")
-        if intent == "transcript":
-            frozen = await native_plan.freeze(svc, task, "video")
-            if not frozen or frozen.kind != "transcript":
-                return query.clarify("请提供播放器中的视频版本和转写区间。"), "clarify", intent, "version"
-            return planning.Selection(task, "video", frozen), "host_fallback", intent, "domain"
         return planning.Selection(task, "conversation"), "host_fallback", intent, "domain"
     if isinstance(plan, Outcome):
         return plan, "clarify", intent, plan.meta.get("reason", "unbound")
-    domain = {"report": "history", "video": "video", "draft": "interaction", "feedback": "feedback"}
+    domain = {
+        "report": "history",
+        "video": "video",
+        "transcript": "video",
+        "draft": "interaction",
+        "feedback": "feedback",
+    }
     return planning.Selection(task, domain.get(plan.kind, "query"), plan), "autonomous", intent, None
 
 
@@ -91,11 +106,16 @@ async def resolve(svc, task):
     if native_dialog.sensitive(task.message):
         await svc.ledger.planning(task, "blocked", reason="sensitive")
         return query.clarify("请移除凭证等敏感信息后重新说明任务。")
-    if task.reply_to:
-        # Consent, menu selections and pending subjects remain bound to their prior run.
-        await svc.ledger.planning(task, "host_fallback", reason="reply")
-        return await planning.resolve(svc, task)
     try:
+        enriched = await metric_history.enrich(svc, task)
+        if isinstance(enriched, Outcome):
+            await svc.ledger.planning(task, "clarify", intent="metric", reason="metric_reference")
+            return enriched
+        task = enriched
+        if task.reply_to and not metric_history.bound(task):
+            # Consent, menu selections and pending subjects remain bound to their prior run.
+            await svc.ledger.planning(task, "host_fallback", reason="reply")
+            return await planning.resolve(svc, task)
         decision, mode, intent, reason = await _propose(svc, task)
     except AgentError as error:
         await svc.ledger.planning(

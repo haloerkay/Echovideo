@@ -37,6 +37,7 @@ class Context:
     task: Task
     native: Session | None = None
     plan: native_plan.Plan | None = None
+    sequence: autonomous.compound.Sequence | None = None
 
 
 class State(TypedDict, total=False):
@@ -71,6 +72,11 @@ async def prepare(state: State, runtime: Runtime[Context]):
             await svc.ledger.planning(t, "host_fallback", reason="repeat")
         return {"branch": "direct", "outcome": exact}
     resolved = await (autonomous.resolve(svc, t) if enabled else planning.resolve(svc, t))
+    if isinstance(resolved, autonomous.compound.Sequence):
+        outcome = await resolved.advance(runtime.context)
+        if outcome is None:
+            return {"branch": "feedback"}
+        return {"branch": "direct", "outcome": outcome}
     if isinstance(resolved, Outcome):
         return {"branch": "direct", "outcome": resolved}
     runtime.context.task = t = resolved.task

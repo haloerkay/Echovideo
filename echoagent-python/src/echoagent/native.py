@@ -74,6 +74,8 @@ class Session:
         self.scope = plan.conditions
         self.planning_usage = [0, 0]
         self.metrics = {}
+        self.after_operation = False
+        self.dependencies = None
         self.facts = {}
         self.vision = None
         self.audience = None
@@ -243,11 +245,19 @@ class Session:
 
     async def checkpoint(self):
         row = await self.svc.store.get(self.p.owner, "runs", self.task.run_id)
-        status = "WAITING_OPERATION" if self.feedback else "RUNNING"
+        status = "WAITING_OPERATION" if self.feedback or self.after_operation else "RUNNING"
         if not row or row["snapshot"]["status"] != status:
             raise AgentError("CANCELLED")
+        if self.after_operation and (
+            not row.get("compound")
+            or row.get("phase") != "resuming"
+            or self.plan.kind not in {"metric", "overview"}
+        ):
+            raise AgentError("INVALID_OPERATION_STATE")
         if datetime.fromisoformat(row["deadline"]) <= datetime.now(UTC):
             raise AgentError("DEADLINE_EXCEEDED")
+        for grant in self.dependencies or ():
+            await self.svc.check_meta(self.p, grant)
         await self.svc.check_meta(self.p, self.meta())
         # User-supplied ranges must fit the authorized source before the first paid step.
         # A player cursor has already been bounded and versioned by the planner.
@@ -323,6 +333,12 @@ class Session:
 
     async def dispatch(self, name, args):
         await self.checkpoint()
+        if name == "query_video_metrics" and self.plan.autonomous and "metricReference" in self.task.previous:
+            from .metric_history import recheck
+
+            # A tool-selection round trip can outlive a prior creator grant.
+            if not await recheck(self.svc, self.task):
+                raise AgentError("FORBIDDEN", 403)
         event = getattr(self.svc, "tool_event", None)
         call_id = await event(self.task, name, "start") if event else None
         try:
@@ -332,6 +348,7 @@ class Session:
                 await event(self.task, name, "error", call_id)
             if (
                 isinstance(exc, AgentError)
+                and self.dependencies is None
                 and name in {"search_my_videos", "query_video_metrics", "query_danmaku"}
                 and exc.code in {"BUSINESS_TIMEOUT", "TOOL_CALL_TIMEOUT", "TOOL_TEMPORARY_ERROR"}
             ):
@@ -472,10 +489,14 @@ class Session:
             )
             q = chat.Query(
                 mode="CURRENT" if "anchorMs" in bounds else "INTERVAL",
-                sourceVersion=t.context["sourceVersion"],
+                sourceVersion=self.plan.source_version or t.context["sourceVersion"],
                 query=args.get("query", t.message[:500]),
                 **bounds,
             )
+            if self.plan.autonomous:
+                chat.check(self.plan.transcript_origin and self.plan.source_version)
+                if self.plan.transcript_origin.get("hasAudio") is False:
+                    return await chat.silent_source_answer(v, p, self.vid, q, self.plan.access)
             return await chat.transcript_answer(v, p, self.vid, q, self.plan.access)
         if name == "create_video_report":
             aid = "rp_" + str(uuid4())

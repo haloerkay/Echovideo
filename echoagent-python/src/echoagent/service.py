@@ -221,6 +221,9 @@ class Service:
                 continue
             if datetime.fromisoformat(row["deadline"]) <= datetime.now(UTC):
                 await self.ledger.stop(owner, rid, code="DEADLINE_EXCEEDED")
+            elif status == "WAITING_OPERATION" and row.get("compound"):
+                # A standalone job recovery would publish a prefix as the whole answer.
+                await self.ledger.stop(owner, rid, code="OPERATION_RESULT_UNKNOWN")
             elif status == "WAITING_OPERATION":
                 await feedback.recover(self, owner, rid, row, demo)
             elif status == "RUNNING":
@@ -462,7 +465,11 @@ class Service:
         finally:
             if pin is not None:
                 self.registry.pinned.reset(pin)
-        if code in {"WAITING_AUTH", "AUTH_CONTEXT_EXPIRED", "UNAUTHORIZED"} and await feedback.pause(
+        if code in {"WAITING_AUTH", "AUTH_CONTEXT_EXPIRED", "UNAUTHORIZED"} and (
+            await self.store.get(p.owner, "runs", rid) or {}
+        ).get("compound"):
+            code = "AUTH_CONTEXT_EXPIRED"
+        elif code in {"WAITING_AUTH", "AUTH_CONTEXT_EXPIRED", "UNAUTHORIZED"} and await feedback.pause(
             self, p.owner, rid
         ):
             if await self.ledger.transition(
@@ -539,6 +546,8 @@ class Service:
             ):
                 return None
             state = await self.graph.ainvoke({"outcome": result}, context=ctx)
+            if ctx.sequence:
+                return await ctx.sequence.advance(ctx, state["outcome"])
             return state["outcome"]
 
     async def _deliver(self, p, rid, out, counter):

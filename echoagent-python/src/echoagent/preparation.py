@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 
-from . import draft_plan, query, read_bindings, targets, windows
+from . import draft_plan, metric_history, query, read_bindings, targets, windows
 from .business import valid_id
 from .contracts import AgentError, Outcome, Task
 from .feedback.scope import parse, unquoted
@@ -196,7 +196,7 @@ def prepare(task: Task) -> PreparationInput:
     facts = [Fact("message", text, "message"), Fact("today", task.today.isoformat(), "clock")]
     text = read_bindings.normalize_target(windows.proposal_days(text))
     missing = []
-    scope = parse(text)
+    scope = parse(text, orthogonal=True)
     banned = ["publish", *scope.excluded]
     if scope.visual is False:
         banned.append("VIDEO")
@@ -209,8 +209,19 @@ def prepare(task: Task) -> PreparationInput:
         position = task.context.get("playbackMs")
         if type(position) is int and 0 <= position <= 3600000:
             facts.append(Fact("page_position", str(position), "page"))
-    previous = query.previous_video(task)
-    if previous:
+    reference = metric_history.bound(task)
+    previous = reference.video if reference else query.previous_video(task)
+    if reference:
+        # The slot names describe the continuation. Preserve the actual source
+        # when a replacement target or day comes from the current message.
+        facts.extend(
+            (
+                Fact("history_video", previous, "message" if task.reply_to else "history"),
+                Fact("history_kind", "metric", "history"),
+                Fact("history_date", reference.day, "message" if query._DATE.search(text) else "history"),
+            )
+        )
+    elif previous:
         facts.append(Fact("history_video", previous, "history"))
         receipts = task.previous["evidence"]
         for key, kind in (

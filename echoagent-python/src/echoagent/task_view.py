@@ -7,8 +7,8 @@ The browser uses this for display. Actual draft writes reauthorize separately.
 from .contracts import AgentError
 
 SEMANTICS_VERSION = "echovideo-python-v9"
-AUTONOMOUS_VERSION = "echovideo-python-v9-autonomous-v2"
-EXPERIMENTS = ("echovideo-python-v9-autonomous-v1", AUTONOMOUS_VERSION)
+AUTONOMOUS_VERSION = "echovideo-python-v9-autonomous-v3"
+EXPERIMENTS = ("echovideo-python-v9-autonomous-v1", "echovideo-python-v9-autonomous-v2", AUTONOMOUS_VERSION)
 PROJECTED = ("echovideo-python-v7.1", "echovideo-python-v8", SEMANTICS_VERSION, *EXPERIMENTS)
 _DRAFT_TOOLS = {"prepare_creator_interactions", "prepare_comment_draft", "prepare_danmaku_draft"}
 
@@ -39,7 +39,10 @@ async def task_view(store, p, row, *, display=False):
     conditions = {"video_id": int(video)}
     if _DRAFT_TOOLS.intersection(row["tools"]):
         draft = await store.get(p.owner, "creator_drafts", rid)
-        material = next((item for item in evidence if item.get("videoContent")), None)
+        clips = (item for item in evidence if item.get("videoContent"))
+        if row["meta"].get("compound") and draft:
+            clips = (item for item in clips if item["id"] == draft["basis"]["videoEvidenceId"])
+        material = next(clips, None)
         if (
             not draft
             or not material

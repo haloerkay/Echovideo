@@ -39,6 +39,8 @@ _VISUAL_QUESTION = re.compile(
 _ONLY = re.compile(r"(?:只|仅|单)(?:想?看|要|用|读取|分析|依据|根据|参考|使用|查|读|统计|从)|仅限|限于")
 _REQUEST = re.compile(_VERB + r"|加上|连同|带上|看着|讲讲|描述|根据|依据")
 _ADD_VIDEO = re.compile(r"(?:参考|结合|连同|加上|带上|对照|看看)(?:该|这期|这条|当前|本期|这段|原)?$")
+_SUPPLEMENT = re.compile(r"参考|结合|连同|加上|带上|对照")
+_TEXT_ONLY = re.compile(r"(?:只|仅|限于|纯)(?:限|看|用|读|要|分析|参考|根据|使用)?(?:纯)?(?:文字|文本)")
 _MENTION = re.compile(r"(?:提到|提及|吐槽|抱怨|说|反映|讨论|认为|觉得)[^，。！？]{0,10}$")
 _AMBIGUOUS = re.compile(rf"(?:不是|并非|不要|不能|不需要)(?:不|别)|(?:{PROHIBIT}|不要|不用)只看")
 _NO_FEEDBACK = re.compile(r"没(?:有)?(?:评论|弹幕|留言)(?:了)?(?:帮我|请)?(?:看|分析|讲讲)(?:视频)?画面")
@@ -52,6 +54,7 @@ class Scope:
     explicit: bool
     excluded: tuple[str, ...] = ()
     exclusion_only: bool = False
+    visual_supplement: bool = False
 
 
 def unquoted(message: str, marker=" ") -> str:
@@ -120,13 +123,16 @@ def _groups(text):
         yield members, start, end
 
 
-def parse(message: str) -> Scope:
+def parse(message: str, *, orthogonal=False) -> Scope:
     text = re.sub(r"\s+", "", unquoted(message))
     # "没评论帮我看画面" requests video. "是不是没人评论" still asks about comments.
     text = _NO_FEEDBACK.sub("只看画面", text)
     text = re.sub(r"(?<=天)不包?含今天", "", text)
     text = re.sub(r"不(?:只|仅|光)(?:是)?", "", text)
     positive, excluded, requested = set(), set(), set()
+    if orthogonal and _TEXT_ONLY.search(text):
+        excluded.add("VIDEO")
+    supplement = False
     only = set()
     conflict = False
     previous = 0
@@ -139,6 +145,8 @@ def parse(message: str) -> Scope:
             continue
         if members == {"VIDEO"} and _MENTION.search(prefix):
             continue
+        if orthogonal and members == {"VIDEO"} and _SUPPLEMENT.search(prefix):
+            supplement = True
         if _ONLY.search(prefix):
             conflict |= bool(only and members != only)
             only.update(members)
@@ -147,11 +155,15 @@ def parse(message: str) -> Scope:
             requested.update(members)
         positive.update(members)
 
+    # A separate, explicit visual supplement does not widen a text source
+    # restriction. Explicit prohibitions and competing text selections still win.
+    if supplement and only and only.issubset(_TEXT):
+        only.add("VIDEO")
     conflict |= bool(requested & excluded or (only and requested - only))
     selected = only or positive
     if "VIDEO" in excluded or (only and "VIDEO" not in only):
         visual = False
-        conflict |= bool(_VISUAL_QUESTION.search(text))
+        conflict |= bool(_VISUAL_QUESTION.search(text) or (orthogonal and "VIDEO" in positive))
     elif "VIDEO" in selected:
         visual = True
     else:
@@ -171,4 +183,5 @@ def parse(message: str) -> Scope:
         bool(only or excluded or visual),
         tuple(sorted(excluded)),
         bool(excluded and not positive),
+        supplement and visual is True,
     )

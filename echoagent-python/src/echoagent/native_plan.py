@@ -23,6 +23,7 @@ class Plan:
     source_version: str | None = None
     autonomous: bool = False
     source_evidence: str | None = None
+    transcript_origin: dict | None = None
 
     @property
     def skills(self):
@@ -37,6 +38,10 @@ class Plan:
     def access(self):
         if not self.vid:
             return {}
+        if self.kind == "transcript" and self.transcript_origin:
+            # A private no-audio receipt needs ownership again at every read.
+            access = targets.VideoAccess(self.vid, readable="identity" in self.transcript_origin)
+            return {**access.metadata(), "videoEvidence": self.transcript_origin}
         return targets.VideoAccess.for_kind(self.vid, self.kind).metadata(self.source_version)
 
 

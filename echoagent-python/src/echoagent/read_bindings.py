@@ -4,7 +4,7 @@ import re
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
-from . import query, targets, windows
+from . import metric_history, query, targets, windows
 from .business import java_length, valid_id
 from .feedback import scope
 
@@ -82,12 +82,12 @@ def _follow(task, text, vid, history):
     return None
 
 
-def _day_list(task, vid, dates, *, ordered=False):
+def _day_list(task, vid, dates, *, ordered=False, deferred=False):
     days = [query._day(d, task.today) for d in dates]
-    if not vid or None in days or len(days) not in (1, 2) or len(set(days)) != len(days):
+    if (not vid and not deferred) or None in days or len(days) not in (1, 2) or len(set(days)) != len(days):
         return None
     return dict(
-        video_id=int(vid),
+        **({} if deferred else {"video_id": int(vid)}),
         dates=tuple(d.isoformat() for d in (days if ordered else sorted(days))),
         metric="bullet_count",
     )
@@ -133,8 +133,13 @@ def _overview(task, vid, text):
     return dict(video_id=int(vid), start=span[0].isoformat(), end=span[1].isoformat())
 
 
-def statistics(task, vid, *, demo, overview):
+def statistics(task, vid, *, demo, overview, deferred=False):
     """Only quantitative requests or verified metric continuations may reach a read."""
+    if "metricReference" in task.previous:
+        reference = metric_history.bound(task)
+        if overview or not reference or vid and vid != reference.video:
+            return None
+        return _day_list(task, reference.video, [reference.day])
     text = windows.normalize(task.message, task.today)
     selection = scope.parse(text)
     # “停止” is a safeguard, not cancellation, when explicitly conditioned on
@@ -155,7 +160,7 @@ def statistics(task, vid, *, demo, overview):
         "数量|计数|条数|多少|几条|弹幕数|弹幕量|统计|总数|总量|概览|汇总|参与人数|比较|对比", text
     ):
         return None
-    if not vid:
+    if not vid and not deferred:
         if not history or not query._DATE.search(text):
             return None
         vid = str(history[0]["videoId"])
@@ -180,16 +185,22 @@ def statistics(task, vid, *, demo, overview):
             ordered or ascending and descending or query._NO_ORDER.search(stripped[: direction.start()])
         ):
             return None
-        result = _day_list(task, vid, dates, ordered=ordered)
+        result = _day_list(task, vid, dates, ordered=ordered, deferred=deferred)
         if result and descending:
             result["dates"] = result["dates"][::-1]
         return result
     # Reuse the original single-day and pending-input constraint checker.
-    bound = replace(task, message=text, context={**task.context, "videoId": vid})
+    bound = replace(task, message=text, context={} if deferred else {**task.context, "videoId": vid})
     result = query.metric_scope(bound, demo=demo)
-    if not result.valid or result.search is not None or result.video_id != vid or not result.dates:
+    if (
+        (not result.valid and not deferred)
+        or result.problem
+        or result.search is not None
+        or result.video_id != vid
+        or not result.dates
+    ):
         return None
-    return _day_list(task, vid, result.dates, ordered=result.ordered)
+    return _day_list(task, vid, result.dates, ordered=result.ordered, deferred=deferred)
 
 
 # Parse a finite set of publication filters. A residual selector must never become

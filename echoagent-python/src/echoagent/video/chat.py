@@ -7,7 +7,7 @@ from uuid import uuid4
 from .. import constraints, targets
 from ..contracts import Outcome, Task
 from .analysis import analyze, analyze_current
-from .bridge import changed, check, now, video, window
+from .bridge import changed, check, demo_has_audio, normalize_source, now, video, window
 from .playback import CURRENT, InvalidRange, MissingCursor, Playback
 from .playback import bounds as bounds
 from .transcripts import Query, read
@@ -67,9 +67,61 @@ def report(facts, eid):
     )
 
 
+def transcript_text(facts):
+    """Deterministic delivery can only quote verified fragments or disclose a gap."""
+    if facts["kind"] == "transcript-availability-v1":
+        return f"{period(facts['requested'])} 视频源没有音轨，无法核实对白。未读取公开转写。"
+    excerpts = facts["fragments"]
+    text = (
+        "\n".join(f"{period(item)}  {item['text']}" for item in excerpts)
+        or "该范围暂无可核实的转写，无法确认对白。"
+    )
+    if facts["missingRanges"]:
+        text += "\n转写尚未覆盖 " + "、".join(map(period, facts["missingRanges"])) + "。"
+    if any(item["precision"] == "CLIP" for item in excerpts):
+        text += "\n时间标记为整段音频的范围。"
+    return text
+
+
+async def silent_source_answer(v, p, vid, q, meta):
+    """Versioned track availability for a silent demo asset, never a public transcript."""
+    origin = meta["videoEvidence"]
+    check(origin.get("hasAudio") is False and origin["videoId"] == vid and meta["readable"] is False)
+    await recheck(v.svc, p, origin)
+    changed(origin["sourceVersion"] == q.sourceVersion)
+    end = q.endMs if q.mode == "INTERVAL" else q.anchorMs
+    start = q.startMs if q.mode == "INTERVAL" else max(0, end - 60_000)
+    check(0 <= start < end <= origin["durationMs"])
+    context = {
+        "tenantId": p.tenant,
+        "videoId": vid,
+        "domain": "owner",
+        "sourceVersion": q.sourceVersion,
+        "durationMs": origin["durationMs"],
+        "mode": q.mode,
+        **window(q.startMs or 0, end),
+    }
+    facts = {
+        "kind": "transcript-availability-v1",
+        "context": context,
+        "requested": window(start, end),
+        "status": "NO_AUDIO_TRACK",
+        "fragments": [],
+        "readAt": now().isoformat(),
+    }
+    return Outcome(
+        transcript_text(facts),
+        meta=meta,
+        evidence=[{"transcript": facts}],
+        tools=["read_video_transcript"],
+    )
+
+
 async def transcript_answer(v, p, vid, q, meta):
     bundle = await read(v, p, vid, q)
     identity = bundle["identity"]
+    if expected := meta.get("videoEvidence"):
+        changed(expected.get("identity") == identity)
     asset = identity["asset"]
     excerpts = bundle["excerpts"]
     for row in excerpts:
@@ -93,16 +145,10 @@ async def transcript_answer(v, p, vid, q, meta):
         "readAt": now().isoformat(),
         **{k: bundle[k] for k in ("requested", "status", "processedRanges", "missingRanges", "limitations")},
     }
-    text = (
-        "\n".join(f"{period(item)}  {item['text']}" for item in excerpts)
-        or "该范围暂无可核实的转写，无法确认对白。"
+    meta["videoEvidence"] = expected or {"videoId": vid, "identity": identity}
+    return Outcome(
+        transcript_text(facts), meta=meta, evidence=[{"transcript": facts}], tools=["read_video_transcript"]
     )
-    if bundle["missingRanges"]:
-        text += "\n转写尚未覆盖 " + "、".join(map(period, bundle["missingRanges"])) + "。"
-    if any(item["precision"] == "CLIP" for item in excerpts):
-        text += "\n时间标记为整段音频的范围。"
-    meta["videoEvidence"] = {"videoId": vid, "identity": identity}
-    return Outcome(text, meta=meta, evidence=[{"transcript": facts}], tools=["read_video_transcript"])
 
 
 async def execute(svc, task: Task):
@@ -234,7 +280,25 @@ async def recheck(svc, p, evidence):
     """Reauthorize delivery and historical reads, including after withdrawal and republication."""
     v = video(svc)
     vid = evidence["videoId"]
-    if "identity" in evidence:
+    if "hasAudio" in evidence:
+        check(v.demo and evidence["hasAudio"] is False and not demo_has_audio(vid))
+        await targets.VideoAccess(vid).require(svc.bridge, p)
+        source = normalize_source(await v.source(p, vid), vid)
+        changed(
+            source["sourceVersion"] == evidence["sourceVersion"]
+            and source["durationMs"] == evidence["durationMs"]
+        )
+    elif "identity" in evidence:
         changed(await v.identity(p, vid) == evidence["identity"])
+        if "sourceVersion" in evidence:
+            # An autonomous plan binds both bridges. The public transcript may
+            # lag a new media source even when its own epoch has not changed.
+            source = normalize_source(await v.source(p, vid), vid)
+            changed(
+                source["sourceVersion"]
+                == evidence["sourceVersion"]
+                == evidence["identity"]["asset"]["sourceVersion"]
+                and source["durationMs"] == evidence["identity"]["durationMs"]
+            )
     else:
         changed((await v.source(p, vid))["sourceVersion"] == evidence["sourceVersion"])

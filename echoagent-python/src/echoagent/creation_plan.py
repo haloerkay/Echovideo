@@ -9,9 +9,9 @@ from .creation_scope import POSITION
 from .feedback import workflow as audience
 from .feedback.scope import parse
 from .native_plan import Plan
-from .video.bridge import changed, normalize_source, video
+from .video.bridge import changed, check, demo_has_audio, normalize_source, video
 
-ACTIONS = {"video", "video_report", "feedback", "report", "history", "draft"}
+ACTIONS = {"video", "video_report", "feedback", "report", "history", "draft", "transcript"}
 
 
 async def _original(svc, task):
@@ -115,6 +115,74 @@ async def _clip(svc, task, scope, vid, step):
     return dict(start_ms=start, end_ms=end), version
 
 
+async def resolve_transcript(svc, task, step):
+    """Seal a single published text read. Never request frames or start transcription."""
+    scope = step.conditions
+    vid, viewer = str(scope["video_id"]), task.principal
+    media = video(svc)
+    check(media.transcript_chat and media.transcripts, "VIDEO_CONTENT_UNAVAILABLE", 503)
+    source = await media.source(viewer, vid)
+    if isinstance(source, dict) and not source.get("sourceVersion"):
+        return plan_proposal._ask("transcript_source")
+    source = normalize_source(source, vid)
+    duration, version = source["durationMs"], source["sourceVersion"]
+    changed(task.context.get("sourceVersion", version) == version)
+    if step.provenance.get("start_ms") == "history":
+        if query.previous_video(task) != vid:
+            return plan_proposal._ask("transcript_source")
+        changed(task.previous["videoEvidence"]["sourceVersion"] == version)
+    cond = {"video_id": int(vid)}
+    if "anchor_ms" in scope:
+        anchor = scope["anchor_ms"]
+        if (
+            type(anchor) is not int
+            or not 0 < anchor <= duration
+            or task.context.get("sourceVersion") != version
+        ):
+            return plan_proposal._ask("transcript_range")
+        cond.update(anchor_ms=anchor)
+    else:
+        start, end = (
+            (0, duration) if scope.get("full_video") else (scope.get("start_ms"), scope.get("end_ms"))
+        )
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 0 <= start < end <= min(duration, start + 300_000)
+        ):
+            return plan_proposal._ask("transcript_range")
+        cond.update(start_ms=start, end_ms=end)
+
+    # The demo's silent source has no public transcript identity. Its author can
+    # inspect the versioned audio-track flag only. Never catch or mask a 403.
+    if media.demo and not demo_has_audio(vid):
+        await targets.VideoAccess(vid).require(svc.bridge, viewer)
+        origin = dict(videoId=vid, sourceVersion=version, durationMs=duration, hasAudio=False)
+    else:
+        identity = await media.identity(viewer, vid)
+        asset = identity.get("asset") if isinstance(identity, dict) else None
+        check(
+            isinstance(asset, dict)
+            and asset.get("tenantId") == viewer.tenant
+            and asset.get("authorizationDomain") == "public"
+            and asset.get("videoId") == vid
+            and type(asset.get("revocationEpoch")) is int
+            and asset["revocationEpoch"] >= 0
+        )
+        changed(normalize_source({**asset, "durationMs": identity.get("durationMs")}, vid) == source)
+        origin = dict(videoId=vid, sourceVersion=version, identity=identity)
+    return Plan(
+        "transcript",
+        "video-content",
+        {"read_video_transcript"},
+        cond,
+        vid,
+        version,
+        autonomous=True,
+        transcript_origin=origin,
+    )
+
+
 async def bind(svc, task, prepared, proposal):
     action = proposal.intent
     if not svc.settings.autonomous or action not in ACTIONS or len(proposal.steps) != 1:
@@ -128,7 +196,7 @@ async def bind(svc, task, prepared, proposal):
             if any(ref.startswith("history_") for ref in proposal.steps[0].fact_refs):
                 return plan_proposal._ask("history")
             task, prepared = original, preparation.prepare(original)
-    bound = await plan_proposal.compile_proposal(svc, task, prepared, proposal)
+    bound = await plan_proposal.compile_proposal(svc, task, prepared, proposal, defer_transcript=True)
     if isinstance(bound, Outcome):
         return bound
     if bound.version != "bound-v1" or bound.intent != action or len(bound.steps) != 1:
@@ -140,6 +208,10 @@ async def bind(svc, task, prepared, proposal):
     vid = str(scope["video_id"])
     if action == "history":
         return await _report(svc, task, scope, vid)
+    if action == "transcript":
+        if step.skill != "video-content":
+            raise AgentError("INVALID_PLAN_PROPOSAL")
+        return await resolve_transcript(svc, task, step)
 
     cond = {"video_id": int(vid)}
     tools = set()
@@ -149,7 +221,7 @@ async def bind(svc, task, prepared, proposal):
         if (
             not vision
             and audience.require_visual(svc, task.message)
-            and parse(task.message).visual is not False
+            and parse(task.message, orthogonal=True).visual is not False
         ):
             return query.clarify("请指定要结合的画面区间，或说明只分析留言。", reason="visual_consent")
         cond.update(request=_request(scope, task), report=report, vision=vision)

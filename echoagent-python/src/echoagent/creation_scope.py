@@ -10,6 +10,8 @@ from .video.materials import valid_facts
 from .video.playback import _PAIRS
 
 FULL = re.compile("全片|整部|完整视频|整(?:段|条)视频")
+FULL_SPEECH = re.compile("整段的?(?:语音|音频)?(?:转写|字幕|逐字稿|对白)")
+_NO_VISUAL = re.compile(rf"{scope._NEGATIVE}(?:视频)?(?:画面|镜头|图像)(?!的?(?:字幕|转写|文字))")
 SAME_INTERVAL = re.compile(r"(?:同一(?:个)?|相同|刚(?:才)?那个|上一个)(?:区间|片段)")
 SAME_DAY = re.compile(r"同(?:一)?(?:天|日期)")
 POSITION = re.compile(r"片[头尾段]|开[头场]|结尾|末尾|画面|镜头|场景|播放|位置")
@@ -26,10 +28,21 @@ def spoken_seconds(text):
     def convert(match):
         raw = match[1]
         # Do not coerce malformed amounts or mixed numerals to zero.
-        value = windows._number(raw)
+        # Calendar fields cap their Chinese tens digit at 三. Playback
+        # positions have a separate duration limit applied after conversion.
+        if re.fullmatch("[一二三四五六七八九]十[一二三四五六七八九]?", raw):
+            value = windows._number(raw[0]) * 10 + windows._number(raw[2:])
+        else:
+            value = windows._number(raw)
         return str(value) if value or raw == "零" else raw
 
     return _SECONDS.sub(convert, text)
+
+
+def speech_only(text):
+    """An explicit opt-out of frames permits only speech, never the reverse."""
+    remaining = _NO_VISUAL.sub("", re.sub(r"\s+", "", text))
+    return not (_DENIAL.search(remaining) or re.search("排除|忽略|跳过|画面|镜头|屏幕|图像", remaining))
 
 
 def excluded_position(text):

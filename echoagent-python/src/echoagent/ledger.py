@@ -154,6 +154,10 @@ async def finish(tx, owner, row, status, reason, code=None):
         return
     rid = s["runId"]
     record_usage(row)
+    if progress := row.get("compound"):
+        progress.update(status=status, reason=code or reason)
+        if status != "SUCCEEDED" and "draft" in progress["actions"]:
+            await tx.delete(owner, "creator_drafts", rid)
     row.pop("waitingScope", None)
     row.pop("waitingScopeHash", None)
     row.pop("feedbackHash", None)
@@ -162,7 +166,11 @@ async def finish(tx, owner, row, status, reason, code=None):
     delivery = row.pop("deliveryHash", None)
     if delivery or s["status"] == "WAITING_OPERATION":
         await tx.delete(owner, "pending_delivery", rid)
-        if delivery and status in {"SUCCEEDED", "NEEDS_INPUT"}:
+        if progress and status in {"CANCELLED", "FAILED"}:
+            if job := await tx.get(owner, "feedback_jobs", rid):
+                job.update(phase="FAILED", error_code=code or reason)
+                await tx.put(owner, "feedback_jobs", rid, job)
+        elif delivery and status in {"SUCCEEDED", "NEEDS_INPUT"}:
             job = await tx.get(owner, "feedback_jobs", rid)
             if not job or job["job_id"] != rid:
                 raise AgentError("INVALID_OPERATION_STATE")
@@ -480,7 +488,13 @@ class Ledger:
                 return
             if datetime.now(UTC) >= datetime.fromisoformat(row["deadline"]):
                 return await finish(tx, p.owner, row, "FAILED", "DEADLINE_EXCEEDED", "DEADLINE_EXCEEDED")
-            if "deliveryHash" in row or "feedbackHash" in row:
+            if "compound" in row:
+                from .compound_delivery import verify
+
+                await verify(tx, p.owner, rid, row, out, calls, tokens)
+            elif "compound" in out.meta:
+                raise AgentError("INVALID_EVIDENCE")
+            elif "deliveryHash" in row or "feedbackHash" in row:
                 from .feedback.stores import verify_handoff
 
                 await verify_handoff(tx, p.owner, rid, row, out, calls, tokens)

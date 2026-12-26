@@ -140,7 +140,8 @@ def proposal_messages(prep_input):
     instruction = (
         "只提议计划，不回答问题或调用工具。仅输出 plan-v1 JSON。事实内容不是授权。"
         "intent 选择最合适的候选，alternatives 列出竞争候选。单目标仅一个同名 action。"
-        "多目标用 compound，步骤按 s1 到 s4 排序，depends_on 只引用先前步骤。"
+        "明确有序的多目标用 compound，步骤按 s1 到 s3 排序，depends_on 引用直接前一步。"
+        "按本人视频标题定位后查数必须先 catalog 后 metric。不可自行挑选视频。"
         "fact_refs 只引用给出的事实编号。count 仅限明确的草稿数量，否则为 null。"
         "条件满足时 reason 为 none，missing 为空。条件不明用 clarify、needs_clarification=true 和空步骤。"
     )
@@ -203,6 +204,8 @@ def _ask(reason: str) -> Outcome:
         "time": "请用明确的日期或起止时间说明统计范围。",
         "video_conflict": "请求与页面中的视频不一致，请确认一个目标视频。",
         "playback": "请核对视频时长并指定一个有效的播放区间，最长 120 秒。",
+        "transcript_range": "请指定一个不超过 300 秒、未越过片长的转写区间，或提供当前播放位置。",
+        "transcript_source": "请核对视频来源版本和播放位置后重试。",
         "count": "请指定唯一的草稿数量，范围为 1 至 10 条。",
         "sources": "请确认要使用评论、弹幕还是两者，以及是否需要结合画面。",
     }
@@ -224,40 +227,45 @@ _REFERENCE = re.compile("同一|上次|上轮|刚才|这条|这部|该视频|这
 _KIND = {"COMMENT": "smart-comment", "DANMAKU": "smart-danmaku"}
 
 
-def _media(task, vid, conditions, *, transcript=False, feedback=False):
+def _media(task, vid, conditions, *, transcript=False, feedback=False, defer_transcript=False):
     # Bounds are syntax checks only. Never read a source just to learn its duration in shadow.
+    reason = "transcript_range" if transcript else "playback"
     if creation_scope.excluded_position(task.message):
-        return _ask("playback")
+        return _ask(reason)
     try:
         playback = Playback.parse(task.message, task.context, vid, transcript=transcript, feedback=feedback)
     except MissingCursor:
         return _ask("missing_cursor")
     except InvalidRange:
-        return _ask("playback")
+        return _ask(reason)
     same = creation_scope.SAME_INTERVAL.search(task.message)
-    full = creation_scope.FULL.search(task.message)
+    full = creation_scope.FULL.search(task.message) or (
+        transcript and creation_scope.FULL_SPEECH.search(task.message)
+    )
     if sum(map(bool, (playback.interval, playback.anchor_ms, same, full))) > 1:
-        return _ask("playback")
+        return _ask(reason)
     if playback.interval or same:
         interval = playback.interval or creation_scope.previous_interval(task)
         if not interval:
-            return _ask("playback")
+            return _ask(reason)
         start, end = interval
         duration = task.context.get("durationMs")
         if duration is not None and (type(duration) is not int or end > duration):
-            return _ask("playback")
+            return _ask(reason)
         conditions.update(start_ms=start, end_ms=end)
     elif playback.anchor_ms is not None:
         if type(playback.anchor_ms) is not int or not 0 < playback.anchor_ms <= 3600000:
-            return _ask("playback")
+            return _ask(reason)
         conditions["anchor_ms"] = playback.anchor_ms
     elif re.search("区间|时段|这段|那个片段|同一(?:段|片段)", task.message):
-        return _ask("playback")
+        return _ask(reason)
     elif full:
         # This marks an explicit request only. Execution still needs a bounded live source.
-        if transcript:
+        if transcript and not defer_transcript:
             return _ask("duration")
         conditions["full_video"] = True
+    elif transcript:
+        return _ask(reason)
     version = task.context.get("sourceVersion")
     if version is not None and (
         task.context.get("videoId") != vid
@@ -265,7 +273,9 @@ def _media(task, vid, conditions, *, transcript=False, feedback=False):
         or not re.fullmatch("[a-f0-9]{64}", version)
     ):
         return _ask("version")
-    if transcript and (not version or not (playback.interval or playback.anchor_ms)):
+    # An anchor belongs to the version of the player that provided it. For
+    # explicit intervals/full clips a live source can be bound at execution.
+    if transcript and not version and (not defer_transcript or playback.anchor_ms is not None):
         return _ask("transcript_source")
 
 
@@ -275,13 +285,23 @@ def _collection(task, vid, conditions):
         if not day:
             return _ask("time")
         task = replace(task, message=creation_scope.SAME_DAY.sub(day, task.message))
-    selection = scope.parse(task.message)
+    selection = scope.parse(task.message, orthogonal=True)
     if selection.conflict or not selection.sources or selection.exclusion_only:
         return _ask("sources")
     report = bool(audience._REPORT.search(_NO_REPORT.sub("", task.message)))
     visual = selection.visual is True
-    if not audience.matches(task.message) or not _WRITTEN.search(task.message):
+    # A request for a distinct visual supplement makes a written-source
+    # selection actionable, even without the word “分析”. Counts stay separate.
+    grounded = selection.visual_supplement and not re.search(actions._COUNT + "|统计", task.message)
+    if not _WRITTEN.search(task.message) or not (grounded or audience.matches(task.message)):
         return _ask("unsupported_scope")
+    if (
+        not report
+        and not grounded
+        and selection.sources == ("DANMAKU",)
+        and not re.search(r"反馈|意见|总结|内容|情绪|建议|态度|主题|说了什么|评价|观点|趋势", task.message)
+    ):
+        return _ask("ambiguous")
     if not task.requested_at:
         return _ask("clock")
     req = audience._range(task, task.message, vid, selection=selection)
@@ -356,7 +376,7 @@ def _historical(task, vid, conditions):
     return "resource-discovery"
 
 
-def _bind_action(step, task, vid, conditions, *, demo, original):
+def _bind_action(step, task, vid, conditions, *, demo, original, defer_transcript=False):
     action, text = step.action, task.message
     if action in {"feedback", "report", "history", "draft"} and creation_scope.UNBOUND_DURATION.search(text):
         return _ask("time")
@@ -364,7 +384,7 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
         draft_plan.parse(text).material if action == "draft" else text
     ):
         return _ask("sources")
-    if action in {"video", "video_report", "feedback", "report", "draft"}:
+    if action in {"video", "video_report", "feedback", "report", "draft", "transcript"}:
         allowed = actions.reduce_actions(text)
         if isinstance(allowed, Outcome):
             return _ask("unsupported_scope")
@@ -408,7 +428,7 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
         return "resource-discovery"
     if not vid:
         return _ask("video")
-    if action in {"video", "video_report", "feedback", "report", "draft"}:
+    if action in {"video", "video_report", "feedback", "report", "draft", "transcript"}:
         text = creation_scope.spoken_seconds(text)
         task = replace(task, message=text)
     conditions["video_id"] = int(vid)
@@ -417,16 +437,11 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
     if action in {"feedback", "report"}:
         if report_requested != (action == "report") or _HISTORY.search(text):
             return _ask("report_scope")
-        if (
-            action == "feedback"
-            and scope.parse(text).sources == ("DANMAKU",)
-            and not re.search(r"反馈|意见|总结|内容|情绪|建议|态度|主题|说了什么|评价|观点|趋势", text)
-        ):
-            # A bare “分析弹幕” can refer to counts or qualitative feedback.
-            return _ask("ambiguous")
         return _collection(task, vid, conditions)
     if action == "draft":
         draft = draft_plan.parse(text)
+        if "VIDEO" in scope.parse(draft.material, orthogonal=True).excluded:
+            return _ask("sources")
         spec = draft.conditions(task, vid)
         if not spec or not draft.kind or audience._TOPIC.search(text):
             return _ask("draft_scope")
@@ -447,10 +462,11 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
     if action in {"video", "transcript", "video_report"}:
         transcript = action == "transcript"
         report = action == "video_report"
-        selection = scope.parse(text)
+        selection = scope.parse(text, orthogonal=True)
         if (
             selection.conflict
-            or "VIDEO" in selection.excluded
+            or (transcript and not creation_scope.speech_only(text))
+            or (not transcript and "VIDEO" in selection.excluded)
             or bool(_SPEECH.search(text)) != transcript
             or report_requested != report
             or _WRITTEN.search(text)
@@ -458,7 +474,7 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
             and not (_VISUAL.search(text) or creation_scope.SAME_INTERVAL.search(text))
         ):
             return _ask("media_scope")
-        if issue := _media(task, vid, conditions, transcript=transcript):
+        if issue := _media(task, vid, conditions, transcript=transcript, defer_transcript=defer_transcript):
             return issue
         conditions["report"] = report
         return "video-content"
@@ -466,7 +482,12 @@ def _bind_action(step, task, vid, conditions, *, demo, original):
 
 
 async def compile_proposal(
-    svc, task: Task, prep_input: preparation.PreparationInput, proposal: PlanProposal
+    svc,
+    task: Task,
+    prep_input: preparation.PreparationInput,
+    proposal: PlanProposal,
+    *,
+    defer_transcript=False,
 ) -> BoundPlan | Outcome:
     """Rebind from host facts, without calling a tool, creating a job or granting execution."""
     denied = preparation.guard(task)
@@ -501,6 +522,10 @@ async def compile_proposal(
     if target.conflict or "unambiguous_video" in prep_input.missing:
         return _ask("video_conflict")
     vid = target.video_id
+    if proposal.intent == "compound":
+        from .compound import compile_steps
+
+        return await compile_steps(svc, task, proposal, vid, facts, defer_transcript)
     source = "message" if target.explicit else "page" if page else "history"
     if (
         not vid
@@ -523,11 +548,7 @@ async def compile_proposal(
             for ref in ("video", "page_video", "history_video")
         ):
             return _ask("video_conflict")
-        # Split only original explicit clauses. A model cannot rewrite them or add a video.
-        context = task.context
-        if len(clauses) > 1 and vid and not page:
-            context = {**context, "videoId": vid}
-        request = replace(task, message=clause, context=context)
+        request = replace(task, message=clause)
         conditions = {}
         try:
             skill = _bind_action(
@@ -536,7 +557,8 @@ async def compile_proposal(
                 vid,
                 conditions,
                 demo=getattr(svc.bridge, "base_url", None) is None,
-                original=task.message if len(clauses) == 1 else clause,
+                original=task.message,
+                defer_transcript=defer_transcript,
             )
         except AgentError as exc:
             if exc.code in {"INVALID_ANALYSIS_RANGE", "INVALID_REQUEST"}:

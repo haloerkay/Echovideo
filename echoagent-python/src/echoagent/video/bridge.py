@@ -373,11 +373,16 @@ def wav(media, *, exact=False, skip_silence=False):
         raise AgentError("CONTENT_AUDIO_UNAVAILABLE") from None
 
 
+def demo_has_audio(vid):
+    """Simulation fact shared by the media adapter and transcript availability check."""
+    return str(vid) != "1002"
+
+
 def demo_sample(source, start, end, maximum):
     count = min(maximum, (end - start + 999) // 1000)
     return {
         "source": source,
         **window(start, end),
         "frames": [{"atMs": start + (end - start) * (2 * i + 1) // (2 * count)} for i in range(count)],
-        "audioBase64": "demo" if end - start <= 120_000 and source["videoId"] != 1002 else "",
+        "audioBase64": "demo" if end - start <= 120_000 and demo_has_audio(source["videoId"]) else "",
     }

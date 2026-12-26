@@ -13,6 +13,9 @@ from ..contracts import AgentError
 from .analysis import demo_caption, timed
 from .bridge import changed, check, digest, encode, window
 
+CITATION_ID = re.compile(r"ts:[a-f0-9-]{36}:[0-9]{1,4}:[a-f0-9]{64}")
+MAX_EXCERPTS = 12
+
 
 class Query(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -97,7 +100,7 @@ def choose(items, query, flags):
         if key in found:
             continue
         size = java_length(item["text"])
-        if len(found) >= 12 or used + size > 8000:
+        if len(found) >= MAX_EXCERPTS or used + size > 8000:
             flags.add("TEXT_LIMIT")
             continue
         used += size
@@ -179,7 +182,7 @@ async def _read(v, p, vid, q, citation):
     jobs = demo_fixtures(v, identity) if v.demo else {}
     if citation is not None:
         check(
-            re.fullmatch("ts:[a-f0-9-]{36}:[0-9]{1,4}:[a-f0-9]{64}", citation),
+            CITATION_ID.fullmatch(citation),
             "CONTENT_CITATION_NOT_FOUND",
             404,
         )
