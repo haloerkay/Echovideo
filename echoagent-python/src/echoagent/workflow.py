@@ -61,6 +61,12 @@ async def prepare(state: State, runtime: Runtime[Context]):
             await svc.ledger.planning(t, "blocked", reason="guard")
         return {"branch": "direct", "outcome": blocked}
     await preparation.check_switch(svc, t)
+    if history.has_report_path(t.message):
+        if enabled:
+            await svc.ledger.planning(t, "host_fallback", intent="history", reason="report_link")
+        if interaction.matches(t.message):
+            return {"branch": "direct", "outcome": query.clarify("请分开指定历史回读与草稿任务。")}
+        return {"branch": "history", "read_scope": t.read_scope()}
     if enabled and memory.learning.split_metric(t.message):
         await svc.ledger.planning(t, "compound", reason="memory_and_metric")
         return {"branch": "direct", "outcome": query.clarify("请将记忆保存和指标查询分开提出。")}

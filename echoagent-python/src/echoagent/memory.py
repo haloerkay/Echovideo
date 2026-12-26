@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from . import chat_digest, memory_recall, memory_sources, memory_vectors, query
+from . import chat_digest, memory_recall, memory_sources, memory_support, memory_vectors, query
 from . import memory_learning as learning
 from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
@@ -205,16 +205,18 @@ async def page(
     # A contiguous Han pair also matches a longer query, without exposing
     # unrelated one-character hits or treating SQL wildcards specially.
     terms.update(re.findall(r"(?=([一-鿿]{2}))", query))
-    entries = [
-        entry
-        for entry in (await svc.store.scan(p.owner, "memory")).values()
-        if entry["content"]["scope"] == scope
-        and entry["sequence"] < beforeSequence
-        and (not terms or any(term in entry["content"]["text"].casefold() for term in terms))
-        and visible(entry)
-    ]
+    async with svc.store.transaction() as tx:
+        entries = [
+            entry
+            for entry in (await tx.scan(p.owner, "memory")).values()
+            if entry["content"]["scope"] == scope
+            and entry["sequence"] < beforeSequence
+            and (not terms or any(term in entry["content"]["text"].casefold() for term in terms))
+            and visible(entry)
+        ]
+        entries = await memory_support.supported(tx, p.owner, entries)
     entries.sort(key=lambda e: e["sequence"], reverse=True)
-    items = entries[:limit]
+    items = [memory_support.public(entry) for entry in entries[:limit]]
     return dict(
         items=items,
         moreAvailable=len(entries) > limit,
@@ -230,12 +232,13 @@ async def read(request: Request, id: UUID):
         raise AgentError("MEMORY_NOT_FOUND", 404)
     await authorize(svc, p, item["content"]["scope"])
     # The website authorization above can yield to a concurrent edit.
-    current = await svc.store.get(p.owner, "memory", str(id))
-    if not current or not visible(current):
-        raise AgentError("MEMORY_NOT_FOUND", 404)
-    if current != item:
-        raise AgentError("MEMORY_VERSION_CONFLICT", 409)
-    return item
+    async with svc.store.transaction() as tx:
+        current = await tx.get(p.owner, "memory", str(id))
+        if not current or not visible(current) or not await memory_support.supported(tx, p.owner, [current]):
+            raise AgentError("MEMORY_NOT_FOUND", 404)
+        if current != item:
+            raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+    return memory_support.public(item)
 
 
 async def write(request, action, key, mid=None, version=0, content=None):
@@ -265,6 +268,8 @@ async def _write_locked(tx, o, action, key, digest, mid, version, content, old):
             raise AgentError("MEMORY_NOT_FOUND", 404)
         if old["version"] != version or old != await tx.get(o, "memory", mid):
             raise AgentError("MEMORY_VERSION_CONFLICT", 409)
+        if action == "UPDATE" and not await memory_support.supported(tx, o, [old]):
+            raise AgentError("MEMORY_NOT_FOUND", 404)
     conf = await settings(tx, o)
     conf["sequence"] += 1
     if action in {"UPDATE", "DELETE", "RESET"}:
@@ -346,6 +351,8 @@ async def reset(request: Request, key: str = Key):
 
 @router.get("/runs/{runId}/memory")
 async def used(request: Request, runId: UUID):
+    from .message_visibility import Visibility
+
     svc, p = await actor(request)
     row = await svc.record(p, runId)
     refs = row["meta"].get("memoryRefs", [])
@@ -354,15 +361,16 @@ async def used(request: Request, runId: UUID):
     items = []
     seen = set()
     async with svc.store.transaction() as tx:
-        conf = await settings(tx, p.owner)
+        # Java historyAllowed treats references as one permission boundary.
+        # A revoked companion must not reveal any of the other selected text.
+        allowed = bool(refs) and await Visibility(tx, p.owner).allowed(row) is not None
         for ref in refs:
             identity = ref["id"], ref["version"]
             if identity in seen:
                 continue
             seen.add(identity)
-            entry = await tx.get(p.owner, "memory", ref["id"])
             item = dict(id=ref["id"], version=ref["version"], initial=ref["initial"], available=False)
-            if entry and entry["version"] == ref["version"] and visible(entry) and conf["mode"] != "OFF":
+            if allowed and (entry := await tx.get(p.owner, "memory", ref["id"])):
                 item.update(available=True, content=entry["content"])
             items.append(item)
         job = await tx.get(p.owner, "memory_jobs", str(runId))
@@ -557,6 +565,7 @@ async def _direct(svc, task):
             ),
             key=lambda item: -item["sequence"],
         )
+        entries = await memory_support.supported(tx, owner, entries)
         guard = {"memoryOverview": [snapshot, *epochs]}
         if not entries:
             return Outcome(prefix + "当前没有符合条件的个人记忆。", route="DIRECT", meta=guard)
@@ -648,6 +657,7 @@ async def validate_refs(tx, owner, refs):
             or not item
             or item["version"] != ref["version"]
             or not visible(item)
+            or not await memory_support.supported(tx, owner, [item])
         ):
             raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
 
@@ -674,6 +684,7 @@ async def for_chat(svc, task):
             for item in (await tx.scan(p.owner, "memory")).values()
             if item["sequence"] <= snapshot and visible(item) and item["content"]["kind"] == "PREFERENCE"
         ]
+        candidates = await memory_support.supported(tx, p.owner, candidates)
     index = None
     if svc.settings.memory_vectors and conf["mode"] == "ON":
         index = memory_vectors.Index(svc.store, p.owner, task.run_id, svc.settings)

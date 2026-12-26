@@ -686,7 +686,7 @@ def _supplement(task, ids):
 
 
 async def execute(svc, task: Task) -> Outcome:
-    p, prior, message = task.principal, task.previous, task.message
+    prior, message = task.previous, task.message
     if prior.get("feedbackConsent") and (task.reply_to or text_only(message)):
         source = await consent.resolve(svc, task)
         if isinstance(source, Outcome):
@@ -716,29 +716,36 @@ async def execute(svc, task: Task) -> Outcome:
     if literal is None and (
         _QUOTE.search(control) or _SEARCH.search(control) and (prior.get("feedbackRunId") or historic)
     ):
-        from ..history import authorized_source, latest_job
+        from ..history import latest_job
 
         job = await latest_job(svc, task, report="报告" in control)
         if not job:
             return Outcome(clarification="当前会话没有匹配的反馈快照。", route="CLARIFY")
-        facts, rows, generated = await authorized_source(
-            svc, task, job["job_id"], job["evidence_id"], job.get("artifact_id")
-        )
-        await targets.VideoAccess(str(job["request"]["videoId"])).require(svc.bridge, p)
-        result = _search(job, rows, message, historical=True, facts=facts)
-        if result.evidence:
-            result.evidence[0]["id"] = "fb_" + uuid4().hex
-            result.evidence[0]["feedback"].update(
-                historical=True,
-                generated_at=generated,
-                source_run_id=job["job_id"],
-                source_evidence_id=job["evidence_id"],
-            )
-            result.meta["sourceEvidenceId"] = job["evidence_id"]
-        return result
+        return await search_history(svc, task, job, message)
     if not video_id:
         return _pending(task, task.message, "请提供要分析的视频编号，例如“视频1001”。")
     return await _execute_job(svc, task, message, video_id, literal=literal)
+
+
+async def search_history(svc, task, job, message):
+    """Search a previously selected frozen snapshot. Never export a new one."""
+    from ..history import authorized_source
+
+    facts, rows, generated = await authorized_source(
+        svc, task, job["job_id"], job["evidence_id"], job.get("artifact_id")
+    )
+    await targets.VideoAccess(str(job["request"]["videoId"])).require(svc.bridge, task.principal)
+    result = _search(job, rows, message, historical=True, facts=facts)
+    if result.evidence:
+        result.evidence[0]["id"] = "fb_" + uuid4().hex
+        result.evidence[0]["feedback"].update(
+            historical=True,
+            generated_at=generated,
+            source_run_id=job["job_id"],
+            source_evidence_id=job["evidence_id"],
+        )
+        result.meta["sourceEvidenceId"] = job["evidence_id"]
+    return result
 
 
 async def _execute_job(svc, task, message, video_id, *, literal=None, source=None):

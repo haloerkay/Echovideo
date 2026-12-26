@@ -175,22 +175,7 @@ async def events(request: Request, id: UUID, after: EventCursor = 0):
 @router.get("/sessions/{id}/messages")
 async def messages(request: Request, id: UUID, before: MessageCursor = 2**63 - 1):
     svc, p = await actor(request)
-    if svc.store.normalized:
-        return await svc.message_page(p, str(id), before)
-    seq = await svc.store.get(p.owner, "sessions", str(id))
-    if not seq:
-        raise AgentError("SESSION_NOT_FOUND", 404)
-    values = []
-    # Turn n begins at sequence 2n-1. Do not authorize a newer turn outside this page.
-    runs = seq["runs"]
-    for turn in range(min(len(runs), before // 2), 0, -1):
-        row = await svc.record(p, runs[turn - 1])
-        if row["snapshot"]["sessionId"] != str(id) or row["snapshot"]["turnSeq"] != turn:
-            raise AgentError("STORAGE_CORRUPT")
-        values = [m for m in row["messages"] if m["sequence"] < before] + values
-        if len(values) >= 50:
-            break
-    return values[-50:]
+    return await svc.message_page(p, str(id), before)
 
 
 @router.delete("/sessions/{id}", status_code=202)

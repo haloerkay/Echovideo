@@ -137,6 +137,10 @@ def _summary(rid, marker):
 
 
 async def _check_context(tx, owner, meta):
+    if grants := meta.get("historyMemory"):
+        from .message_visibility import Visibility
+
+        await Visibility(tx, owner).validate(grants)
     if refs := meta.get("memoryRefs"):
         await memory.validate_refs(tx, owner, refs)
     if guard := meta.get("chatDigest"):

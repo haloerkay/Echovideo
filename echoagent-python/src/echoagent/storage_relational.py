@@ -1,5 +1,7 @@
 """Opt-in ledger storage. Keep the existing writer fence and the public run shape."""
 
+from datetime import UTC, datetime
+
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -462,9 +464,18 @@ class RelationalTx(Tx):
         if not found:
             raise AgentError("SESSION_NOT_FOUND", 404)
         upper = max(0, min(2**63 - 1, before))
+        # Java imports store canonical UTC ISO instants. Filter before LIMIT
+        # so an expired turn cannot hide older, still-readable messages.
+        expiry = runs.c.body["meta", "javaExpiresAt"].as_string()
         page = await self.execute(
             select(messages)
-            .where(messages.c.owner == owner, messages.c.session_id == sid, messages.c.sequence < upper)
+            .outerjoin(runs)
+            .where(
+                messages.c.owner == owner,
+                messages.c.session_id == sid,
+                messages.c.sequence < upper,
+                expiry.is_(None) | (expiry > datetime.now(UTC).isoformat()),
+            )
             .order_by(messages.c.sequence.desc())
             .limit(50)
         )
@@ -473,3 +484,13 @@ class RelationalTx(Tx):
             require((m.body["sequence"], m.body["runId"], m.body["role"]) == (m.sequence, m.run_id, m.role))
             result.append(m.body)
         return result[::-1]
+
+    async def page_current(self, owner, sid, rows):
+        """Permission checks run outside SQL. Verify the same run revisions still exist."""
+        await self.guard_owner(owner)
+        versions = await self.execute(
+            select(runs.c.run_id, runs.c.version).where(
+                runs.c.owner == owner, runs.c.session_id == sid, runs.c.run_id.in_(rows.keys())
+            )
+        )
+        return dict(versions.all()) == {rid: row.version for rid, row in rows.items()}

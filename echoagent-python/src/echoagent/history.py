@@ -32,6 +32,35 @@ _TOPIC = re.compile(r"T[1-9][0-9]{0,5}", re.IGNORECASE)
 _VIDEO_REPORT = re.compile(r"(?:画面|片段|内容|视频)\s*(?:的\s*)?(?:(?:分析)?报告|分析结果)")
 _WRITTEN = re.compile(r"评论|热评|留言|弹幕")
 _FEEDBACK_REPORT = re.compile(r"观众|反馈|主题|原文|原话|观察")
+_REPORT_PATH = re.compile(r"/api/agent/runs/[^/\s]*/reports\b|/reports/rp_", re.I)
+_UUID = r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}"
+_LINK = re.compile(
+    rf"(?<![A-Za-z0-9_./:%\\-])/api/agent/runs/({_UUID})/reports/(rp_{_UUID})(?:/json)?"
+    r"(?=$|[\s，。！？；、：）】》),!;\u4e00-\u9fff])"
+)
+
+
+def has_report_path(message):
+    """A report path is a local selector, never a URL to fetch or a grant."""
+    return bool(_REPORT_PATH.search(message))
+
+
+def _link(message):
+    matches = list(_LINK.finditer(message))
+    if (
+        len(matches) == 1
+        and len(_REPORT_PATH.findall(message)) == 1
+        and _LINK.search(scope.unquoted(message))
+    ):
+        return matches[0]
+    return None
+
+
+def _check_link(task, rid, aid):
+    if has_report_path(task.message):
+        link = _link(task.message)
+        if not link or link.groups() != (rid, aid):
+            raise AgentError("TASK_CONSTRAINT_VIOLATION")
 
 
 def matches(message: str) -> bool:
@@ -56,6 +85,7 @@ class _VideoReport:
 
 def _control(message: str) -> str:
     """A title or a search term is not a selector for the source report."""
+    message = _LINK.sub(" ", message)
     unquoted = scope.unquoted(message)
     if unquoted != message:
         return unquoted
@@ -112,6 +142,10 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
     """Resolve a candidate only. Reauthorize before exposing any facts."""
     # Match the explicitly requested video before selecting a previous run.
     # Do not skip a denied candidate and fall back to an older version.
+    link = _link(task.message)
+    if not link and has_report_path(task.message):
+        return None
+    report = report or bool(link)
     message = _control(task.message)
     subject = targets.resolve(message, task.context.get("videoId"))
     if subject.conflict:
@@ -119,8 +153,10 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
     filters = _FeedbackFilter.parse(task, message) if report else _FeedbackFilter()
     if filters is None:
         return None
+    search = bool(link and re.search("搜索|查找|搜一下|提到|提及", message))
     feedback_only = (
         not report
+        or search
         or bool(filters.sources)
         or filters.window is not None
         or any(rx.search(message) for rx in (_FEEDBACK_REPORT, _TOPIC, _ORIGINAL))
@@ -129,7 +165,11 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
     video_only = filters.sources == () or interval is not None or bool(_VIDEO_REPORT.search(message))
     if video_only and feedback_only:
         return None
-    for rid in reversed((await _prior_ids(svc, task))[-_WINDOW:]):
+    prior = await _prior_ids(svc, task)
+    if link and link[1] not in prior:
+        return None
+    # A concrete link needs one lookup, even if it predates the discovery window.
+    for rid in [link[1]] if link else reversed(prior[-_WINDOW:]):
         if not feedback_only:
             row = await svc.store.get(task.principal.owner, "runs", rid)
             if not row or row["snapshot"]["status"] != "SUCCEEDED":
@@ -138,6 +178,8 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
             if subject.video_id and vid != subject.video_id:
                 continue
             if "create_video_report" in row["tools"]:
+                if link and (_report_receipt(row) != link[2] or link[0].endswith("/json")):
+                    return None
                 if interval and not any(
                     (facts.get("startMs"), facts.get("endMs")) == interval
                     for entry in row["evidence"]
@@ -152,6 +194,8 @@ async def _latest_source(svc, task: Task, report: bool) -> dict | _VideoReport |
             continue
         if job["job_id"] != rid:
             raise AgentError("STORAGE_CORRUPT")
+        if link and job.get("artifact_id") != link[2]:
+            return None
         if subject.video_id and str(job["request"]["videoId"]) != subject.video_id:
             continue
         if not filters.matches(job):
@@ -190,6 +234,7 @@ async def _open_video_report(svc, task, source):
     ):
         raise AgentError("RESULT_NOT_FOUND", 404)
     aid = _report_receipt(row)
+    _check_link(task, rid, aid)
     artifact = await svc.artifact(p, rid, aid)
     eid = artifact.get("evidenceId")
     evidence = next((e for e in row["evidence"] if e["id"] == eid and e["runId"] == rid), {})
@@ -278,7 +323,11 @@ async def authorized_meta(svc, principal, row):
     return meta
 
 
-async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, floor=0, grants=None) -> dict:
+async def read_history(
+    svc, task: Task, before=MAX_LONG, limit=4, query="", *, floor=0, grants=None, memory_grants=None
+) -> dict:
+    from .message_visibility import Visibility, extend, guarded
+
     if type(before) is not int or not 1 <= before <= MAX_LONG:
         raise AgentError("INVALID_CURSOR")
     if (
@@ -294,6 +343,7 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
     cursor = min(before, 2 * len(ids) + 1)
     window = []
     seen = set()
+    protected = {}
     # Each turn has at most two messages, with the user at 2n-1 and assistant at 2n.
     for index in range(cursor // 2 - 1, -1, -1):
         if len(window) == _WINDOW or 2 * index + 2 < floor:
@@ -325,9 +375,25 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
             ):
                 raise AgentError("STORAGE_CORRUPT")
             seen.add(msg["id"])
+            if role == "assistant" and guarded(row):
+                protected[rid] = row
             window.append((seq, msg, row["meta"]))
+    proofs = {}
+    if protected:
+        async with svc.store.transaction() as tx:
+            check = Visibility(tx, task.principal.owner)
+            for rid, row in protected.items():
+                proofs[rid] = await check.allowed(row)
     needle = query.lower()
-    hits = [(seq, msg, meta) for seq, msg, meta in window if msg and needle in msg["text"].lower()]
+    # Exclude erased answers before matching. Even a hit count would reveal
+    # whether a given word occurred in a revoked memory.
+    hits = [
+        (seq, msg, meta)
+        for seq, msg, meta in window
+        if msg
+        and (msg["role"].lower() == "user" or proofs.get(msg["runId"], []) is not None)
+        and needle in msg["text"].lower()
+    ]
     page = []
     for seq, msg, meta in reversed(hits[:limit]):
         text = msg["text"]
@@ -341,6 +407,8 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
                 "truncated": len(encoded) > 3200,
             }
         )
+        if memory_grants is not None and msg["role"].lower() == "assistant":
+            extend(memory_grants, proofs.get(msg["runId"], []))
         if grants is not None:
             _memory_grants(meta, grants)
             for grant in meta.get("historyAccess", []):
@@ -364,6 +432,7 @@ async def read_history(svc, task: Task, before=MAX_LONG, limit=4, query="", *, f
 
 async def authorized_source(svc, task, rid, eid, aid):
     p = task.principal
+    _check_link(task, rid, aid)
     if rid not in await _prior_ids(svc, task):
         raise AgentError("RESULT_NOT_FOUND", 404)
     row = await svc.record(p, rid)
@@ -397,12 +466,12 @@ async def authorized_source(svc, task, rid, eid, aid):
     requested = targets.resolve(message, task.context.get("videoId"))
     if requested.conflict or (requested.video_id and requested.video_id != vid):
         raise AgentError("TASK_CONSTRAINT_VIOLATION")
-    if "报告" in message:
+    if "报告" in message or has_report_path(task.message):
         filters = _FeedbackFilter.parse(task, message)
         if not filters or not filters.matches(job):
             raise AgentError("TASK_CONSTRAINT_VIOLATION")
     await targets.VideoAccess(vid).require(svc.bridge, p)
-    version = (job.get("video") or {}).get("sourceVersion")
+    version = (job.get("video") or {}).get("sourceVersion") or job.get("required_version")
     if version and task.context.get("sourceVersion", version) != version:
         raise AgentError("VIDEO_VERSION_CHANGED", 409)
     if aid or job.get("artifact_id"):
@@ -523,6 +592,7 @@ async def read_report(svc, task, run_id, artifact_id, section="summary", offset=
         or not re.fullmatch(r"rp_[0-9a-f-]{36}", artifact_id)
     ):
         raise AgentError("INVALID_ARGUMENTS")
+    _check_link(task, run_id, artifact_id)
     artifact = await svc.artifact(task.principal, run_id, artifact_id)
     return await read_result(
         svc,
@@ -555,12 +625,18 @@ def _render(page):
 
 async def execute(svc, task: Task) -> Outcome:
     message = task.message.strip()
+    link = _link(message)
+    if has_report_path(message):
+        if not link or task.reply_to or _MESSAGES.search(message):
+            return clarify("请单独提供当前会话中一份报告的站内路径。")
+        message = _LINK.sub(" ", message)
     if match := _MESSAGES.search(message):
         needle = message[match.end() :].strip(' ，。？?：:「」“”"')
         if java_length(needle) > MAX_QUERY or "\x00" in needle:
             return clarify("请缩短聊天记录的搜索词，最多 80 个字符，部分符号按两个字符计算。")
         grants = {}
-        data = await read_history(svc, task, query=needle, grants=grants)
+        memory_grants = {}
+        data = await read_history(svc, task, query=needle, grants=grants, memory_grants=memory_grants)
         if not data["messages"]:
             return clarify("在当前会话可见的历史消息中没有找到匹配内容。")
         text = "\n".join(
@@ -574,18 +650,23 @@ async def execute(svc, task: Task) -> Outcome:
             meta={
                 "historyGrantVersion": GRANT_VERSION,
                 "historyAccess": access,
+                "historyMemory": list(memory_grants.values()),
                 "nextBefore": data["next_before"],
             },
         )
 
-    # Resolve by delivered job, never by scanning user-provided URLs or replaying a model.
-    job = await _latest_source(svc, task, report="报告" in message)
+    # Resolve by delivered job. A pasted path must match its original receipt.
+    job = await _latest_source(svc, task, report="报告" in message or bool(link))
     if isinstance(job, _VideoReport):
         return await _open_video_report(svc, task, job)
     if not job:
         return clarify("当前会话没有匹配的报告或分析结果。")
     rid = job["job_id"]
     aid = job.get("artifact_id")
+    if link and re.search("搜索|查找|搜一下|提到|提及", scope.unquoted(message)):
+        from .feedback.workflow import search_history
+
+        return await search_history(svc, task, job, message)
     topic = _TOPIC.search(message)
     quote = _ORIGINAL.search(message)
     position = _ORDINAL.search(message)
@@ -636,10 +717,13 @@ async def execute(svc, task: Task) -> Outcome:
         tools.append("read_result")
     fact = _report_lookup(page) if aid else {"id": "ev_" + uuid4().hex, "feedback": page}
     meta = {"videoId": str(vid), "feedbackRunId": rid, "sourceEvidenceId": job["evidence_id"]}
-    if version := (job.get("video") or {}).get("sourceVersion"):
+    if version := (job.get("video") or {}).get("sourceVersion") or job.get("required_version"):
         meta["videoEvidence"] = {"videoId": str(vid), "sourceVersion": version}
+    text = _render(page)
+    if link:
+        text += f"\n[查看原报告](/api/agent/runs/{rid}/reports/{aid})（需登录鉴权）"
     return Outcome(
-        _render(page),
+        text,
         tools=tools,
         evidence=[fact],
         meta=meta,

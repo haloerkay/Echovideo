@@ -25,6 +25,42 @@ from .worker_lease import WorkerLeases
 log = logging.getLogger(__name__)
 
 
+def _expired(meta):
+    if "javaExpiresAt" not in meta:
+        return False
+    try:
+        return datetime.now(UTC) >= datetime.fromisoformat(meta["javaExpiresAt"])
+    except (ValueError, TypeError):
+        raise AgentError("STORAGE_CORRUPT", 409) from None
+
+
+async def _document_page(tx, owner, sid, before):
+    session = await tx.get(owner, "sessions", sid)
+    if not session:
+        raise AgentError("SESSION_NOT_FOUND", 404)
+    ids = session["runs"]
+    # The first sequence of turn n is 2n-1. Failed or active turns may
+    # have only this one message. Preserve sequence gaps across pages.
+    end = min(len(ids), before // 2)
+    page, rows = [], {}
+    while end > 0 and len(page) < 50:
+        start = max(0, end - (50 - len(page) + 1) // 2)
+        batch = await tx.get_many(owner, "runs", ids[start:end])
+        for index in range(end - 1, start - 1, -1):
+            rid = ids[index]
+            row = batch.get(rid)
+            if not row or row["snapshot"]["turnSeq"] != index + 1:
+                raise AgentError("STORAGE_CORRUPT", 409)
+            if _expired(row["meta"]):
+                continue
+            for msg in reversed(row["messages"]):
+                if msg["sequence"] < before and len(page) < 50:
+                    rows[rid] = row
+                    page.append(msg)
+        end = start
+    return page[::-1], rows
+
+
 class Service:
     def __init__(self, settings, transport=None):
         self.settings = settings
@@ -313,7 +349,7 @@ class Service:
         return await self.bridge.principal(auth[7:])
 
     async def check_meta(self, p, meta):
-        if "javaExpiresAt" in meta and datetime.now(UTC) >= datetime.fromisoformat(meta["javaExpiresAt"]):
+        if _expired(meta):
             raise AgentError("RUN_NOT_FOUND", 404)
         if access := VideoAccess.from_metadata(meta):
             await access.require(self.bridge, p)
@@ -367,17 +403,45 @@ class Service:
         return snap
 
     async def message_page(self, p, sid, before):
-        async with self.store.transaction() as tx:
-            page = await tx.page(p.owner, sid, before)
-            rows = await tx.get_many(p.owner, "runs", {m["runId"] for m in page})
-        # Status, owner and original transcript must match. No bridge calls inside SQL.
-        for m in page:
-            row = rows.get(m["runId"])
-            if not row or row["snapshot"]["sessionId"] != sid or m not in row["messages"]:
-                raise AgentError("STORAGE_CORRUPT", 409)
-        for row in rows.values():
-            await history.authorized_meta(self, p, row)
-        return page
+        from .message_visibility import redact
+
+        # Retry one local selection if a turn changes or expires while the
+        # bridge is authorizing it. A denial still fails the entire page.
+        for _ in range(2):
+            async with self.store.transaction() as tx:
+                if tx.normalized:
+                    page = await tx.page(p.owner, sid, before)
+                    rows = await tx.get_many(p.owner, "runs", {m["runId"] for m in page})
+                else:
+                    page, rows = await _document_page(tx, p.owner, sid, before)
+            if not page:
+                return []
+            for m in page:
+                row = rows.get(m["runId"])
+                if (
+                    not row
+                    or row["snapshot"]["sessionId"] != sid
+                    or row["snapshot"]["runId"] != m["runId"]
+                    or m not in row["messages"]
+                ):
+                    raise AgentError("STORAGE_CORRUPT", 409)
+            try:
+                for row in rows.values():
+                    await history.authorized_meta(self, p, row)
+            except AgentError as exc:
+                if exc.code == "RUN_NOT_FOUND" and _expired(row["meta"]):
+                    continue
+                raise
+            async with self.store.transaction() as tx:
+                if tx.normalized:
+                    current = await tx.page_current(p.owner, sid, rows)
+                else:
+                    current = await _document_page(tx, p.owner, sid, before) == (page, rows)
+                if current:
+                    page = await redact(tx, p.owner, page, rows)
+            if current and not any(_expired(row["meta"]) for row in rows.values()):
+                return page
+        raise AgentError("STORAGE_VERSION_CONFLICT", 409)
 
     async def artifact_record(self, p, run_id):
         row = await self.record(p, run_id)

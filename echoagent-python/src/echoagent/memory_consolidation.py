@@ -36,6 +36,7 @@ async def _actor(svc, principal):
 async def _candidates(tx, owner):
     from .memory import settings, visible
     from .memory_sources import ORIGINS
+    from .memory_support import supported
 
     conf = await settings(tx, owner)
     if conf["mode"] != "ON":
@@ -51,7 +52,7 @@ async def _candidates(tx, owner):
         key=lambda item: (-item["sequence"], item["id"]),
     )
     selected, bindings = [], {}
-    for item in entries[:MAX_ITEMS]:
+    for item in await supported(tx, owner, entries[:MAX_ITEMS]):
         origin = await tx.get(owner, ORIGINS, item["id"])
         if origin:
             session = await tx.get(owner, "sessions", origin["session"])

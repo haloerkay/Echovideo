@@ -81,6 +81,7 @@ class Index:
     async def _guard(self, tx, eligible):
         from .memory import settings, visible
         from .memory_recall import _embeddable
+        from .memory_support import supported
 
         conf = await settings(tx, self.owner)
         row = await tx.get(self.owner, "runs", self.run_id)
@@ -89,6 +90,7 @@ class Index:
             or row["snapshot"]["status"] != "RUNNING"
             or conf["mode"] != "ON"
             or row.get("memoryEpochs") != [conf["consentEpoch"], conf["eraseEpoch"]]
+            or len(await supported(tx, self.owner, eligible)) != len(eligible)
         ):
             raise AgentError("MEMORY_CONTEXT_CHANGED", 409)
         for entry in eligible:

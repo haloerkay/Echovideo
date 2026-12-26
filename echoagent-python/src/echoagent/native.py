@@ -465,7 +465,8 @@ class Session:
             span = tuple(datetime.fromisoformat(self.scope[k]) for k in ("start", "end"))
             return await query._overview(svc.bridge, t, self.vid, span)
         if name == "read_history":
-            data = await history.read_history(svc, t, **args, grants=self.grants)
+            memory_grants = {}
+            data = await history.read_history(svc, t, **args, grants=self.grants, memory_grants=memory_grants)
             if not data["messages"]:
                 return query.clarify("在当前会话可见的历史消息中没有找到匹配内容。")
             text = "\n".join(
@@ -476,7 +477,12 @@ class Session:
                 for row in data["messages"]
             )
             return Outcome(
-                text, meta={"nextBefore": data["next_before"], "historyGrantVersion": history.GRANT_VERSION}
+                text,
+                meta={
+                    "nextBefore": data["next_before"],
+                    "historyGrantVersion": history.GRANT_VERSION,
+                    "historyMemory": list(memory_grants.values()),
+                },
             )
         if name == "read_report":
             page = await history.read_report(svc, t, **args)

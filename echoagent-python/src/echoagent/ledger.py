@@ -526,6 +526,10 @@ class Ledger:
                 await verify_handoff(tx, p.owner, rid, row, out, calls, tokens)
             publication = replace(out, artifacts=staged) if staged is not None else out
             delivery.validate(publication, principal=p, run_id=rid)
+            if grants := out.meta.get("historyMemory"):
+                from .message_visibility import Visibility
+
+                await Visibility(tx, p.owner).validate(grants)
             if refs := out.meta.get("memoryRefs"):
                 from .memory import validate_refs
 
