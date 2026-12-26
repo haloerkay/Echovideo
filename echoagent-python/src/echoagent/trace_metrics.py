@@ -231,6 +231,11 @@ def model_attributes(item):
     }
     for key in (
         "digest",
+        "candidate_count",
+        "alternative_count",
+        "repair_count",
+        "emotion",
+        "emotion_degraded",
         "streaming",
         "cache_hit_tokens",
         "cache_miss_tokens",

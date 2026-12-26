@@ -5,6 +5,7 @@ import re
 from . import (
     compound,
     creation_plan,
+    joint_recognition,
     metric_history,
     native_dialog,
     native_plan,
@@ -44,12 +45,39 @@ async def _propose(svc, task):
         or continuing_metric
         and not re.search("画面|转写|镜头|剧情|视频内容", text)
     )
-    if target.video_id:
-        await targets.VideoAccess(target.video_id, readable=not private).require(svc.bridge, task.principal)
-    elif private and (prior := query.previous_video(task)):
-        await targets.VideoAccess(prior).require(svc.bridge, task.principal)
 
-    proposal = await svc.model.propose(prepared)
+    async def authorize():
+        if target.video_id:
+            await targets.VideoAccess(target.video_id, readable=not private).require(
+                svc.bridge, task.principal
+            )
+        elif private and (prior := query.previous_video(task)):
+            await targets.VideoAccess(prior).require(svc.bridge, task.principal)
+
+    async def recheck():
+        # The snapshot may have expired during the durable reservation or the first attempt.
+        principal = await svc.bridge.principal(task.principal.token)
+        if principal.owner != task.principal.owner:
+            raise AgentError("FORBIDDEN", 403)
+        await authorize()
+        if task.previous:
+            if metric_history.bound(task):
+                if not await metric_history.recheck(svc, task):
+                    raise AgentError("FORBIDDEN", 403)
+            else:
+                current = await svc.store.get(task.principal.owner, "runs", task.run_id)
+                if not current or (await svc.prepare(task.principal, current)).previous != task.previous:
+                    raise AgentError("FORBIDDEN", 403)
+        await usage.get().checkpoint()
+
+    await authorize()
+    if svc.settings.joint_recognition:
+        if "sources" in prepared.missing and plan_proposal._WRITTEN.search(text):
+            return query.clarify("请核对评论、弹幕和画面的使用限制。"), "clarify", "clarify", "conflict"
+        hints = joint_recognition.conditions(task, prepared, demo=svc.bridge.base_url is None)
+        proposal = await svc.model.propose(hints, joint_recheck=recheck)
+    else:
+        proposal = await svc.model.propose(prepared)
     await usage.get().checkpoint()
     intent = proposal.intent
     if metric_history.bound(task) and (
@@ -75,7 +103,12 @@ async def _propose(svc, task):
     if intent == "compound" or len(proposal.steps) > 1 or goals or extra_goal:
         return await _choose(svc, task, goals), "compound", intent, "selection_required"
     if proposal.needs_clarification:
-        return query.clarify("请补充要处理的目标、视频和时间范围。"), "clarify", intent, proposal.reason
+        question = (
+            joint_recognition.clarification(proposal)
+            if svc.settings.joint_recognition
+            else "请补充要处理的目标、视频和时间范围。"
+        )
+        return query.clarify(question), "clarify", intent, proposal.reason
     if intent == "history" and not task.previous:
         # No proposal can turn a missing historical document into a fresh report.
         return planning.Selection(task, "history"), "host_fallback", intent, "history"
@@ -103,7 +136,9 @@ async def _propose(svc, task):
 
 
 async def resolve(svc, task):
-    if native_dialog.sensitive(task.message):
+    if native_dialog.sensitive(task.message) or (
+        svc.settings.joint_recognition and joint_recognition.private_text(task.message)
+    ):
         await svc.ledger.planning(task, "blocked", reason="sensitive")
         return query.clarify("请移除凭证等敏感信息后重新说明任务。")
     try:

@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from . import (
+    adaptive_metric,
     autonomous,
     catalog,
     chat_digest,
@@ -74,6 +75,12 @@ async def prepare(state: State, runtime: Runtime[Context]):
         if enabled:
             await svc.ledger.planning(t, "host_fallback", reason="memory")
         return {"branch": "direct", "outcome": outcome}
+    if svc.settings.adaptive_preparation and not t.reply_to:
+        if t.message.strip() in query._CATALOG["demo" if svc.bridge.base_url is None else "business"]:
+            await svc.ledger.planning(t, "adaptive", intent="faq", reason="exact")
+            return {"branch": "direct", "outcome": await query.execute(svc, t)}
+        if outcome := await adaptive_metric.resolve(svc, t):
+            return {"branch": "direct", "outcome": outcome}
     if exact := await dialogue.repeat(svc, t):
         if enabled:
             await svc.ledger.planning(t, "host_fallback", reason="repeat")

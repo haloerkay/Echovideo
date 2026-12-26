@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import httpx
 
-from . import feedback, history, memory_queue, preparation, telemetry, workflow
+from . import adaptive_metric, feedback, history, memory_queue, preparation, telemetry, workflow
 from .business import SHANGHAI, Business
 from .checkpoints import ForegroundSaver
 from .contracts import AgentError, Task
@@ -216,8 +216,10 @@ class Service:
 
     def restore(self, row):
         accepted = row["snapshot"].get("executionPolicy")
-        if self.settings.autonomous or (
-            isinstance(accepted, dict) and accepted.get("semanticsVersion") in EXPERIMENTS
+        if (
+            self.settings.autonomous
+            or self.settings.adaptive_preparation
+            or (isinstance(accepted, dict) and accepted.get("semanticsVersion") in EXPERIMENTS)
         ):
             # No compatibility downgrade for a paid experiment or upgrade of a legacy queue.
             current = policy(self.settings, row.get("choice"), None, None)
@@ -311,7 +313,7 @@ class Service:
                 await feedback.recover(self, owner, rid, row, demo)
             elif status == "RUNNING":
                 if not row.get("graphHash"):
-                    reserved = self.settings.worker_leases and (
+                    reserved = (self.settings.worker_leases or self.settings.adaptive_preparation) and (
                         row.get("liveMeter") or row.get("toolSpans") or row.get("planning")
                     )
                     await self.ledger.stop(
@@ -591,6 +593,8 @@ class Service:
             reply_to=req.get("replyToRunId"),
             requested_at=created,
         )
+        if self.settings.adaptive_preparation and preparation.fresh_topic(task):
+            return task
         if row["previous"]:
             prev = await self.store.get(p.owner, "runs", row["previous"])
             if prev and (
@@ -608,6 +612,8 @@ class Service:
                     if (
                         error.code not in {"FORBIDDEN", "VIDEO_VERSION_CHANGED"}
                         or task.reply_to
+                        or self.settings.adaptive_preparation
+                        and adaptive_metric.matches(task)
                         or self.settings.autonomous
                         and preparation.depends_on_previous(task, prev["meta"])
                         or (
@@ -627,7 +633,7 @@ class Service:
                         "evidence": prev["evidence"],
                         **{k: prev["snapshot"][k] for k in ("status", "answer", "runId", "clarification")},
                     }
-                    if self.settings.autonomous:
+                    if self.settings.autonomous or self.settings.adaptive_preparation:
                         task.previous["sessionId"] = prev["snapshot"]["sessionId"]
         return task
 

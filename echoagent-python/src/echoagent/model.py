@@ -58,8 +58,8 @@ class Model:
         )
         return structured.label(msg, candidate)
 
-    async def propose(self, prep_input):
-        """One opt-in, metered, non-streamed planning request. Never executes tools."""
+    async def propose(self, prep_input, *, joint_recheck=None):
+        """One metered preparation stage. An optional joint repair shares its lock and deadline."""
         from .plan_proposal import parse_proposal, proposal_format, proposal_messages
 
         meter = usage.get()
@@ -74,14 +74,19 @@ class Model:
         decision = "ERROR"
         try:
             async with asyncio.timeout(MODEL_TIMEOUT):
-                msg = await self._invoke(
-                    meter,
-                    proposal_messages(prep_input),
-                    response_format=proposal_format(prep_input),
-                    limit=1024,
-                    _proposal=True,
-                )
-            result = parse_proposal(msg, prep_input)
+                if joint_recheck is not None:
+                    from .joint_recognition import recognize
+
+                    result = await recognize(self, meter, prep_input, joint_recheck)
+                else:
+                    msg = await self._invoke(
+                        meter,
+                        proposal_messages(prep_input),
+                        response_format=proposal_format(prep_input),
+                        limit=1024,
+                        _proposal=True,
+                    )
+                    result = parse_proposal(msg, prep_input)
             decision = "CLARIFY" if result.needs_clarification else "READY"
             return result
         except TimeoutError:
@@ -92,8 +97,8 @@ class Model:
             raise
         finally:
             meter.preparing = meter.proposal_active = False
-            if len(meter.observations) == index + 1:
-                meter.observations[index]["proposal"] = decision
+            if len(meter.observations) > index:
+                meter.observations[-1]["proposal"] = decision
 
     async def summarize(self, messages, schema, recheck):
         """One optional structured call on the current run, with room left for its answer."""
@@ -150,6 +155,7 @@ class Model:
         response_format=None,
         limit=None,
         _proposal=False,
+        joint_attempt=None,
         digest=False,
         recheck=None,
     ):
@@ -175,6 +181,10 @@ class Model:
         if tools:
             payload["tools"] = tools
         cost = len(json.dumps(payload, ensure_ascii=False).encode()) + reserved
+        if joint_attempt == 1:
+            # Leave at least one foreground turn, its input and the pinned output reservation.
+            if count.calls + 2 > MAX_CALLS or count.tokens + cost + 32000 + self.limit > TOKEN_LIMIT:
+                raise AgentError("INVALID_PLAN_PROPOSAL")
         # Reserve the pinned model's completion limit as well as the chat input.
         if digest and (count.calls + 2 > MAX_CALLS or count.tokens + cost + 32000 + self.limit > TOKEN_LIMIT):
             raise AgentError("DIGEST_UNAVAILABLE")
@@ -258,6 +268,21 @@ class Model:
             span["response_ms"] = (monotonic_ns() - started) / 1e6
             choice = raw["choices"][0]
             msg = choice.get("message")
+            if joint_attempt is not None:
+                if (
+                    any(
+                        isinstance(part, dict) and part.get("refusal") is not None
+                        for part in (raw, choice, msg)
+                    )
+                    or choice.get("finish_reason") == "content_filter"
+                ):
+                    raise AgentError("MODEL_REFUSAL")
+                if choice.get("finish_reason") != "stop" or any(
+                    part.get(field) is not None
+                    for part in (raw, choice)
+                    for field in ("tool_calls", "function_call")
+                ):
+                    raise AgentError("INVALID_PLAN_PROPOSAL")
             if digest and (
                 choice.get("finish_reason") != "stop"
                 or not isinstance(msg, dict)
@@ -298,6 +323,11 @@ class Model:
             raise AgentError("INVALID_MODEL_RESPONSE") from None
 
         finally:
+            if joint_attempt is not None and not span.get("dispatched"):
+                # Keep the audited attempt, but release the unused reservation only
+                # when the local pre-dispatch check is known to have stopped it.
+                count.tokens -= cost
+                span["state"] = "NOT_DISPATCHED"
             span["end"] = time_ns()
             if count.audit:
                 await count.audit(count)

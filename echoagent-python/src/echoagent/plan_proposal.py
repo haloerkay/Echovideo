@@ -151,7 +151,7 @@ def proposal_messages(prep_input):
     ]
 
 
-def parse_proposal(message: dict, prep_input: preparation.PreparationInput) -> PlanProposal:
+def proposal_content(message: dict) -> str:
     if not isinstance(message, dict) or message.get("role") != "assistant":
         raise AgentError("INVALID_PLAN_PROPOSAL")
     if message.keys() - {
@@ -168,6 +168,11 @@ def parse_proposal(message: dict, prep_input: preparation.PreparationInput) -> P
     raw = message.get("content")
     if not isinstance(raw, str) or len(raw) > 8192:
         raise AgentError("INVALID_PLAN_PROPOSAL")
+    return raw
+
+
+def parse_proposal(message: dict, prep_input: preparation.PreparationInput) -> PlanProposal:
+    raw = proposal_content(message)
     try:
         # Pydantic accepts repeated JSON keys. Check the original bytes first, including
         # escaped aliases inside nested objects. JSON arrays then decode to frozen tuples.

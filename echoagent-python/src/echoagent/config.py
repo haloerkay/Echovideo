@@ -45,8 +45,14 @@ class Settings:
     sse_redis_url: str | None = field(default=None, repr=False)
     process_role: str = "all"
     worker_tls_dir: str | None = field(default=None, repr=False)
+    adaptive_preparation: bool = False
+    joint_recognition: bool = False
 
     def __post_init__(self):
+        if type(self.adaptive_preparation) is not bool or type(self.joint_recognition) is not bool:
+            raise ValueError("Invalid preparation option")
+        if self.joint_recognition and not (self.adaptive_preparation and self.autonomous):
+            raise ValueError("ECHO_JOINT_RECOGNITION requires ECHO_ADAPTIVE_PREPARATION and ECHO_AUTONOMOUS")
         if self.sse_redis_url is not None:
             from .sse_broker import validate_url
 
@@ -153,6 +159,8 @@ class Settings:
             model_guided=get("ECHO_MODEL_GUIDED") == "1",
             model_structured=get("ECHO_MODEL_STRUCTURED") == "1",
             autonomous=get("ECHO_AUTONOMOUS") == "1",
+            adaptive_preparation=get("ECHO_ADAPTIVE_PREPARATION") == "1",
+            joint_recognition=get("ECHO_JOINT_RECOGNITION") == "1",
             model_stream=get("ECHO_MODEL_STREAM") == "1",
             live_chat=get("ECHO_LIVE_CHAT") == "1",
             feedback_require_visual=get("ECHO_FEEDBACK_REQUIRE_VISUAL") == "1",

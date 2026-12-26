@@ -51,6 +51,19 @@ def normalize_target(text):
     return _NUMBER_FIRST.sub(r"视频\1", text)
 
 
+def fixed_day_order(task):
+    """Conservatively respect explicit order even on a retry of a comparison."""
+    text = scope.unquoted(task.message)
+    return bool(
+        task.reply_to
+        or _PAIR_ORDER.search(text)
+        or _ASCENDING.search(text)
+        or _DESCENDING.search(text)
+        or "先" in text
+        or "再" in text
+    )
+
+
 def _follow(task, text, vid, history):
     """Relative steps use the previous receipt's actual day, never the current wall clock."""
     if not history or task.reply_to:

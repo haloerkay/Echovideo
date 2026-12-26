@@ -11,7 +11,7 @@ from . import chat_window, delivery
 from .catalog import BASELINE, SKILLS, TOOLS
 from .contracts import AgentError, Outcome
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
-from .task_view import AUTONOMOUS_VERSION, SEMANTICS_VERSION, task_view
+from .task_view import ADAPTIVE_VERSION, AUTONOMOUS_VERSION, JOINT_VERSION, SEMANTICS_VERSION, task_view
 
 ACTIVE = {"QUEUED", "RUNNING", "WAITING_OPERATION"}
 
@@ -64,6 +64,11 @@ def policy(settings, choice, now, deadline):
     if settings.autonomous:
         limits["semanticsVersion"] = AUTONOMOUS_VERSION
         limits["foreground"]["planning"] = "plan-v1"
+    if settings.adaptive_preparation:
+        limits["semanticsVersion"] = JOINT_VERSION if settings.joint_recognition else ADAPTIVE_VERSION
+        limits["foreground"]["adaptivePreparation"] = "v1"
+    if settings.joint_recognition:
+        limits["foreground"]["jointRecognition"] = {"version": "joint-v1", "repairLimit": 1}
     if settings.share_preferences and settings.memory_embedding_port:
         embedding = [
             settings.memory_embedding_port,

@@ -8,7 +8,10 @@ from .contracts import AgentError
 
 SEMANTICS_VERSION = "echovideo-python-v9"
 AUTONOMOUS_VERSION = "echovideo-python-v9-autonomous-v3"
-EXPERIMENTS = ("echovideo-python-v9-autonomous-v1", "echovideo-python-v9-autonomous-v2", AUTONOMOUS_VERSION)
+ADAPTIVE_VERSION = "echovideo-python-v9-adaptive-v1"
+JOINT_VERSION = "echovideo-python-v9-autonomous-v4"
+PLANNERS = (AUTONOMOUS_VERSION, ADAPTIVE_VERSION, JOINT_VERSION)
+EXPERIMENTS = ("echovideo-python-v9-autonomous-v1", "echovideo-python-v9-autonomous-v2", *PLANNERS)
 PROJECTED = ("echovideo-python-v7.1", "echovideo-python-v8", SEMANTICS_VERSION, *EXPERIMENTS)
 _DRAFT_TOOLS = {"prepare_creator_interactions", "prepare_comment_draft", "prepare_danmaku_draft"}
 

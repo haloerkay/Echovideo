@@ -155,6 +155,14 @@ def guard(task: Task) -> Outcome | None:
     return None
 
 
+def fresh_topic(task: Task) -> bool:
+    """Never reopen the prior resource for a fresh topic. An explicit reply stays anchored."""
+    from .dialogue import _RESET
+
+    text = task.message.strip()
+    return not task.reply_to and bool(_RESET.match(text) or text.startswith("先不说这个"))
+
+
 def depends_on_previous(task: Task, previous: dict) -> bool:
     """A revoked previous turn must not become a silent fallback to public chat."""
     if task.reply_to:
@@ -185,6 +193,12 @@ async def check_switch(svc, task):
     switches = _switches(text)
     if not switches:
         return
+    if getattr(getattr(svc, "settings", None), "adaptive_preparation", False):
+        from . import adaptive_metric
+
+        # A closed ISO date correction such as 改成2026-01-03 is not a switch to video 2026.
+        if not targets.explicit_ids(text) and adaptive_metric.matches(task):
+            return
     target = targets.resolve(text, task.context.get("videoId"), supplied=frozenset(switches))
     if target.video_id and target.video_id != task.previous.get("videoId"):
         await targets.VideoAccess(target.video_id).require(svc.bridge, task.principal)

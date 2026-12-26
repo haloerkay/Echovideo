@@ -12,7 +12,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 from .contracts import AgentError, Outcome
 from .ledger import fingerprint, load
 from .model import usage
-from .task_view import AUTONOMOUS_VERSION
+from .task_view import JOINT_VERSION, PLANNERS
 
 NAMESPACE = "graph_checkpoints"
 READ = "branch:to:domain"
@@ -43,11 +43,7 @@ def binding(owner, row, doc):
             row.get("liveMeter"),
             row.get("streamOpen"),
             row.get("toolSpans"),
-            *(
-                [row.get("planning")]
-                if snap["executionPolicy"].get("semanticsVersion") == AUTONOMOUS_VERSION
-                else []
-            ),
+            *([row.get("planning")] if snap["executionPolicy"].get("semanticsVersion") in PLANNERS else []),
             doc,
         ]
     )
@@ -57,12 +53,15 @@ def _sealed_fallback(row):
     """A metered fallback may resume its frozen deterministic read, never the paid planner."""
     live = row.get("liveMeter") or {}
     calls = live.get("observations", [])
+    version = row["snapshot"]["executionPolicy"].get("semanticsVersion")
+    decisions = [call.get("proposal") for call in calls]
     return (
-        row["snapshot"]["executionPolicy"].get("semanticsVersion") == AUTONOMOUS_VERSION
+        version in PLANNERS
         and row.get("planning", {}).get("mode") == "host_fallback"
-        and row["snapshot"]["preparationCalls"] == live.get("calls") == len(calls) == 1
-        and calls[0].get("proposal") == "READY"
-        and "end" in calls[0]
+        and row["snapshot"]["preparationCalls"] == live.get("calls") == len(calls)
+        and (decisions == ["READY"] or version == JOINT_VERSION and decisions == ["INCOMPLETE", "READY"])
+        and all("end" in call for call in calls)
+        and (version != JOINT_VERSION or all(call.get("dispatched") is True for call in calls))
     )
 
 

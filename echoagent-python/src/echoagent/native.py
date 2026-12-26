@@ -93,6 +93,8 @@ class Session:
         self.missing_retries = 0
         self.completed = []
         self.transient = {}
+        self.adaptive = bool(getattr(svc.settings, "adaptive_preparation", False))
+        self.read_failures = {}
         self.live = False
         self.chat_meta = {}
         self.trace_inputs = {}
@@ -391,6 +393,12 @@ class Session:
         messages = []
         for (cid, name, args), data in zip(batch, replies, strict=True):
             if isinstance(data, ReadFailure):
+                if self.adaptive:
+                    # Changing a page, filter or day cannot reset a tool's failure streak.
+                    failures = self.read_failures.get(name, 0) + 1
+                    self.read_failures[name] = failures
+                    if failures >= 3:
+                        raise AgentError("TOOL_FAILURE_LIMIT")
                 key = (name, json.dumps(args, sort_keys=True))
                 attempt = self.transient.get(key, 0) + 1
                 if attempt >= 3:
@@ -400,6 +408,7 @@ class Session:
                 messages.append({"role": "tool", "tool_call_id": cid, "content": encode(payload)})
                 continue
             self.completed.append((name, args))
+            self.read_failures.pop(name, None)
             self.transient.pop((name, json.dumps(args, sort_keys=True)), None)
             if isinstance(data, Outcome):
                 return data

@@ -4,7 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from . import catalog, history, native_dialog
+from . import catalog, history, native_dialog, read_bindings
 from .business import java_length
 from .contracts import AgentError
 
@@ -71,12 +71,20 @@ class Step:
                 instruction += "每项必须填写真实 feedback_topic_id。"
         if session.missing_retries:
             instruction += "还没有本步工具回执，文字不能替代工具调用。"
+        if self.name == "query_video_metrics" and session.adaptive and session.transient:
+            instruction += (
+                f"已核实{len(session.metrics)}个日期，仍缺{len(session.scope['dates']) - len(session.metrics)}个。"
+                "暂时失败的读取不能按零计数。仅执行本步，已成功的日期不再请求。"
+            )
         if session.active:
             instruction += catalog.GUIDES[session.plan.skill]
         content = instruction + "\n" + json.dumps(action, ensure_ascii=False, separators=(",", ":"))
         context = messages[1:]
         if session.svc.settings.model_structured and not (
-            self.fields or session.corrections or session.transient
+            self.fields
+            or session.corrections
+            or session.transient
+            and not (session.adaptive and self.name == "query_video_metrics")
         ):
             # All arguments are bound by host receipts. Do not send earlier
             # results again or let a previous call compete with this step.
@@ -93,12 +101,24 @@ def next_step(session):
     if s.plan.skill not in s.active:
         return Step("read_skill", {"name": s.plan.skill})
     if kind == "metric":
-        for day in scope["dates"]:
-            if day not in s.metrics:
-                return Step(
-                    "query_video_metrics", dict(video_id=scope["video_id"], metric=scope["metric"], date=day)
-                )
-        return None
+        pending = [
+            Step("query_video_metrics", dict(video_id=scope["video_id"], metric=scope["metric"], date=day))
+            for day in scope["dates"]
+            if day not in s.metrics
+        ]
+        if (
+            len(pending) > 1
+            and s.transient
+            and s.adaptive
+            and s.dependencies is None
+            and not read_bindings.fixed_day_order(s.task)
+        ):
+            # Only independent reads may move. The evidence renderer retains the frozen date order.
+            return min(
+                pending,
+                key=lambda step: s.transient.get((step.name, json.dumps(step.args, sort_keys=True)), 0),
+            )
+        return pending[0] if pending else None
     if kind == "overview":
         return Step("query_danmaku", scope)
     if kind == "catalog" and s.plan.autonomous:
