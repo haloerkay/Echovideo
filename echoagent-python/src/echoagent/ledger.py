@@ -7,9 +7,9 @@ from datetime import UTC, datetime, timedelta
 from time import time_ns
 from uuid import uuid4
 
-from . import chat_window, delivery
+from . import chat_window, delivery, evidence_presentation
 from .catalog import BASELINE, SKILLS, TOOLS
-from .contracts import AgentError, Outcome
+from .contracts import AgentError, Outcome, model_text
 from .model import MAX_CALLS, MAX_TURNS, MODEL_TIMEOUT, TOKEN_LIMIT, usage
 from .task_view import ADAPTIVE_VERSION, AUTONOMOUS_VERSION, JOINT_VERSION, SEMANTICS_VERSION, task_view
 
@@ -57,6 +57,8 @@ def policy(settings, choice, now, deadline):
             "feedbackRequireVisual": settings.feedback_require_visual,
         },
     }
+    if getattr(settings, "faq_digest", None):
+        limits["business"]["resources"]["faq"] = settings.faq_digest
     if settings.model_structured:
         limits["foreground"]["structuredOutputs"] = "v1"
     if settings.model_guided:
@@ -201,7 +203,7 @@ async def finish(tx, owner, row, status, reason, code=None):
                 event(row, "TEXT_DELTA", {**step, "text": text[offset : offset + width]})
             event(row, "TEXT_END", step)
         event(row, "ANSWER", s["answer"])
-        row["messages"].append(message(row, "ASSISTANT", s["answer"]["text"]))
+        row["messages"].append(message(row, "ASSISTANT", model_text(s["answer"])))
     elif status == "NEEDS_INPUT":
         event(row, "CLARIFICATION", {"message": s["clarification"]})
         row["messages"].append(message(row, "ASSISTANT", s["clarification"]))
@@ -441,6 +443,8 @@ class Ledger:
                 # Persist the selected clause and public inputs, never the Task,
                 # principal, previous evidence or model conversation.
                 scope = resolved.read_scope()
+                if resolved.published_at is not None:
+                    scope["published_at"] = resolved.published_at
                 row["waitingScope"] = scope
                 row["waitingScopeHash"] = scope_fingerprint(owner, rid, row, scope)
             s["status"] = after
@@ -592,7 +596,11 @@ class Ledger:
                 s["clarification"] = out.clarification
                 return await finish(tx, p.owner, row, "NEEDS_INPUT", "CLARIFICATION")
             s["task"] = await task_view(tx, p, row)
-            s["answer"] = dict(text=out.text, evidenceIds=eids, dataNotes=out.meta.get("dataNotes", []))
+            s["answer"] = dict(
+                text=out.text, evidenceIds=eids, dataNotes=evidence_presentation.notes(row["evidence"])
+            )
+            if "search_feedback" in out.tools and "read_report" in out.tools:
+                s["answer"]["userOnlyText"] = True
             for item in publication.artifacts:
                 if item.get("mediaType") == "text/html" and item["id"].startswith("rp_"):
                     event(
@@ -638,7 +646,7 @@ class Ledger:
         async with self.store.transaction() as tx:
             seq = await tx.get(o, "sessions", sid)
             if not seq:
-                return
+                raise AgentError("SESSION_NOT_FOUND", 404)
             await remove_session(tx, o, sid, set(seq["runs"]))
             await tx.delete(o, "chat_digest", sid)
             for rid in seq["runs"]:

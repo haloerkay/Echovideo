@@ -10,7 +10,7 @@ import httpx
 from . import adaptive_metric, feedback, history, memory_queue, preparation, telemetry, workflow
 from .business import SHANGHAI, Business
 from .checkpoints import ForegroundSaver
-from .contracts import AgentError, Task
+from .contracts import AgentError, Task, model_text
 from .ledger import ACTIVE, Ledger, fingerprint, policy, scope_fingerprint
 from .message_visibility import Visibility, guarded
 from .model import Usage, usage
@@ -633,6 +633,8 @@ class Service:
                         "evidence": prev["evidence"],
                         **{k: prev["snapshot"][k] for k in ("status", "answer", "runId", "clarification")},
                     }
+                    if (answer := task.previous.get("answer")) and answer.get("userOnlyText"):
+                        task.previous["answer"] = {**answer, "text": model_text(answer)}
                     if self.settings.autonomous or self.settings.adaptive_preparation:
                         task.previous["sessionId"] = prev["snapshot"]["sessionId"]
         return task
@@ -744,6 +746,8 @@ class Service:
             scope = row.get("waitingScope")
             if row.get("waitingScopeHash") != scope_fingerprint(p.owner, rid, row, scope):
                 raise AgentError("INVALID_OPERATION_STATE")
+            scope = dict(scope)
+            task.published_at = scope.pop("published_at", None)
             task = task.with_read_scope(scope)
         elif task.reply_to and task.previous.get("taskChoices") and not row.get("feedbackHash"):
             raise AgentError("OPERATION_RESULT_UNKNOWN")

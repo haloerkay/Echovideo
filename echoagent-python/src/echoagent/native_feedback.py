@@ -5,6 +5,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from .contracts import AgentError
+from .feedback import followup
 from .feedback import workflow as audience
 from .feedback.materials import Materials
 from .feedback.recovery import recoverable, uncertain
@@ -140,6 +141,8 @@ async def execute(ctx, start):
     svc, task, native = ctx.svc, ctx.task, ctx.native
     owner = task.principal.owner
     if not native:
+        if followup.requested(task):
+            return await followup.upgrade(svc, task)
         job = await svc.store.get(owner, JOBS, task.run_id)
         if job:
             from .native_dialog import strip_scope

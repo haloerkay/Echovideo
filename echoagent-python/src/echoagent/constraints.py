@@ -98,8 +98,12 @@ def planned(plan, task, out: Outcome, *, demo: bool):
             if plan.detail:
                 from .history_detail import render
 
-                plan.detail.verify(page)
-                require(out.text == render(page))
+                if plan.detail.tool == "search_feedback":
+                    require("_presentation" not in page)
+                    plan.detail.verify({**page, "_presentation": out.text})
+                else:
+                    plan.detail.verify(page)
+                    require(out.text == render(page))
     elif kind == "transcript":
         require(len(out.evidence) == 1)
         context = out.evidence[0].get("transcript", {}).get("context", {})

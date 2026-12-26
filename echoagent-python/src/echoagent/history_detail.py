@@ -8,6 +8,7 @@ from typing import NamedTuple
 from . import history
 from .business import java_length
 from .contracts import AgentError
+from .feedback.quotes import present
 from .feedback.reading import search_feedback
 from .feedback.snapshot import compact
 
@@ -111,8 +112,8 @@ def parse(text):
     return None
 
 
-def search_page(result, summary, query):
-    """Expose only the direct matches, never thread context, author fields or extra search tools."""
+def search_page(result, summary, query, rows, offset=0):
+    """Validate direct hits and bind a private rendering to the source report."""
     if (
         not isinstance(result, dict)
         or result.get("query") != query
@@ -123,30 +124,25 @@ def search_page(result, summary, query):
     ):
         raise AgentError("INVALID_EVIDENCE")
     try:
-        matches = [
-            {k: item[k] for k in ("id", "text", "truncated", "match_excerpt")} for item in result["matches"]
-        ]
+        if any(query.casefold() not in item["match_excerpt"].casefold() for item in result["matches"]):
+            raise AgentError("INVALID_EVIDENCE")
+        text, receipt = present(
+            rows, result, summary["generated_at"], summary["request"], demo=summary["demo"], offset=offset
+        )
     except (KeyError, TypeError):
         raise AgentError("INVALID_EVIDENCE") from None
     return {
         **{k: v for k, v in summary.items() if k != "content"},
         "section": "search_feedback",
-        "direct_text_matches": result["direct_text_matches"],
-        "matches": matches,
-        "complete": result["complete"],
-        "next_offset": result["next_offset"],
+        **receipt,
+        "_presentation": text,
     }
 
 
 def render(page):
     if page["section"] != "search_feedback":
         return history._render(page)
-    title = history._title(page)
-    hits = [f"历史快照正文命中 {page['direct_text_matches']} 条。"]
-    hits.extend(f"{item['id']} · {item['match_excerpt']}" for item in page["matches"])
-    if not page["complete"]:
-        hits.append(f"仅展示前 {len(page['matches'])} 条。")
-    return "\n".join([title, *hits])
+    return page["_presentation"]
 
 
 def _digest(page):
@@ -175,7 +171,7 @@ def freeze(selection, facts, rows, generated, rid, eid, aid):
     if selection.query is not None:
         tool = "search_feedback"
         result = search_feedback(rows, **args, include_context=False)
-        page = search_page(result, summary, selection.query)
+        page = search_page(result, summary, selection.query, rows)
     else:
         tool = "read_result"
         if selection.original:

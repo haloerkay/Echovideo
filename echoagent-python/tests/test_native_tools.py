@@ -265,7 +265,7 @@ async def test_only_preview_can_be_written(env, kind, tool, monkeypatch):
 
 @pytest.mark.parametrize("path", ["materials", "sources", "legacy"])
 async def test_feedback_report_and_bound_history(env, path):
-    run, svc, p, _ = env
+    run, svc, p, seen = env
     if path == "materials":
         actions = [
             call("prepare_feedback_materials"),
@@ -292,14 +292,16 @@ async def test_feedback_report_and_bound_history(env, path):
     assert snap["status"] == "SUCCEEDED", snap
     job = await svc.store.get(p.owner, "feedback_jobs", snap["runId"])
     assert job["phase"] == "READY" and job["model_calls"] == 1
+    before = len(seen)
     old = await run(
         "在上次报告里搜索“字幕”",
         skill("resource-discovery"),
         lambda b: call("read_report", conditions(b)),
         lambda b: call("search_feedback", dict(result_id=facts(b)["evidence_id"], query="字幕")),
-        "done",
         sessionId=snap["sessionId"],
     )
+    assert len(seen) - before == 3  # search_feedback is a terminal host answer, as in Java.
+    assert old["snapshot"]["answer"]["userOnlyText"] is True
     assert "命中 2 条" in old["snapshot"]["answer"]["text"]
 
 

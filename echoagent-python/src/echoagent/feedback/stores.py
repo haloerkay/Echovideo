@@ -93,6 +93,20 @@ async def persist(store, owner: str, job: dict, *, result=None):
             # Separate the paid result from the user-visible artifact. A crash at
             # handoff must not require another provider request.
             meter = usage.get()
+            from .followup import offer
+
+            original = ""
+            if reply := row["request"].get("replyToRunId"):
+                # The reduced clarification can omit a negative report preference.
+                parent = await tx.get(owner, "runs", reply)
+                if (
+                    not parent
+                    or reply != row["previous"]
+                    or parent["snapshot"]["sessionId"] != row["snapshot"]["sessionId"]
+                ):
+                    raise AgentError("INVALID_OPERATION_STATE")
+                original = parent["request"]["message"]
+            offer(row, job, result, original)
             delivery = _handoff(result, meter.calls if meter else 0, meter.tokens if meter else 0)
             row["deliveryHash"] = fingerprint([owner, rid, delivery])
             await tx.put(owner, "pending_delivery", rid, delivery)

@@ -167,6 +167,11 @@ def depends_on_previous(task: Task, previous: dict) -> bool:
     """A revoked previous turn must not become a silent fallback to public chat."""
     if task.reply_to:
         return True
+    if previous.get("feedbackOffer"):
+        from .feedback.followup import requested
+
+        if requested(task):
+            return True
     text = unquoted(task.message)
     vid = previous.get("videoId")
     if not vid:

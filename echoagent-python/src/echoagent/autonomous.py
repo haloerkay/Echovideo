@@ -15,6 +15,7 @@ from . import (
     query,
     read_bindings,
     targets,
+    windows,
 )
 from .contracts import AgentError, Outcome
 from .feedback.scope import unquoted
@@ -150,6 +151,11 @@ async def resolve(svc, task):
         if task.reply_to and not metric_history.bound(task):
             # Consent, menu selections and pending subjects remain bound to their prior run.
             await svc.ledger.planning(task, "host_fallback", reason="reply")
+            return await planning.resolve(svc, task)
+        if not task.reply_to and (
+            native_dialog.spoken_scope(task.message) or windows.publication_requested(task.message)
+        ):
+            await svc.ledger.planning(task, "host_fallback", reason="video_discovery")
             return await planning.resolve(svc, task)
         decision, mode, intent, reason = await _propose(svc, task)
     except AgentError as error:

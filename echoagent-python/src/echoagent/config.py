@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -47,8 +48,21 @@ class Settings:
     worker_tls_dir: str | None = field(default=None, repr=False)
     adaptive_preparation: bool = False
     joint_recognition: bool = False
+    faq_file: str | None = field(default=None, repr=False)
+    faq_entries: Mapping[str, tuple[str, str, str]] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    faq_digest: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self):
+        if self.faq_file is not None:
+            if not self.bridge_url:
+                raise ValueError("ECHO_FAQ_FILE requires business mode")
+            from . import faq
+
+            entries, digest = faq.load(self.faq_file)
+            object.__setattr__(self, "faq_entries", entries)
+            object.__setattr__(self, "faq_digest", digest)
         if type(self.adaptive_preparation) is not bool or type(self.joint_recognition) is not bool:
             raise ValueError("Invalid preparation option")
         if self.joint_recognition and not (self.adaptive_preparation and self.autonomous):
@@ -161,6 +175,7 @@ class Settings:
             autonomous=get("ECHO_AUTONOMOUS") == "1",
             adaptive_preparation=get("ECHO_ADAPTIVE_PREPARATION") == "1",
             joint_recognition=get("ECHO_JOINT_RECOGNITION") == "1",
+            faq_file=get("ECHO_FAQ_FILE") or None,
             model_stream=get("ECHO_MODEL_STREAM") == "1",
             live_chat=get("ECHO_LIVE_CHAT") == "1",
             feedback_require_visual=get("ECHO_FEEDBACK_REQUIRE_VISUAL") == "1",

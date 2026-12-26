@@ -50,7 +50,9 @@ _FAQ = {
             "demo-capabilities",
             "2",
             ("你能做什么",),
-            "可查询视频弹幕数、分析反馈并生成报告。试试“视频1001昨天有多少条弹幕？”演示环境使用模拟数据。",
+            "支持按videoId查询弹幕数和生成弹幕分析HTML报告，视频与直播间使用同一标识。"
+            "例如：查询视频1001昨天的弹幕数；分析直播间1001昨天的弹幕并生成报告。"
+            "当前演示使用模拟数据，报告演示统计和交付流程，不进行真实内容分析。",
         )
     ],
     "business": [
@@ -58,13 +60,17 @@ _FAQ = {
             "business-identity",
             "1",
             ("你是谁", "你叫什么", "你是什么"),
-            "我是 EchoVideo 的 AI 个人助理，可以在你有权访问的范围内整理信息。",
+            "我是 EchoVideo 的 AI 个人助理。你可以像聊天一样向我提问，"
+            "我会结合你的需求和有权访问的内容，帮你理解信息、整理思路。",
         ),
         (
             "business-capabilities",
             "8",
             ("你能做什么", "你会做什么", "你可以做什么", "你能帮我什么"),
-            "我能帮你查找自己的视频、查询弹幕数、分析视频和观众反馈。草稿由你预览并另行确认。",
+            "我可以陪你讨论问题、整理思路和协助写作；也可以在权限允许的范围内，"
+            "理解视频的采样画面，分析弹幕和评论，整理观众反馈、生成报告。\n"
+            "如果你是视频作者，我还可以帮你生成智能评论和智能弹幕草稿；发布前会由你确认。"
+            "视频理解受采样范围限制，分析结果也可能有遗漏，重要信息请结合原始内容核对。",
         ),
     ],
 }
@@ -91,6 +97,14 @@ def _catalog(entries: list) -> dict:
 _CATALOG = {mode: _catalog(entries) for mode, entries in _FAQ.items()}
 
 
+def faq_match(svc, message):
+    if svc.bridge.base_url is None:
+        entries = _CATALOG["demo"]
+    else:
+        entries = getattr(getattr(svc, "settings", None), "faq_entries", None) or _CATALOG["business"]
+    return entries.get(message.strip())
+
+
 def _recall(message: str) -> bool:
     clean = re.sub(r"[\s，,。？?！!]", "", message)
     return (
@@ -100,9 +114,10 @@ def _recall(message: str) -> bool:
     )
 
 
-def matches(message: str) -> bool:
+def matches(message: str, svc=None) -> bool:
+    faq = faq_match(svc, message) if svc else any(message.strip() in c for c in _CATALOG.values())
     return (
-        any(message.strip() in catalog for catalog in _CATALOG.values())
+        bool(faq)
         or _recall(message)
         or bool(_SEARCH.search(message))
         or "弹幕" in message
@@ -584,7 +599,7 @@ def _pending(scope: MetricScope, hint: str) -> Outcome:
 async def execute(svc, task: Task) -> Outcome:
     bridge, p, message = svc.bridge, task.principal, task.message.strip()
     demo = bridge.base_url is None
-    faq = _CATALOG["demo" if demo else "business"].get(message)
+    faq = faq_match(svc, message)
     if faq:
         if demo and p.tenant != "demo":
             raise AgentError("FORBIDDEN", 403)

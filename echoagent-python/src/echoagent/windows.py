@@ -22,7 +22,16 @@ _ALL_RETAINED = re.compile(r"在(?:全部|所有)的|(?:全部|所有)(?=\s*(?:�
 PERIOD = re.compile(
     r"(?:最近|近|过去)\s*(?:这\s*)?(\d+|[一二两三四五六七八九十]{1,3}|半)\s*(?:个)?(天|周|月)"
 )
-_WEEK = re.compile(r"(?:这|本)(?:周|礼拜)(?!\s*(?:一(?!共)|[二三四五六日天末0-9]))")
+_MEASURE = r"[个条次份篇期支遍点分秒位名类项种组批版段句则百千万亿十两]"
+_WEEK = re.compile(rf"(?:这|本)(?:周|礼拜)(?!\s*(?:末|[0-9一二三四五六日天](?!\s*(?:共|{_MEASURE}))))")
+_PUBLICATION = re.compile(
+    r"(?:刚刚?)?(?:发(?:布|出(?:来)?)?|上线|上传|投稿)(?:视频)?(?:之后|以后|后|起)?[的\s]*"
+    r"(?:头|最初|前|首)\s*([0-9零〇一二两三四五六七八九十百千万几多半]+)\s*天"
+)
+_VAGUE_PUBLICATION = re.compile(
+    r"(?:刚刚?发|发布|发出(?:来)?|上线|上传|投稿)(?:之后|以后|以来|后)?[的\s]*"
+    r"(?:那(?:几天|段时间|会儿?|阵子?|个时候)|起初|早期)"
+)
 _NUMBERS = {k: i for i, k in enumerate("零一二三四五六七八九")}
 _NUMBERS["两"] = 2
 # Consume the whole day expression. An unsupported prefix such as 大大前天
@@ -43,7 +52,10 @@ EXCLUDED_TIME = re.compile(
 # video id or score must not be reinterpreted as a short business date.
 _NUM = r"(?:[0-9]{1,2}|[零〇一二两三四五六七八九十]{1,3})"
 _MONTH_DAY = rf"{_NUM}\s*月\s*{_NUM}"
-_WEEK_DAY = r"(?:本|这)(?:周|礼拜)\s*(?:(?:周|星期|礼拜)\s*)?([一二三四五六日天])(?!\s*[共一二三四五六日天末个条份篇期支点分秒位名类项种组十])"
+_WEEK_DAY = (
+    rf"(?:本|这)(?:周|礼拜)\s*(?:(?:周|星期|礼拜)\s*)?"
+    rf"([一二三四五六日天])(?!\s*(?:[共一二三四五六日天末]|{_MEASURE}))"
+)
 _WEEKDAY = re.compile(_WEEK_DAY)
 # The yearless spellings are admitted only in calendar contexts. ISO dates
 # and numeric version strings must stay intact across repeated normalization.
@@ -151,6 +163,46 @@ def validate(start, end, now, *, all_time=False):
     ):
         raise AgentError("INVALID_ANALYSIS_RANGE")
     return start, end
+
+
+def publication_requested(text):
+    return bool(_PUBLICATION.search(text) or _VAGUE_PUBLICATION.search(text))
+
+
+def publication_span(text, published_at, now):
+    """Bind first N days to an authorized publication instant, never to local midnight."""
+    if _VAGUE_PUBLICATION.search(text):
+        raise AgentError("INVALID_ANALYSIS_RANGE")
+    match = _PUBLICATION.search(text)
+    if not match:
+        return None
+    rest = text[: match.start()] + " " + text[match.end() :]
+    if (
+        not published_at
+        or _PUBLICATION.search(rest)
+        or re.search(
+            r"(?:不(?:要|用|是)?|别|无需|排除|跳过|去掉|忽略)(?:看|查|分析|包含|统计)?\s*$",
+            text[: match.start()],
+        )
+        or re.match(r"\s*(?:除外|[以之][前后]|不要|排除)", text[match.end() :])
+    ):
+        raise AgentError("INVALID_ANALYSIS_RANGE")
+    try:
+        days = _number(match[1])
+        stamp = datetime.fromisoformat(published_at) if isinstance(published_at, str) else published_at
+        if not 1 <= days <= 30 or not isinstance(stamp, datetime) or stamp.tzinfo is None:
+            raise ValueError
+        start = stamp.astimezone(SHANGHAI).replace(tzinfo=None, microsecond=0)
+        span = validate(start, start + days * DAY, now)
+        rest = normalize(proposal_days(rest), now.date())
+        other = parse(rest, now)
+        if other is None and (re.search(RELATIVE_DAY, rest) or re.search(_DATE, rest)):
+            raise ValueError
+        if other is not None and other != span:
+            raise ValueError
+        return span
+    except (ValueError, OverflowError) as exc:
+        raise AgentError("INVALID_ANALYSIS_RANGE") from exc
 
 
 def parse(text, now):

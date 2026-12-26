@@ -1,5 +1,6 @@
 """Pinned definitions. The skill directory is local data, never a model-selected path."""
 
+import hashlib
 import json
 import re
 from copy import deepcopy
@@ -168,7 +169,11 @@ def check_skill(args, active, skills):
         raise AgentError("INVALID_TOOL_CALL")
 
 
-def read_skill(args, active, grants):
+def _resource(text):
+    return {"total_chars": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+
+
+def read_skill(args, active, grants, *, video_scope=None, adaptive=False):
     check_skill(args, active, SKILLS)
     name = args["name"]
     refs = REFERENCES.get(name, {})
@@ -176,16 +181,53 @@ def read_skill(args, active, grants):
         key = args["resource"]
         text = refs[key]
         start = args.get("offset", 0)
-        end = min(start + args.get("limit", 2048), len(text))
-        return {
-            "skill_name": name,
-            "resource": key,
-            "page": {"text": text[start:end], "next_offset": end, "complete": end == len(text)},
+        limit = args.get("limit", 2048)
+        if (
+            type(start) is not int
+            or not 0 <= start <= len(text)
+            or type(limit) is not int
+            or not 1 <= limit <= 4096
+        ):
+            raise AgentError("INVALID_ARGUMENTS")
+        end = min(start + limit, len(text))
+        page = text[start:end]
+        details = {
+            "content": page,
+            "offset": start,
+            "next_offset": end,
+            "has_more": end < len(text),
+            **_resource(text),
         }
+        result = {"skill_name": name, "resource": key, "page": details}
+        if not adaptive:
+            # v9 clients consume the exact short page object.
+            result["resource_page"] = details
+            result["page"] = {"text": page, "next_offset": end, "complete": end == len(text)}
+        return result
+    names = sorted(SKILLS[name] & grants)
+    schemas = []
+    for entry in definitions(names, {name}, video_scope=video_scope):
+        function = entry["function"]
+        schemas.append(
+            {
+                "name": function["name"],
+                "description": function["description"],
+                "inputSchema": function["parameters"],
+            }
+        )
     return {
-        "skill": {"name": name, "version": BASELINE["skills"][name]["version"], "instructions": GUIDES[name]},
-        "tools": sorted(SKILLS[name] & grants),
-        "resources": [{"name": key, "length": len(value)} for key, value in refs.items()],
+        "skill": {
+            "name": name,
+            "version": BASELINE["skills"][name]["version"],
+            "instructions": GUIDES[name],
+            "description": GUIDES[name],
+            "tools": names,
+        },
+        "tools": names,
+        "tool_schemas": schemas,
+        "resources": [
+            {"name": key, "length": len(value), **_resource(value)} for key, value in sorted(refs.items())
+        ],
     }
 
 

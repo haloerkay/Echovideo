@@ -40,6 +40,8 @@ def admit(session, proposals):
         elif name == "read_report":
             ensure(all(args.get(key) == value for key, value in session.scope.items()))
         elif name in {"read_result", "search_feedback"}:
+            if name == "search_feedback" and plan.kind == "report":
+                ensure(len(batch) == 1)
             _check_reference(session, name, args)
         elif name == "ask_clarification":
             native_dialog.verify_text(args["question"])

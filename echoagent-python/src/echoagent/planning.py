@@ -443,7 +443,7 @@ async def _route(svc, t):
             ):
                 return native_dialog.intent(t.context.get("videoId"))
             return await _interpret(svc, t, "feedback" if audience else "video")
-    if query.matches(text):
+    if query.matches(text, svc):
         return Selection(t, "query")
     if not t.context and (dialogue.need(text) or re.search(r"故事|聊聊|写首诗", text)):
         return _conversation(svc, t)

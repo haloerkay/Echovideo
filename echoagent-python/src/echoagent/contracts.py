@@ -4,6 +4,13 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 
+def model_text(answer: dict) -> str:
+    """The user may see historical quotes. The session only remembers delivery."""
+    if answer.get("userOnlyText") is True:
+        return "已向用户展示上次报告中关键词命中的原话与可核实的回复上文。"
+    return answer["text"]
+
+
 class AgentError(Exception):
     def __init__(self, code: str, status: int = 400):
         super().__init__(code)
@@ -35,6 +42,8 @@ class Task:
     )  # previous Outcome.meta + status, runId, message, context, clarification
     reply_to: str | None = None
     requested_at: datetime | None = None
+    # Supplied by the authorized video directory, never a browser-provided date.
+    published_at: str | None = None
 
     def read_scope(self):
         """Only resolved public inputs may cross a checkpoint, never credentials or evidence."""

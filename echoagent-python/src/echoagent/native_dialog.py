@@ -5,12 +5,13 @@ import unicodedata
 from dataclasses import replace
 from datetime import date, timedelta
 
-from . import history, interaction, query, targets, windows
+from . import history, interaction, query, targets, video_discovery, windows
 from .business import java_length, valid_id
 from .contracts import AgentError, Outcome
 from .feedback.scope import collection_text, unquoted
 from .feedback.workflow import literal_target
 from .video import chat
+from .video_discovery import spoken_scope
 
 _SECRET = re.compile(
     r"口令|密码|验证码|令牌|密钥|授权码|登录凭证|token|password|cookie|api[ _-]?key|authorization|bearer\s",
@@ -105,6 +106,8 @@ def options(rows, more, t):
 
 
 def strip_scope(text):
+    if named := spoken_scope(text):
+        return named.remaining.strip()
     return query._SEARCH.sub("", _PUB.sub("", _TITLE.sub("", text))).strip()
 
 
@@ -231,6 +234,11 @@ async def resolve(svc, t):
         return t
     titles = _TITLE.findall(text)
     pubs = _PUB.findall(_TITLE.sub("", text))
+    if named := spoken_scope(text):
+        if re.search(r"(?:和|与|及|还有|以及|、)[^，。！？]{1,60}?(?:视频|作品|短片)", named.remaining):
+            return query.clarify("请先选择一条要处理的视频，避免混用不同作品的数据。")
+        titles = [named.title]
+        pubs = [named.publication] if named.publication else pubs
     if (titles or pubs) and not re.search("上次报告|历史报告|上轮报告", text):
         base = strip_scope(text)
         if len(titles) > 1 or len(pubs) > 1 or (titles and java_length(titles[0]) > 120):
@@ -241,22 +249,38 @@ async def resolve(svc, t):
             start, end = publication(pubs[0], t.today) if pubs else (None, None)
         except ValueError:
             return query.clarify("请提供有效的发布日期。")
-        found = await svc.bridge.search(t.principal, query=titles[0] if titles else "", start=start, end=end)
+        found = await video_discovery.search(svc.bridge, t, titles[0] if titles else "", start, end)
         rows = found["items"]
+        if (
+            named
+            and start
+            and any(not video_discovery.within_publication_week(row, start, end) for row in rows)
+        ):
+            raise AgentError("INVALID_EVIDENCE")
         if not rows:
             return query.clarify("没有查到符合条件的作品，请重新提供标题或编号和具体需求。")
         if not re.search(
             r"反馈|评论|弹幕|草稿|画面|概括|报告|分析|内容|讲了|转写|复盘|总结|观众|大家|大伙|底下|粉丝", base
         ):
             return query.listing(rows, found["hasMore"])
-        if len(rows) != 1 or found["hasMore"]:
+        if (
+            len(rows) != 1
+            or found["hasMore"]
+            or named
+            and not video_discovery.confirmed(named.title, rows[0])
+        ):
             return options(rows, found["hasMore"] or len(rows) > 5, t)
         vid = rows[0]["videoId"]
         if targets.explicit_ids(base) - {vid} or (page and page != vid):
             return query.clarify("标题与当前视频不一致，请重新指定一条视频。")
         await targets.VideoAccess(vid).require(svc.bridge, t.principal)
         text = "视频" + vid + " " + base
-        t = replace(t, message=text, context=t.context or {"videoId": vid})
+        t = replace(
+            t,
+            message=text,
+            context=t.context or {"videoId": vid},
+            published_at=rows[0].get("publishedAt") if windows.publication_requested(base) else None,
+        )
         page = vid
     subject = targets.resolve(text, page)
     ids = subject.explicit
@@ -278,4 +302,4 @@ async def resolve(svc, t):
         text,
     ):
         return Outcome("聊天消息不会触发发布。请在草稿预览中核对内容并勾选，再使用确认入口。", route="DIRECT")
-    return t
+    return await video_discovery.with_publication(svc.bridge, t)

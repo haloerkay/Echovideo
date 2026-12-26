@@ -22,7 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 
 from . import storage_due
-from .contracts import AgentError
+from .contracts import AgentError, model_text
 from .ledger import ACTIVE, fingerprint, stamp
 from .store import Tx
 
@@ -112,9 +112,10 @@ def check_run(row, rid):
         )
     require(items[0]["text"] == row["request"]["message"])
     if len(items) == 2:
-        require(
-            items[1]["text"] == (snap["clarification"] if status == "NEEDS_INPUT" else snap["answer"]["text"])
-        )
+        expected = snap["clarification"] if status == "NEEDS_INPUT" else model_text(snap["answer"])
+        require(items[1]["text"] == expected)
+        if status == "SUCCEEDED" and snap["answer"].get("userOnlyText"):
+            require([e["data"] for e in log if e["type"] == "ANSWER"] == [snap["answer"]])
 
 
 def check_hash(row, digest):

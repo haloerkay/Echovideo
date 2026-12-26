@@ -12,7 +12,7 @@ from ..ledger import fingerprint
 from ..model import usage
 from ..query import clarify
 from ..targets import _VIDEO, explicit_ids
-from . import consent, scope
+from . import consent, quotes, scope
 from .materials import DIRECT_BYTES, MODEL_INSTRUCTION, Materials
 from .pictures import attach_pictures
 from .reading import RANKED, RankedComments, original, original_text, search_feedback
@@ -123,6 +123,8 @@ def collection_window(task: Task, message: str, *, default_week=False) -> tuple[
         stamp = datetime.fromisoformat(raw)
         task = replace(task, requested_at=stamp, today=stamp.astimezone(SHANGHAI).date())
     end = windows.anchor(task)
+    if span := windows.publication_span(message, getattr(task, "published_at", None), end):
+        return tuple(moment.isoformat() for moment in span)
     day = end.replace(hour=0, minute=0, second=0)
     message = windows.normalize(message, task.today)
     # A partial clock expression would otherwise silently export a full day.
@@ -237,7 +239,7 @@ def _ranked(job, rows, message):
     )
 
 
-def _search(job, rows, message, historical=False, facts=None):
+def _search(job, rows, message, historical=False, facts=None, generated=None):
     control = _QUOTED.sub("", message)
     members = None
     if historical and (topic := _TOPIC.search(control)):
@@ -253,6 +255,8 @@ def _search(job, rows, message, historical=False, facts=None):
         tools = ["read_result"]
     else:
         term = _QUOTED.search(message)
+        if not term:
+            term = re.search(r"(?:提到|提及)(?:的)?\s*([^，。？?]{1,120}?)的(?:原话|原文)", message)
         if not term:
             term = re.search(r"(?:提到|提及)(?:的)?\s*([^，。？?]{1,120})", message)
         if not term:
@@ -276,6 +280,17 @@ def _search(job, rows, message, historical=False, facts=None):
             exact_likes=int(exact[1]) if exact else None,
             top_liked=int(_NUMERALS.get(top[1], top[1])) if top else None,
         )
+        if historical and job.get("artifact_id"):
+            text, receipt = quotes.present(
+                rows,
+                data,
+                generated,
+                job["request"],
+                demo=False,
+                offset=offset,
+                show_likes=bool(exact or top),
+            )
+            return _result(job, text, receipt, ["read_report", "search_feedback"], historical=True)
         text = f"正文命中 {data['direct_text_matches']} 条，仅父评论命中 {data['context_only_matches']} 条。"
         if historical:
             text = f"历史快照正文命中 {data['direct_text_matches']} 条，未检索父评论上下文。"
@@ -564,13 +579,14 @@ async def _process(svc, task, job, message, *, literal=None):
         and "弹幕" in control
         and (_TREND.search(control) or _MISSING.search(control) or _HOUR.search(control))
     ):
-        trend = playback(rows)
         if _MISSING.search(control):
+            missing = sum(u.source == "DANMAKU" and u.playbackMs is None for u in rows)
             text = (
-                f"本次快照有 {trend['omitted']} 条弹幕缺少播放位置。"
+                f"本次快照有 {missing} 条弹幕缺少播放位置。"
                 "仅凭发送时间或其他弹幕的分布，无法可靠定位这些弹幕在回应哪个片段。"
             )
-            return _result(job, text, {"unknownPosition": trend["omitted"]}, ["analyze_danmaku"])
+            return _result(job, text, {"unknownPosition": missing}, ["analyze_danmaku"])
+        trend = playback(rows, job, expected=receipt.counts.danmaku)
         text = f"快照发送时间范围（上海时间）{request['start']} 至 {request['end']}，不含终点。"
         if _HOUR.search(control):
             text += "这个时段只限定发送时间。缺少对照时段，无法确认弹幕是否变多。"
@@ -724,6 +740,11 @@ async def execute(svc, task: Task) -> Outcome:
         return await search_history(svc, task, job, message)
     if not video_id:
         return _pending(task, task.message, "请提供要分析的视频编号，例如“视频1001”。")
+    if task.reply_to and prior.get("feedbackPending") and windows.publication_requested(control):
+        from ..video_discovery import context
+
+        page = await context(svc.bridge, task.principal, video_id)
+        task = replace(task, published_at=page["publishedAt"])
     return await _execute_job(svc, task, message, video_id, literal=literal)
 
 
@@ -735,7 +756,7 @@ async def search_history(svc, task, job, message):
         svc, task, job["job_id"], job["evidence_id"], job.get("artifact_id")
     )
     await targets.VideoAccess(str(job["request"]["videoId"])).require(svc.bridge, task.principal)
-    result = _search(job, rows, message, historical=True, facts=facts)
+    result = _search(job, rows, message, historical=True, facts=facts, generated=generated)
     if result.evidence:
         result.evidence[0]["id"] = "fb_" + uuid4().hex
         result.evidence[0]["feedback"].update(

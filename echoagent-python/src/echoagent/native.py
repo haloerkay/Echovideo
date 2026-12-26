@@ -417,6 +417,9 @@ class Session:
                 self.listings.append(data)
             if name in ("read_result", "read_report", "search_feedback") and self.plan.kind == "report":
                 self.pages.append(data)
+                if name == "search_feedback":
+                    # The host delivers the selected quotes, never another model turn.
+                    return self.finish("")
             messages.append({"role": "tool", "tool_call_id": cid, "content": encode(data)})
         return messages
 
@@ -443,7 +446,9 @@ class Session:
                 meta["draftRequestedAt"] = t.requested_at.isoformat()
             return Outcome(clarification=args["question"], route="CLARIFY", meta=meta)
         if name == "read_skill":
-            result = catalog.read_skill(args, self.active, self.plan.tools)
+            result = catalog.read_skill(
+                args, self.active, self.plan.tools, video_scope=self.scope, adaptive=self.adaptive
+            )
             self.active.add(args["name"])
             if step := self._next_video_call():
                 result["next_call"] = step
@@ -633,16 +638,10 @@ class Session:
             return page
         _, rows, _ = await history.authorized_source(*source, facts["artifact_id"])
         result = search_feedback(rows, **params, include_context=False)
+        page = history_detail.search_page(result, facts, params["query"], rows, params.get("offset", 0))
         if detail:
-            page = history_detail.search_page(result, facts, params["query"])
             detail.verify(page)
-            return page
-        return {
-            **project(result),
-            "historical": True,
-            "source_run_id": facts["source_run_id"],
-            "artifact_id": facts["artifact_id"],
-        }
+        return page
 
     def finish(self, text):
         """The planner cannot deliver business data, artifacts or publication receipts by assertion."""
@@ -698,12 +697,11 @@ class Session:
                 and not any(n == "read_result" for n, _ in self.completed)
             ):
                 raise AgentError("EVIDENCE_REQUIRED")
-            if self.plan.detail:
+            if "_presentation" in page:
                 value = history_detail.render(page)
-            elif "direct_text_matches" in page:
-                value = f"历史快照正文命中 {page['direct_text_matches']} 条。"
-                for row in page["matches"]:
-                    value += f"\n{row['id']} · {row['text']}"
+                page = {k: v for k, v in page.items() if k != "_presentation"}
+            elif self.plan.detail:
+                value = history_detail.render(page)
             else:
                 value = history._render(page)
             lookup = {

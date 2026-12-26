@@ -29,6 +29,7 @@ from . import (
 )
 from .catalog import validate as validate
 from .contracts import AgentError, Outcome, Task
+from .feedback import followup
 from .model import MAX_TURNS, usage
 from .native import Session
 from .native import encode as native_json
@@ -63,6 +64,10 @@ async def prepare(state: State, runtime: Runtime[Context]):
             await svc.ledger.planning(t, "blocked", reason="guard")
         return {"branch": "direct", "outcome": blocked}
     await preparation.check_switch(svc, t)
+    if followup.requested(t):
+        if enabled:
+            await svc.ledger.planning(t, "host_fallback", intent="report", reason="report_followup")
+        return {"branch": "feedback"}
     if history.has_report_path(t.message):
         if enabled:
             await svc.ledger.planning(t, "host_fallback", intent="history", reason="report_link")
@@ -76,11 +81,11 @@ async def prepare(state: State, runtime: Runtime[Context]):
         if enabled:
             await svc.ledger.planning(t, "host_fallback", reason="memory")
         return {"branch": "direct", "outcome": outcome}
-    if svc.settings.adaptive_preparation and not t.reply_to:
-        if t.message.strip() in query._CATALOG["demo" if svc.bridge.base_url is None else "business"]:
+    if (svc.settings.adaptive_preparation or svc.settings.faq_file) and not t.reply_to:
+        if query.faq_match(svc, t.message):
             await svc.ledger.planning(t, "adaptive", intent="faq", reason="exact")
             return {"branch": "direct", "outcome": await query.execute(svc, t)}
-        if outcome := await adaptive_metric.resolve(svc, t):
+        if svc.settings.adaptive_preparation and (outcome := await adaptive_metric.resolve(svc, t)):
             return {"branch": "direct", "outcome": outcome}
     if exact := await dialogue.repeat(svc, t):
         if enabled:

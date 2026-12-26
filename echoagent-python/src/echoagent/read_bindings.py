@@ -51,6 +51,16 @@ def normalize_target(text):
     return _NUMBER_FIRST.sub(r"视频\1", text)
 
 
+def history_selector(text):
+    """Reserve explicit prior-turn selectors before extracting possible work titles."""
+    compact = re.sub(r"[\s，,。？?！!]", "", windows.proposal_days(text))
+    return bool(
+        metric_history._FIRST_VIDEO.search(compact)
+        or metric_history._FIRST_DAY.search(compact)
+        or _REVISE.fullmatch(compact)
+    )
+
+
 def fixed_day_order(task):
     """Conservatively respect explicit order even on a retry of a comparison."""
     text = scope.unquoted(task.message)
