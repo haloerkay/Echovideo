@@ -177,15 +177,18 @@ def _coverage(request, doc):
             and unit["asset"] == asset
             and unit["owned"] == dict(startMs=start, endMs=end)
             and unit["dependency"] == dict(startMs=low, endMs=high)
-            and unit["audio"] == "TRANSCRIBED"
-            and unit["visual"] == "SAMPLED"
+            and unit["audio"] in ("TRANSCRIBED", "NO_SPEECH", "NO_AUDIO_TRACK")
+            and unit["visual"] in ("SAMPLED", "NO_VISUAL_TRACK")
+            # NotesDocument requires an observable citation per covered unit.
+            # A manifest can prove absence but cannot substitute for content.
+            and (unit["audio"] == "TRANSCRIBED" or unit["visual"] == "SAMPLED")
             and _sha(unit["audioDigest"])
             and _sha(unit["visualDigest"])
             and isinstance(samples, list)
-            and 0 < len(samples) <= 256
+            and len(samples) <= 256
             and all(type(t) is int and low <= t < high for t in samples)
             and samples == sorted(set(samples))
-            and any(start <= t < end for t in samples)
+            and (any(start <= t < end for t in samples) if unit["visual"] == "SAMPLED" else not samples)
         )
     # Java NotesSynthesisService and the native builder derive section IDs,
     # ranges and citation digests from the coverage, never from generated text.

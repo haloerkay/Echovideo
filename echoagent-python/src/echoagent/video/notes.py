@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..business import java_length
 from ..contracts import AgentError
+from . import notes_audio
 from .analysis import processing_transcript, text_field, visual
 from .bridge import changed, check, digest, encode, now, window
 from .notes_objects import NotesObjectIO
@@ -77,6 +78,7 @@ async def find(v, p, identity, jid, creating, key):
                 "identity": identity,
                 "context": context,
                 "policy": policy(v),
+                "localAudioPolicy": notes_audio.POLICY,
                 "status": "QUEUED",
                 "deadline": (now() + timedelta(hours=12)).isoformat(),
                 "generation": 1,
@@ -400,7 +402,7 @@ class NotesWorker:
                 return True
         return False
 
-    async def call(self, name, prepare, invoke):
+    async def call(self, name, prepare, invoke, *, audio_unit=None):
         previous = self.job["calls"].get(name, {})
         if previous.get("state") in ("COMMITTED", "RESULT_STAGED"):
             data = await self.receipt(name, previous)
@@ -436,6 +438,12 @@ class NotesWorker:
         await self.v.checkpoint(grant, "CLAIM")
         payload = await prepare(grant) if prepare else None
         await self.v.checkpoint(grant, "DISPATCH")
+        # Keep old roots on their original path. New local proofs are never
+        # paid dispatches and never enter RESULT_STAGED / UNKNOWN recovery.
+        if audio_unit is not None and self.job.get("localAudioPolicy") and not self.v.demo:
+            check(self.job["localAudioPolicy"] == notes_audio.POLICY, "MODEL_REVISION_UNAVAILABLE", 409)
+            if proof := notes_audio.silence(identity, audio_unit, payload):
+                return await self.commit_silence(name, previous, grant, proof)
         check(self.job["used"] + self.job["reserved"] + RESERVATION <= BUDGET, "NOTES_BUDGET_EXCEEDED")
         call = {
             "attempts": previous.get("attempts", 0) + 1,
@@ -474,6 +482,40 @@ class NotesWorker:
         check(now() < deadline, "NOTES_SOURCE_CONFLICT")
         await self.commit(name, call)
         return result
+
+    async def commit_silence(self, name, previous, grant, proof):
+        """Atomically bind the local observation and leave paid accounting untouched."""
+        check(name.startswith("audio:") and self.job["reserved"] == 0, "INVALID_EVIDENCE")
+        receipt = await NotesObjectIO(self.v.svc, self.owner, self.job).stage(name, proof)
+        call = dict(
+            state="COMMITTED",
+            attempts=previous.get("attempts", 0),
+            prior=previous.get("state"),
+            grantId=grant["id"],
+            digest=digest(proof),
+            localEvidence=notes_audio.POLICY,
+        )
+        if self.v.svc.vault.backend:
+            call["receiptRef"] = digest(receipt)
+        updated = {**self.job, "calls": {**self.job["calls"], name: call}}
+        await self.v.require_owner(self.job["context"])
+        await self.v.checkpoint(grant, "COMMIT")
+        async with self.store.transaction() as tx:
+            check(
+                await tx.get(*self.key) == self.job
+                and now()
+                < min(
+                    datetime.fromisoformat(self.job["leaseUntil"]),
+                    datetime.fromisoformat(self.job["deadline"]),
+                    datetime.fromisoformat(grant["expiresAt"]),
+                ),
+                "NOTES_SOURCE_CONFLICT",
+            )
+            await tx.put(self.owner, "notes_receipt", call.get("receiptRef", call["digest"]), receipt)
+            await NotesObjectIO.pin(tx, receipt)
+            await tx.put(*self.key, updated)
+        self.job = updated
+        return proof
 
     async def receipt(self, name, entry):
         ref = entry.get("receiptRef", entry["digest"])
@@ -517,7 +559,12 @@ class NotesWorker:
         async def invoke(media):
             return await processing_transcript(self.v, media) if audio else await visual(self.v, media)
 
-        return await self.call(("audio:" if audio else "visual:") + unit["id"], prepare, invoke)
+        return await self.call(
+            ("audio:" if audio else "visual:") + unit["id"],
+            prepare,
+            invoke,
+            audio_unit=unit if audio else None,
+        )
 
     async def process(self):
         identity = self.job["identity"]
@@ -527,7 +574,11 @@ class NotesWorker:
         material = []
         for unit in units:
             audio = await self.source(unit, True)
-            check(audio["state"] == "AVAILABLE", "CONTENT_AUDIO_UNAVAILABLE")
+            mode = notes_audio.coverage(self.job, unit)
+            check(
+                audio["state"] == ("AVAILABLE" if mode == "TRANSCRIBED" else "NO_SPEECH"),
+                "CONTENT_AUDIO_UNAVAILABLE",
+            )
             picture = await self.source(unit, False)
             material.append((unit, audio, picture))
         doc = build_document(self.job, material)
@@ -635,7 +686,7 @@ def verify_document(job, doc, *, failure="NOTES_SOURCE_CONFLICT"):
                 == {
                     **unit,
                     "asset": identity["asset"],
-                    "audio": "TRANSCRIBED",
+                    "audio": notes_audio.coverage(job, unit),
                     "visual": "SAMPLED",
                     "audioDigest": job["calls"]["audio:" + unit["id"]]["digest"],
                     "visualDigest": job["calls"]["visual:" + unit["id"]]["digest"],
@@ -661,7 +712,12 @@ def build_document(job, material):
         dep = unit["dependency"]
         own = unit["owned"]
         samples = picture["sampledAtMs"]
-        check(audio["state"] == "AVAILABLE" and window(audio["clipStartMs"], audio["clipEndMs"]) == dep)
+        audio_mode = notes_audio.coverage(job, unit)
+        silent = audio_mode == "NO_SPEECH"
+        if silent:
+            check(audio == notes_audio.proof(identity, unit))
+        else:
+            check(audio["state"] == "AVAILABLE" and window(audio["clipStartMs"], audio["clipEndMs"]) == dep)
         check(
             0 < len(samples) <= 4
             and samples == sorted(set(samples))
@@ -673,16 +729,19 @@ def build_document(job, material):
             {
                 **unit,
                 "asset": identity["asset"],
-                "audio": "TRANSCRIBED",
+                "audio": audio_mode,
                 "visual": "SAMPLED",
                 "audioDigest": digest(audio),
                 "visualDigest": digest(picture),
                 "sampledAtMs": samples,
             }
         )
-        speech = audio["rawText"] or "".join(s["text"] for s in audio["segments"])
         blocks = []
-        for modality, text, source in (("VISUAL", picture["summary"], picture), ("AUDIO", speech, audio)):
+        evidence = [("VISUAL", picture["summary"], picture)]
+        if not silent:
+            speech = audio["rawText"] or "".join(s["text"] for s in audio["segments"])
+            evidence.append(("AUDIO", speech, audio))
+        for modality, text, source in evidence:
             citation = {
                 "unitId": unit["id"],
                 "modality": modality,
@@ -704,7 +763,11 @@ def build_document(job, material):
                 "title": f"第 {own['startMs'] // 1000} 秒起",
                 "range": dep,
                 "blocks": blocks,
-                "uncertainties": ["仅分析采样画面。相邻音频片段在边界可能重复。"],
+                "uncertainties": [
+                    "本段音轨静音，仅分析采样画面。"
+                    if silent
+                    else "仅分析采样画面。相邻音频片段在边界可能重复。"
+                ],
             }
         )
     return {
