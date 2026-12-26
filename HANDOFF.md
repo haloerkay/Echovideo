@@ -1,6 +1,6 @@
 # EchoVideo 工程交接
 
-**2026-12-26 上海时间 · 第 15 轮开发交接**　开发分支 `feat/agent-parity-v2`，从第 14 轮交付 `03402e8` 继续。先读[历史资产、记忆授权与原报告定位](docs/PHASE7-HISTORY-R15.md)。本轮只做工程开发与功能回归，按用户要求暂停外部模型接入和评测。下表保留第 14 轮核对结果。
+**2026-12-26 上海时间 · 第 16 轮开发交接**　开发分支 `feat/agent-parity-v2`，从 `2357566` 继续。先读[记忆依赖、历史回放和离线切换](docs/PHASE7-RECOVERY-R16.md)，再查[上一轮历史资产](docs/PHASE7-HISTORY-R15.md)。第 15–16 轮按用户要求只做工程开发和功能回归，暂停外部模型接入和评测。下表保留第 14 轮验收数字。
 
 **当前结论**　Vue、Java 社区业务后端和 22 个内部业务桥保持原版。Python 已在隔离环境跑通同机四进程业务联调、停写导入 Java 历史和按账号灰度回切。默认仍为 `echovideo-python-v9`、单写、进程内 SSE、`ECHO_ALLOW_PUBLISH=0`。未切生产流量，未启用外部模型。下一步要分别验证真实模型与媒体质量、生产数据容量和上线回退条件。
 
@@ -21,7 +21,7 @@
 ## 接手步骤
 
 1. **确认目标和基线。** 用户要求用 FastAPI、LangGraph 等 Python 技术完整承接 [Java Agent](EchoVideo/agent/) 的能力、工程机制与用户体验，保留 [Vue](EchoVideo/front/)、[Java 网站](EchoVideo/src/) 和既有授权链。对照对象以本仓库 [NOTICE](NOTICE) 所录上游与同一提交的两套实现为准。`3820a0b..b576943` 对 `EchoVideo/` 的差异为空。历史分支名中的轮数与本次迁移迭代编号无关。
-2. **从事实出发。** 当前先跑[工程专项测试](docs/PHASE7-HISTORY-R15.md#复跑)，下方五组评测命令留作参考。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
+2. **从事实出发。** 当前先跑[工程专项测试](docs/PHASE7-RECOVERY-R16.md#工程复跑)，下方五组评测命令留作参考。沿一个 `runId` 查受理策略、计划归因、获准工具、业务证据、实际交付和 `DONE`。遇到冲突保留原报告、题面和失败样本，新复验写入新的输出目录。
 3. **只在授权环境操作。** 生产账号、令牌、真实素材与在线写入均不属于离线验收。模型只提出意图、步骤和工具参数。身份、作者或可读权限、页面冲突、播放区间、版本、账单预算、证据、幂等与确认由宿主裁决。未确认的目标不能产生副作用。
 4. **接手前取证。** 从仓库根目录执行以下只读检查。若远端已有新提交，先核对差异，勿强推或重置现有工作树。
 
@@ -66,6 +66,7 @@ git diff --check cf136c8 HEAD
 | 13 · 运维与切换 | `afac249` 上下文计量和死信运维，`d80efac` Java 历史导入与校验，`18df8df` 原 JAR 双库探针，`5ac615f` 真实灰度回切，`b576943` 归档 | +207 → 3,404 | [Trace、迁移与灰度](docs/PHASE7-TRACE-MIGRATION-R13.md) |
 | 14 · 交接 | `c85e101` 保留交接原件，`03402e8` 同步文档 | 全量 3,404，Vue 助手 206 | [第 14 轮交接原文](https://github.com/haloerkay/Echovideo/blob/03402e818fa1f48be41216f565358a09be4a873e/HANDOFF.md) |
 | 15 · 历史资产 | `7c3865a` 按依赖复核消息与报告链接，`12e11b0` 导入笔记、记忆引用、报告和草稿依据 | 新增 176 项常规测试及 1 项条件集成，仅跑相关工程回归 | [历史资产导入与回读](docs/PHASE7-HISTORY-R15.md) |
+| 16 · 历史回放与恢复 | `f4d51fe` 混合音画笔记，`a9837fb` 分库核对，`987ed2b` 摘要依赖与撤权，`e17302f` 后台记忆整理 | 新增 206 项常规测试，另验 3 项真实环境集成 | [依赖、回放与两次停写](docs/PHASE7-RECOVERY-R16.md) |
 
 ## 还原度与验收依据
 
@@ -79,9 +80,9 @@ git diff --check cf136c8 HEAD
 | M1 查数与追问 | [日指标扩展 26/26](docs/phase3-planning/blind-v1/site-daily-extended-round8.json)覆盖补答、早期日期和视频回指、目录唯一定位后查数。[概览与目录 27/27](docs/phase3-planning/blind-v1/site-catalog-round8.json)覆盖空页、换片与撤权。另有[浏览器 17/17](docs/phase3-site-planning.json)和[权限读取 36/36](docs/phase3-access-live.json) | 未见的含糊表达、非连续历史与多候选消歧需强模型和真实用户复核 |
 | M2 运行时与智能 | 自主 v3 可按依赖执行同视频 2–3 步，每步重绑、独立单技能，共用截止时间与费用上限。保护题各 20/20，部分失败不交付整单成功 | 默认仍选一项。长程重规划、多视频与任意步骤组合未开放，Java 自适应分流及联合识别待同模型对照 |
 | M3 视频与反馈 | [A4/A5 对照](docs/phase3-planning/blind-v1/site-a4-a5-round8.json)已验双来源、双范围、引用、原件与续权。520 条样本验证预算降级，1,500 条验证授权 JSON 回填。真实 FFmpeg 采样，进程内并发合并和读屏隔离 | 授权实片的镜头、对白、引用位置仍需人工标注。在线 Milvus 检索、重排质量、版本隔离与生产吞吐待验 |
-| M4 转写、笔记、记忆、Trace | 65 轮对话、持久向量、显式应用记忆整理、独立 Worker 领取、私有笔记 MinIO 篡改拒绝与重启回读已验。Trace 支持上下文计量和死信运维 | 已有转写读取与生成字幕分开评估。待测真实笔记质量、长对话更正率、偏好误带率、生产归档、保留期与审计。未开放原始负载审阅 |
+| M4 转写、笔记、记忆、Trace | 65 轮对话、持久向量、跨页整理和显式应用、摘要依赖复核、静音段免转写、独立 Worker 领取、私有笔记 MinIO 篡改拒绝与重启回读已验。Trace 支持上下文计量和死信运维 | 已有转写读取与生成字幕分开评估。待测真实笔记质量、长对话更正率、偏好误带率、生产归档、保留期与审计。未开放原始负载审阅 |
 | M5 草稿与发布 | [A5 预览](docs/phase3-planning/blind-v1/site-a5-tools-round8.json)核对条数、落点、真实话题，发布桥调用为零。[隔离写桥](docs/PHASE3-PUBLISH.md)另验显式确认、丢回包、重试、幂等冲突 | 真实发布独立评审，需跨服务断连核账、撤权竞态、审计和止损。不得据预览结果开启线上写入 |
-| M6 替换与上线 | [池化多写](docs/PHASE6-CONCURRENCY-R9.md)、真实业务桥四进程、[原版历史导入](docs/phase3-planning/blind-v1/java-migration-round13.json)和[同站账号回切](docs/phase3-planning/blind-v1/rollout-live-round13.json)均在隔离环境验通 | 待核对生产业务租户映射、对象全量清单和备份恢复、目标规模导入计时、热点与长稳、增量补齐及真实灰度审批。未验证跨机凭据委托 |
+| M6 替换与上线 | [池化多写](docs/PHASE6-CONCURRENCY-R9.md)、真实业务桥四进程、[原版历史导入](docs/phase3-planning/blind-v1/java-migration-round13.json)和[同站账号回切](docs/phase3-planning/blind-v1/rollout-live-round13.json)均在隔离环境验通。已验证两次停写间 3 → 4 个运行的差异及迟写拒绝 | 待核对生产业务租户映射、对象全量清单和备份恢复、目标规模导入计时、热点与长稳、增量补齐及真实灰度审批。未验证跨机凭据委托 |
 
 ### 如何解读分数
 
@@ -166,7 +167,7 @@ git diff --check cf136c8 HEAD
 | [video/flights.py](echoagent-python/src/echoagent/video/flights.py) · [video/notes_objects.py](echoagent-python/src/echoagent/video/notes_objects.py) · [笔记重试](echoagent-python/src/echoagent/video/notes.py) | 同键合并限进程内，按租户、账号、版本、区间、模型、策略和读屏隔离。单个读者取消不取消共享任务，强刷绕过。私有对象逐件核对长度、摘要、代次与覆盖，重试沿用预算账本 |
 | [generative_digest.py](echoagent-python/src/echoagent/generative_digest.py) · [chat_digest.py](echoagent-python/src/echoagent/chat_digest.py) | 普通对话最多回看 64 轮，历史预算 6,000 UTF-8 字节。事实、决定、未决问题逐条核对 `source_turn`、角色、主题与原句。同主题新值优先。800 ms 超时或非法输出降级本地节选，删除、撤权和 epoch 变化不可绕过 |
 | [memory_vectors.py](echoagent-python/src/echoagent/memory_vectors.py) · [memory_semantic.py](echoagent-python/src/echoagent/memory_semantic.py) | 按账号、条目、版本、模型、维度隔离。先执行拒用、问候、敏感内容与词法命中门控。仅持久化偏好向量，查询向量不保存。更新、删除、重置和移除来源同事务清理 |
-| [memory_consolidation.py](echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](echoagent-python/src/echoagent/memory_queue.py) | 本人最近 128 条有效记忆产生整理建议。确认只记录决定，另行调用 `apply_confirmed` 才可经重新鉴权、全量版本比对与原删除事务淘汰低优先级派生条目。保留手工条目，冲突 409，未新增公开接口 |
+| [memory_consolidation.py](echoagent-python/src/echoagent/memory_consolidation.py) · [memory_queue.py](echoagent-python/src/echoagent/memory_queue.py) | 本人有效 USER 记忆按 128 条分页比较。[后台整理](echoagent-python/src/echoagent/memory_maintenance.py)按账号序号与到期时间发起。确认只记录决定，另行调用 `apply_confirmed` 才可经重新鉴权、全量版本比对与原删除事务淘汰低优先级派生条目。保留手工条目，冲突 409，未新增公开接口 |
 | [sse_hub.py](echoagent-python/src/echoagent/sse_hub.py) · [sse_broker.py](echoagent-python/src/echoagent/sse_broker.py) | 先订阅后读库，提交成功才唤醒。标准库 RESP2 仅广播账号与运行的 32 字节摘要，不发原文、ID 或凭据。重连及 5 秒复查以事件表为准。业务或远端通知模式重读前复验身份。每进程 64 路、每流 60 秒，429 时退避 |
 | [store.py](echoagent-python/src/echoagent/store.py) · [storage_pooled.py](echoagent-python/src/echoagent/storage_pooled.py) | 默认单写。池化时每个短事务借一条连接，成员 → 单账号 → 业务行 → 共享工作索引。相同账号仍串行，唯一约束与行版本裁决冲突。仅本地受理在提交前遇 MySQL 1205/1213 时退避重试，总计最多 3 次 |
 | [storage_relational.py](echoagent-python/src/echoagent/storage_relational.py) · [storage_migration.py](echoagent-python/src/echoagent/storage_migration.py) | 运行行版本条件更新、会话轮次和幂等唯一。事件前缀不可改，序号连续，数据库限制每次运行至多一个 `DONE`。消息用 `sequence < before` 倒序限 50 条后正序交付。迁移复制并核对辅助记录 |
@@ -177,6 +178,7 @@ git diff --check cf136c8 HEAD
 | [telemetry.py](echoagent-python/src/echoagent/telemetry.py) · [trace_metrics.py](echoagent-python/src/echoagent/trace_metrics.py) · [trace_ops.py](echoagent-python/src/echoagent/trace_ops.py) | `METADATA_ONLY`。记录 system、tools、history、digest、memory、evidence、user 的 UTF-8 字节及占比、历史裁剪和反馈前驱。不是计费 Token。每运行至多 2,000 个 Span，含首次最多派发 5 次，死信重入前复验权限和版本 |
 | [java_migration.py](echoagent-python/src/echoagent/java_migration.py) · [java_history.py](echoagent-python/src/echoagent/java_history.py) · [分流器](echoagent-python/src/echoagent/rollout.py) | 先盘点 58 表、检查排空和账号映射，再验证消息、事件、原件、记忆与墓碑。归档会话不能续跑，草稿不能确认。网关通过账号代次与幂等记录约束单端写入 |
 | [java_notes.py](echoagent-python/src/echoagent/java_notes.py) · [java_memory.py](echoagent-python/src/echoagent/java_memory.py) · [memory_support.py](echoagent-python/src/echoagent/memory_support.py) · [message_visibility.py](echoagent-python/src/echoagent/message_visibility.py) | Java 笔记原件和请求键只读回放、运行级记忆依赖、多来源见证、分页与历史引用的授权复核。旧报告链接由 [history.py](echoagent-python/src/echoagent/history.py) 按原回执定位 |
+| [java_projections.py](echoagent-python/src/echoagent/java_projections.py) · [java_cutover.py](echoagent-python/src/echoagent/java_cutover.py) · [video/notes_audio.py](echoagent-python/src/echoagent/video/notes_audio.py) | 依据原消息重建会话摘要依赖，保留已撤权状态。切换前独立重建并核对两次快照。完整静音证据允许笔记仅引用画面 |
 | [评测入口](echoagent-python/scripts/evaluate_blind.py) · [校验](echoagent-python/scripts/blind_contract.py) · [传输与桩](echoagent-python/scripts/blind_provider.py) · [探针](echoagent-python/scripts/blind_probe.py) · [评分](echoagent-python/scripts/blind_score.py) · [归因](echoagent-python/scripts/blind_autonomous.py) | 题集预期与被测模型隔离。另用 [影子入口](echoagent-python/scripts/compare_shadow.py) 和 [协议桩](echoagent-python/scripts/shadow_stub.py) 定位首次分歧。站点脚本见下方复验命令 |
 
 ## 配置与回退
@@ -215,7 +217,7 @@ git diff --check cf136c8 HEAD
 | `ECHO_MEMORY_EMBEDDING_PORT`、`ECHO_MEMORY_EMBEDDING_MODEL` | 全空 | 需同时配置并启用偏好共享后使用。只连本机回环。与阈值一起进入偏好嵌入指纹 |
 | `ECHO_MEMORY_EMBEDDING_MIN_COSINE`、`ECHO_MEMORY_EMBEDDING_VERIFY_TOPIC` | 0.90、0 | 有效偏好嵌入时进入指纹。阈值允许 0.5–1，分差至少 0.05。主题复核需本地嵌入，800 ms 超时降级词法 |
 | `ECHO_MEMORY_VECTORS`、`ECHO_MEMORY_EMBEDDING_DIMENSIONS` | 0、空 | 启用持久化时写入指纹。需偏好共享、嵌入端口与模型、2–4096 维、阈值 ≥0.90。持久复用需要持久库。禁用并不清除已存数据 |
-| `ECHO_MEMORY_CONSOLIDATION` | 0 | 指纹。需账号 `ON`。`generate/list_reviews/review` 生成和审核建议，`apply_confirmed` 需要显式调用并提供预期版本。禁用开关不会恢复已删除的派生项 |
+| `ECHO_MEMORY_CONSOLIDATION` | 0 | 指纹。需账号 `ON`。`generate/list_reviews/review` 生成和审核建议，`apply_confirmed` 需显式调用并提供预期版本。后台整理另需 `ECHO_MEMORY_BACKGROUND=1` 和本人同意自动提取。按全局序号差至少 5 且距上次完成至少 24 小时排期。不会自动删改 |
 
 ### 视频与反馈
 
@@ -256,13 +258,14 @@ git diff --check cf136c8 HEAD
 | `ECHO_PROCESS_ROLE` | `all` | `api` 负责 HTTP、SSE 与前台受理，`worker` 独立消费作业。拆分同时要求规范化、池化和租约均为 1。不要混跑不同配置或旧版本 |
 | `ECHO_WORKER_TLS_DIR` | 空 | 业务拆分必须配置，限同机。按角色部署专用 CA 与各自证书，私钥不得入库。演示身份不依赖该配置 |
 | `ECHO_MIGRATION_SOURCE`、`ECHO_MIGRATION_TARGET` | 全空 | `storage_migration` 用于 Python v1 → v2，`java_migration` 用于 Java Agent MySQL → 独立空目标。二者复用变量，切换工具前重核地址。禁止指向社区业务库 |
+| `ECHO_MIGRATION_CURRENT` | 空 | [java_cutover](docs/PHASE7-RECOVERY-R16.md#两次停写之间的变化核对) 的首次封存库。`SOURCE` 仍指原 Java 库，`TARGET` 指独立新库。要求停写和规范化单写五表，禁止复用在线实例 |
 | `ECHO_JAVA_OBJECT_DIR` | 空 | 仅 Java 历史迁移。只读私有导出目录，校验根目录内的常规文件及原摘要，单件上限 1 MiB。未配置且有外部对象时拒绝迁入 |
 | `ECHO_TRACE_OPS_TOKEN` | 空 | 仅 Trace 离线 CLI。运行环境临时注入当前账号身份，禁止在参数、日志或归档中写值。命令结束后移除 |
 | `ECHO_ROUTER_DATABASE`、`ECHO_ROUTER_SITE`、`ECHO_ROUTER_JAVA`、`ECHO_ROUTER_PYTHON` | 全空 | [独立分流器](echoagent-python/src/echoagent/rollout.py)专用，需专用路由库、站点、Java 与 Python 服务地址 |
 | `ECHO_TEST_STORAGE_MYSQL_HOME`、`ECHO_TEST_MEMORY_MYSQL_HOME`、`ECHO_TEST_FFMPEG` | 全空 | 专项测试专用。前两项指向 MySQL 安装根，最后一项指向 FFmpeg 可执行文件 |
 | `ECHO_TEST_SSE_REDIS_SERVER` | 空 | 专项测试专用，指向 Redis 可执行文件。未指定时不能从通过数推断真实 Redis 已验证 |
 | `ECHO_TEST_NOTES_MINIO_SERVER` | 空 | 启用真实 MinIO 私有笔记条件测试，值为本地可执行文件路径 |
-| `ECHO_TEST_JAVA_HOME`、`ECHO_TEST_JAVA_AGENT_JAR` | 全空 | 仅迁移条件测试。配置 JAR 后还需 JDK 17 目录及 `ECHO_TEST_STORAGE_MYSQL_HOME`，使用可丢弃的双实例 |
+| `ECHO_TEST_JAVA_HOME`、`ECHO_TEST_JAVA_AGENT_JAR` | 全空 | 仅迁移条件测试。配置 JAR 后还需 JDK 17 目录及 `ECHO_TEST_STORAGE_MYSQL_HOME`，使用可丢弃的隔离实例，切换核对需要三个 MySQL 实例 |
 | `ECHO_CHECK_DATABASE` | 空 | 旧版独立 MySQL 对照脚本使用，限专用 `echo_test_*` 库。本轮隔离测试无需提供 |
 
 ### 拆分启动和单写回退
@@ -419,7 +422,7 @@ Invoke-EchoCheck python -m echoagent.storage_migration rollback-check
 **先辨明数据源。** 本节仅供授权维护窗口使用，勿把测试进程的配置带入运维终端。上节 `storage_migration` 处理 Python 自身的 v1，以下 `java_migration` 读取原 Java Agent MySQL 历史。两者共享环境变量，不能混用源库。使用独立进程安全注入 URL 和令牌，先停全部相关写者并保留备份。
 
 1. 冻结原 Java 受理，排空作业与 Outbox，核销未知派发。`ECHO_MIGRATION_SOURCE` 为仅 SELECT 的 `mysql+asyncmy` 源，`ECHO_MIGRATION_TARGET` 为独立空的 MySQL 或文件 SQLite，`ECHO_JAVA_OBJECT_DIR` 指向不可变对象导出目录。演示库留空 `ECHO_BRIDGE_URL`，业务库使用完整原站前缀且不带尾斜杠。导入与验证期间原站持续停写。
-2. `inspect` 检查实际表集合、Flyway 成功记录、行数与未排空状态，`migrate` 才验证详细投影。默认保持账号不变。需显式映射时给 `migrate` 和 `verify` 传同一份 `--owners` 文件，按[导入条件](docs/PHASE7-TRACE-MIGRATION-R13.md#导入条件与回退)准备一一对应的源及目标租户、账号。拒绝演示和业务混用、会话级记忆、无法核验的来源、缺失或损坏的原件。多来源记忆见 [R15 导入范围](docs/PHASE7-HISTORY-R15.md)。已删除记忆不恢复正文。旧版已封存的目标库不能原地增补，需从同一停写快照导入新的空目标并重新核对。
+2. `inspect` 检查实际表集合、Flyway 成功记录、行数与未排空状态，`migrate` 才验证详细投影。默认保持账号不变。需显式映射时给 `migrate` 和 `verify` 传同一份 `--owners` 文件，按[导入条件](docs/PHASE7-TRACE-MIGRATION-R13.md#导入条件与回退)准备一一对应的源及目标租户、账号。拒绝演示和业务混用、会话级记忆、无法核验的来源、缺失或损坏的原件。多来源记忆见 [R15 导入范围](docs/PHASE7-HISTORY-R15.md)。已删除记忆不恢复正文。旧版已封存的目标库不能原地增补，需从同一停写快照导入新的空目标并重新核对。首次导入后若 Java 继续受理，按[两次停写核对](docs/PHASE7-RECOVERY-R16.md#两次停写之间的变化核对)在恢复受理前保存基线。
 3. 目标数据在一个事务内提交。命令强制使用规范化模式，不自动启动服务。先 `verify`，再开写。重复 `migrate` 只比较已完成的导入，不会覆盖。回读服务另设 `ECHO_STORAGE_NORMALIZED=1`，指向新库并保留站点与记忆设置。Java 工具没有 `rollback-check`，不反向同步。出现新写入后必须先冻结、逐项核账和处理增量，不能盲目切回。
 
 ```powershell
@@ -471,6 +474,7 @@ foreach ($mode in 'standard','guided','structured','autonomous') {
 | `STORAGE_FENCED`、`STORAGE_VERSION_CONFLICT`、`STALE_WORKER_LEASE` | 先核对连接与成员身份。控制连接失效需重启，版本冲突重读最新状态，旧持有者丢弃迟到结果。禁止手改围栏、绕过写锁或重放未知派发 |
 | `AUTH_CONTEXT_EXPIRED` 或作业停滞 | 检查签发 API、回环 mTLS 证书、Worker 存活与原账号权限。合格的单目标反馈按代次续权。复合链不得以首步成功冒充全单完成。查 `row.compound` 的 `actions/completed/status/reason` 和计量 |
 | SSE 中断或 Trace 不全 | 从最后已收序号续读，检查 429、权限、游标上界和事件是否过期。旧端断流不补造 `DONE`。用[死信命令](#java-历史迁移与-trace-运维)核对导出失败，禁止把原始提示词、账号凭据或异常原文写入诊断 |
+| 旧运行返回 `409 MEMORY_CONTEXT_CHANGED` | 核对记忆代次、原记录、过期时间及摘要成员。消息页会遮盖相关回复，已开始的 SSE 会提前结束。不能靠重开记忆或重发幂等键恢复旧授权 |
 | 笔记 `PARTIAL` 或对象校验失败 | 先查原私有存储、归属、视频版本与覆盖。仅一个失败依赖时才允许显式重试，结果未知累计最多 3 次，质量失败最多 4 次。旧未知预留转 `UNKNOWN_CHARGED`，禁止清零历史用量 |
 | `JAVA_MIGRATION_NOT_DRAINED` 或对账差异 | 保持停写，回源端查运行、派发、待删除会话和未清作业。核对映射、原对象 SHA-256、条目版本和擦除代次。不能强行跳表、跳过证据、重置版本或覆盖非空目标 |
 
